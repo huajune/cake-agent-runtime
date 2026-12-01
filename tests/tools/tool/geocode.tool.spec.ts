@@ -781,6 +781,33 @@ describe('geocode tool', () => {
       expect(result.resolution).toBe('needs_confirmation');
       expect(result.result).toBeUndefined();
       expect(ctx.ledger.geo.anchors).toHaveLength(0);
+      expect(result).toMatchObject({
+        confirmedAddress: '辽宁省沈阳市沈北新区吾悦广场',
+        confirmedCity: '沈阳市',
+      });
+      for (const [question, answer] of [
+        ['是沈阳市吗？', '是的'],
+        ['你是要沈北新区吾悦广场还是另外一个门店？', '确认'],
+        ['是沈北新区吾悦广场吗？', '不是的'],
+        ['是沈北新区吾悦广场吗？', '[引用 小陈：确认] 我再看看'],
+      ]) {
+        ctx.turnInput.messages = [
+          { role: 'assistant', content: question },
+          { role: 'user', content: answer },
+        ];
+        expect(
+          await (instance as unknown as { execute: ExecuteFn }).execute({ address: '沈北吾月' }),
+        ).toMatchObject({ resolution: 'needs_confirmation' });
+        expect(ctx.ledger.geo.anchors).toHaveLength(0);
+      }
+      ctx.turnInput.messages = [
+        { role: 'assistant', content: '你说的是沈北新区吾悦广场，对吗？' },
+        { role: 'user', content: '是的' },
+      ];
+      expect(
+        await (instance as unknown as { execute: ExecuteFn }).execute({ address: '沈北吾月' }),
+      ).toMatchObject({ resolution: 'unique' });
+      expect(ctx.ledger.geo.anchors).toHaveLength(1);
     });
   });
 
@@ -791,9 +818,7 @@ describe('geocode tool', () => {
         archive: { realtimeGroupCities: ['全国'] },
         turnInput: { messages: [{ role: 'user', content: '王府井附近有兼职吗' }] },
       });
-      (mockGeocodingService.searchCandidates as jest.Mock).mockResolvedValue([
-        wangfujingBeijing(),
-      ]);
+      (mockGeocodingService.searchCandidates as jest.Mock).mockResolvedValue([wangfujingBeijing()]);
       const result = await run(ctx, { address: '王府井' });
       expect(result.resolution).toBe('unique');
       expect(String(result._replyInstruction)).not.toContain('全国还是');

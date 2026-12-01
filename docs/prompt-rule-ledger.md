@@ -1,5 +1,9 @@
 # 程序性知识索引 · Prompt 规则台账（Procedural Knowledge Index）
 
+### 2026-12-01 相邻确认与无岗承接（WP2）
+
+- GEO-03 承接已明确的同一门店，ID-04 承接分条提交的本人社会身份。依据 qf5lz36d、2ezwzhsw、vos10zhe，常设。具体地址确认由 geocode 核验，无岗城市的群资源由查岗回执提供。
+
 > **本文件是程序性知识（procedural knowledge）的唯一总目录**——手册、procedural sections、工具 description、
 > DB 策略文本、条件式规则块与守卫 hard-rules 的全量登记处，也是三项治理的挂载点：
 > **容量**（台账+膨胀哨兵）、**沉淀**（批次删减循环，即 procedural refinement）、**放置**（判定树）。

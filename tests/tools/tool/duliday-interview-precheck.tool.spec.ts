@@ -1498,6 +1498,36 @@ describe('duliday_interview_precheck（collection form 唯一路径）', () => {
     );
   });
 
+  it('接受候选人分条补充的社会身份，继续收集本岗剩余资料', async () => {
+    const field = {
+      labelId: 105,
+      labelTitle: '社会身份',
+      fieldType: 'SINGLE_OPTION',
+      required: true,
+      acceptedOptions: [{ optionCode: 'SOCIAL', optionLabel: '社会人士' }],
+      rejectedOptions: [{ optionCode: 'STUDENT', optionLabel: '学生' }],
+    };
+    sponge.fetchJobCollectionContract.mockResolvedValue({
+      jobId: 100,
+      fields: [...CONTRACT, field],
+    });
+    context.turnInput.messages = [
+      { role: 'assistant', content: '你是学生还是社会人士？' },
+      { role: 'user', content: '嗯' },
+      { role: 'user', content: '社会人士' },
+    ];
+    const result = await execute({
+      jobId: 100,
+      fieldValueProposals: [{ labelTitle: '社会身份', value: '社会人士', quote: '社会人士' }],
+    });
+    expect(result.nextAction).toBe('collect_fields');
+    expect(currentForm?.slots[105]).toMatchObject({
+      state: 'filled',
+      value: { value: '社会人士' },
+    });
+    expect(result.bookingChecklist.requiredFieldsToCollectNow).not.toContain('社会身份');
+  });
+
   it('把拒收字段的审计归到实际发起预检的工具调用', async () => {
     const request = new RequestContextService();
     const tracer = new AgentTracerService(request, observer);
@@ -1777,6 +1807,20 @@ describe('duliday_interview_precheck（collection form 唯一路径）', () => {
       const result = await execute({ jobId: 100, requestedDate: `${tomorrow} 10:30` });
       expect(result.nextAction).toBe('ready_to_book');
       expect(currentForm?.scheduleDraft?.selectedInterviewTime).toBe(`${tomorrow} 10:00:00`);
+    });
+
+    it('已选时段跨资料核对轮保留，候选人确认资料后直接可预约', async () => {
+      currentForm = filledForm();
+      currentForm.lastRecap = undefined;
+      context.turnInput.messages = [{ role: 'user', content: '选明天14:00' }];
+      const first = await execute({ jobId: 100, requestedDate: `${tomorrow} 14:00` });
+      expect(first.nextAction).toBe('confirm_collection');
+      expect(currentForm?.scheduleDraft?.selectedInterviewTime).toBe(`${tomorrow} 13:00:00`);
+      context.turnInput.messages = recapDialogue('确认');
+      const confirmed = await execute(recapConfirmationInput());
+      expect(confirmed.nextAction).toBe('ready_to_book');
+      expect(currentForm?.scheduleDraft?.selectedInterviewTime).toBe(`${tomorrow} 13:00:00`);
+      expect(context.ledger.jobs.collectionReadyJobId).toBe(100);
     });
 
     it('窗口外时刻不映射，维持 select_interview_time', async () => {

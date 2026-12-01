@@ -462,6 +462,25 @@ describe('buildJobListTool', () => {
     expect(result.markdown).toContain('KFC');
   });
 
+  it.each([
+    ['柳州市', false],
+    ['上海市', true],
+  ] as const)('无岗回执按实际查询城市 %s 提供群库存', async (city, available) => {
+    mockSpongeService.fetchJobs.mockResolvedValue({ jobs: [], total: 0 });
+    const result = await executeTool(
+      {
+        ...mockContext,
+        turnInput: { ...mockContext.turnInput, availableGroupCities: new Set(['上海']) },
+      },
+      { ...defaultInput, cityNameList: [city] as never },
+    );
+    expect(result.queryMeta.cityGroupAvailable).toBe(available);
+    expect(result.noMatchScript.cityGroupAvailable).toBe(available);
+    expect(result.noMatchScript.forbiddenActions.join(' ').includes('该城市暂无可用兼职群')).toBe(
+      !available,
+    );
+  });
+
   it('should not auto-apply session brand_ids when brandIdList is omitted (model decides)', async () => {
     mockSpongeService.fetchJobs.mockResolvedValue({
       jobs: [

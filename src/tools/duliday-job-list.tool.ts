@@ -48,7 +48,7 @@ import {
   filterJobsToRequestedAdministrativeArea,
   normalizeSpongeCityFilters,
 } from '@tools/job-list/sponge-area-filter.util';
-import { detectGeoSignalConflict } from '@resolution/geo';
+import { detectGeoSignalConflict, normalizeCityName } from '@resolution/geo';
 import { getTurnHintValue } from '@resolution/turn-hints/reducer';
 import {
   buildJobListQuerySignature,
@@ -301,6 +301,9 @@ function buildBrandRejectedResult(params: {
             }
           : null,
       queryMeta: {
+        ...(noMatchScript.cityGroupAvailable === undefined
+          ? {}
+          : { cityGroupAvailable: noMatchScript.cityGroupAvailable }),
         brand: toBrandQueryMeta(
           brandPlan,
           fuzzySuggestions.map((match) => ({
@@ -987,6 +990,17 @@ export function buildJobListTool(
           if (sessionCity) cityNameList = [sessionCity];
         }
         const normalizedCityNameList = cityNameList.map((city) => city.trim()).filter(Boolean);
+        const queryCity =
+          normalizedCityNameList.length === 0
+            ? (context.ledger.geo.cityAttestation?.city ??
+              context.turnInput.geocodeLocationAnchor?.city)
+            : normalizedCityNameList.length === 1
+              ? normalizedCityNameList[0]
+              : null;
+        const groupCity = normalizeCityName(queryCity);
+        const cityGroupAvailable = groupCity
+          ? context.turnInput.availableGroupCities?.has(groupCity)
+          : undefined;
         const normalizedRegionNameList = regionNameList
           .map((region) => region.trim())
           .filter(Boolean);
@@ -1274,6 +1288,7 @@ export function buildJobListTool(
             fuzzySuggestions,
             idNeighbors: findRejectedIdNeighbors(brandPlan, brandCatalog),
             noMatchScript: buildNoMatchScript({
+              cityGroupAvailable,
               brandLabels: rejectedInputs,
               storeLabels: storeNameList,
               cityLabels: normalizedCityNameList,
@@ -1470,6 +1485,7 @@ export function buildJobListTool(
                 ...args.details,
                 queryMeta: {
                   ...(isRecord(args.details?.queryMeta) ? args.details.queryMeta : {}),
+                  ...(cityGroupAvailable === undefined ? {} : { cityGroupAvailable }),
                   ...invalidWorkTimeMeta(),
                 },
               },
@@ -1918,6 +1934,7 @@ export function buildJobListTool(
                   details: {
                     maxKm,
                     noMatchScript: buildNoMatchScript({
+                      cityGroupAvailable,
                       brandLabels: noMatchBrandLabels,
                       storeLabels: storeNameList,
                       cityLabels: normalizedCityNameList,
@@ -2098,6 +2115,7 @@ export function buildJobListTool(
                   ? { brandFilterNotice: brandPlan.disclosure }
                   : {}),
                 noMatchScript: buildNoMatchScript({
+                  cityGroupAvailable,
                   brandLabels: noMatchBrandLabels,
                   storeLabels: storeNameList,
                   cityLabels: normalizedCityNameList,
@@ -2160,6 +2178,7 @@ export function buildJobListTool(
                   candidateScheduleConstraint,
                 ),
                 noMatchScript: buildNoMatchScript({
+                  cityGroupAvailable,
                   brandLabels: brandAliasList,
                   storeLabels: storeNameList,
                   cityLabels: normalizedCityNameList,
@@ -2313,6 +2332,7 @@ export function buildJobListTool(
                     },
                   },
                   noMatchScript: buildNoMatchScript({
+                    cityGroupAvailable,
                     brandLabels: brandAliasList,
                     storeLabels: storeNameList,
                     cityLabels: normalizedCityNameList,

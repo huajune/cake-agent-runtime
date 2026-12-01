@@ -7,13 +7,15 @@
  * 直接提供值时则检查引用污染、昵称和手机号出处。
  */
 
-import { isFromAutoGreeting, parseName } from '@resolution/candidate';
+import { isFromAutoGreeting, isStrictRealChineseName, parseName } from '@resolution/candidate';
 import { isPlaceholderPhone, isStorableCandidatePhone } from '@resolution/candidate/phone';
 import {
+  extractDialogueTurns,
   extractQuotedSpeakers,
   extractUserTexts,
   stripQuoteBlocks,
 } from '@resolution/signal/dialogue';
+import { stripTimeContext } from '@resolution/signal/markers';
 import { extractCandidateTexts } from '@resolution/signal/self-report';
 export interface NameGateVerdict {
   decision: 'allow' | 'reject_collect';
@@ -31,9 +33,24 @@ export function isNameOnlyQuotedSpeaker(name: string, messages: readonly unknown
 export function isNameAuthoritative(name: string, messages: readonly unknown[]): boolean {
   const target = name?.trim();
   if (!target) return false;
-  return extractUserTexts(messages).some(
-    (text) => parseName(stripQuoteBlocks(text))?.value === target,
-  );
+  if (
+    extractUserTexts(messages).some((text) => parseName(stripQuoteBlocks(text))?.value === target)
+  )
+    return true;
+  if (!isStrictRealChineseName(target)) return false;
+  const turns = extractDialogueTurns(messages);
+  return turns.some((turn, index) => {
+    const answer = turns[index + 1];
+    if (turn.role !== 'assistant' || answer?.role !== 'user') return false;
+    const question = stripTimeContext(turn.text).trim();
+    if (
+      !/(?:^|[，,。！!\n])\s*(?:请问|请提供|麻烦提供)?(?:一下)?(?:你|您)(?:的)?(?:真实姓名|姓名|真名|身份证上的姓名|怎么称呼)(?:是(?:什么)?|叫什么)?[？?呢吗。！!\s]*$/u.test(
+        question,
+      )
+    )
+      return false;
+    return stripTimeContext(stripQuoteBlocks(answer.text)).trim() === target;
+  });
 }
 
 export function evaluateBookingNameGate(

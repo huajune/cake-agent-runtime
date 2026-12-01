@@ -193,6 +193,7 @@ export function resolveToolContextModel(input: {
   humanTakeoverActive?: boolean;
   /** 候选人当前已在的兼职群城市（实时核验结果；见 ToolArchiveContext.realtimeGroupCities）。 */
   realtimeGroupCities?: string[];
+  availableGroupCities?: ReadonlySet<string>;
 }): ToolContextModel {
   const {
     params,
@@ -278,6 +279,7 @@ export function resolveToolContextModel(input: {
     },
     turnInput: {
       messages: normalizedMessages,
+      availableGroupCities: input.availableGroupCities,
       humanTakeoverActive: input.humanTakeoverActive ?? false,
       corpusBlocks: conversationCorpusBlocks,
       currentUserMessage,

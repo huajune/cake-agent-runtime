@@ -15,6 +15,7 @@
  */
 
 export interface NoMatchQueryContext {
+  cityGroupAvailable?: boolean;
   brandLabels?: string[];
   storeLabels?: string[];
   cityLabels?: string[];
@@ -39,6 +40,7 @@ export const NO_MATCH_NEXT_ACTIONS = [
 export type NoMatchNextAction = (typeof NO_MATCH_NEXT_ACTIONS)[number];
 
 export interface NoMatchScript {
+  cityGroupAvailable?: boolean;
   /** 一句话总结候选人本轮查询的范围，用于飞书告警/log 观测，不直接给候选人 */
   querySummary: string;
   /** 直接照念给候选人的话术（承接 + 婉拒 + 下一步） */
@@ -124,14 +126,18 @@ export function buildNoMatchScript(ctx: NoMatchQueryContext): NoMatchScript {
     querySummary,
     candidateMessage: `${intro}，${action}`,
     nextAction: 'wait_for_inventory',
+    ...(ctx.cityGroupAvailable === undefined ? {} : { cityGroupAvailable: ctx.cityGroupAvailable }),
     forbiddenActions: [
+      ...(ctx.cityGroupAvailable === false
+        ? ['该城市暂无可用兼职群，禁止提拉群或承诺邀请入群']
+        : []),
       ...(ctx.maxKm != null
         ? [
             `本轮只查了候选人坐标附近 ${ctx.maxKm} 公里内，不得把它说成"整个城市/这个区都没有岗位"——范围外可能仍有该品牌门店`,
           ]
         : []),
       '不得反问"换品牌 / 换城市 / 别的区域看看吗"',
-      '不得跨品牌推荐（候选人提了 X 品牌，无岗就走拉群，不能默默推 Y 品牌）',
+      '不得跨品牌推荐（候选人提了 X 品牌，不能默默推 Y 品牌）',
       '不得说"这家可能关了 / 应该是搬了 / 估计招满了"等门店运营状态推测',
       '本轮是真实无岗结论，不得调用 invite_to_group；拉群只用于连续两轮推荐均不满意后的承接',
       ...(ctx.scheduleExcludedCount

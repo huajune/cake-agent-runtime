@@ -259,6 +259,7 @@ export function resolveTurnContext(input: {
     realtimeGroupCities: sources.realtimeGroups
       .map((group) => group.city)
       .filter(isConcreteCityScope),
+    availableGroupCities: sources.availableGroupCities,
   });
 
   return {
