@@ -133,7 +133,7 @@ export function buildNoMatchScript(ctx: NoMatchQueryContext): NoMatchScript {
         : []),
       '没有安排通知时，不承诺以后有岗位会主动联系；只在本轮设了查询半径时询问是否愿意放宽距离。',
       '不得反问"换品牌 / 换城市 / 别的区域看看吗"',
-      '不得跨品牌推荐（候选人提了 X 品牌，就按该品牌的查询结果收口）',
+      '不得跨品牌推荐（候选人提了 X 品牌，不能默默推 Y 品牌）',
       '不得说"这家可能关了 / 应该是搬了 / 估计招满了"等门店运营状态推测',
       '本轮是真实无岗结论，不得调用 invite_to_group；拉群只用于连续两轮推荐均不满意后的承接',
       ...(ctx.scheduleExcludedCount
