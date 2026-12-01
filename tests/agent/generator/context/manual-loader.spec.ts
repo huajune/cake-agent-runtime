@@ -19,9 +19,11 @@ describe('business rule manual assembly', () => {
     // Original migration baseline: 12090e6f (55,988 bytes; hash recorded in prompt-rule-ledger).
     // 2026-11-04 user-approved SW-02 change separates insuranceFundList / haveInsurance /
     // socialSecurityList. Behavioral coverage: insurance-fields.render + welfare-facts tests.
-    expect(Buffer.byteLength(text)).toBe(56794);
+    expect(text).toContain('只给门店简称且城市和品牌都未确认时，先问品牌和城市');
+    expect(text).toContain('招聘图标题未命中品牌目录时，按工具提供的截图关键词');
+    expect(Buffer.byteLength(text)).toBe(57161);
     expect(createHash('sha256').update(text).digest('hex')).toBe(
-      'fd8b1e8764e4a6d6e3221192ec748956781cd856f2a58ea4580c0a77d7a81f38',
+      '0b1f251e1e02856c60e484e270f4fde9b5363879192998bd50f8a3ffd1d31037',
     );
     expect(text).not.toContain('{{rule:');
     expect(text).not.toContain('<!--');

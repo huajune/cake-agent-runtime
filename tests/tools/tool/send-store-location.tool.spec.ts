@@ -362,10 +362,31 @@ describe('buildSendStoreLocationTool', () => {
           currentUserMessage: '想看看上班地址',
         },
       );
-      expect(result._fixedReply.includes('先报名约面')).toBe(jobId !== 100);
-      expect(result._fixedReply.includes('别走错')).toBe(jobId === 100);
+      if (jobId === 100) {
+        expect(result._fixedReply).toContain('别走错');
+      } else {
+        expect(result.errorType).toBe(TOOL_ERROR_TYPES.STORE_LOCATION_JOB_REFERENCE_MISMATCH);
+        expect(mockMessageSenderService.sendMessage).not.toHaveBeenCalled();
+        expect(mockSpongeService.fetchJobs).not.toHaveBeenCalled();
+      }
     },
   );
+
+  it('未点名时绑定唯一预约，明确点名其他门店时核验该店而非预约门店', async () => {
+    mockSpongeService.fetchJobs.mockResolvedValue({ jobs: [makeJob()] });
+    const blocked = await executeTool(
+      { jobId: 100, referenceText: '' },
+      { activeBookingJobIds: [200], currentUserMessage: '把定位发一下' },
+    );
+    expect(blocked.expectedJobId).toBe(200);
+    expect(mockMessageSenderService.sendMessage).not.toHaveBeenCalled();
+    const named = await executeTool(
+      { jobId: 100, referenceText: '青塔店' },
+      { activeBookingJobIds: [200], currentUserMessage: '我想先看青塔店的上班地址' },
+    );
+    expect(named).toMatchObject({ success: true, jobId: 100 });
+    expect(mockMessageSenderService.sendMessage).toHaveBeenCalledTimes(1);
+  });
 
   it('unresolved location action does not claim sent or call transport again', async () => {
     mockSpongeService.fetchJobs.mockResolvedValue({ jobs: [makeJob()] });

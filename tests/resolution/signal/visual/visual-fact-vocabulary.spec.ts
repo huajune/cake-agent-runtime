@@ -25,10 +25,11 @@ const PRODUCERS = [
 ];
 
 describe('resolution/signal/visual · 词表单一居所', () => {
-  it('字段词表固定为砍 7 留 8，publisher/store 作为分流槽保留', () => {
+  it('字段词表收录可见岗位标题，发布方与门店仍有独立槽', () => {
     expect([...VISUAL_FACT_FIELD_KEYS]).toEqual([
       'phone',
       'brand',
+      'job_title',
       'publisher',
       'store',
       'city',

@@ -37,9 +37,17 @@ R8 的配置变更见[定向迁移](../../supabase/migrations/20261110080000_rem
 
 明确点名品牌时按其意向召回；咖啡品类默认与主动排除按现有契约处理。Agent 自推岗位被接受不等于候选人锁死品牌；不适配时承接硬条件查替代。
 
+昵称、自介和发布公司不能代替候选人点名的品牌。只提供门店简称时须有品牌或城市依据，招聘截图可用可见的岗位标题补查。通用定位请求优先绑定唯一在途预约，有新点名时按候选人原话与海绵门店信息核对。
+
 - 状态：现行基线
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/generator/context/sections/procedural/rules/gp.md#GP-03`
+- 落点：`src/resolution/brand/brand-matcher.ts#resolveBrands`
+- 落点：`src/tools/job-list/brand-query.util.ts#picturedJobSearchTerm`
+- 落点：`src/tools/send-store-location.tool.ts#buildSendStoreLocationTool`
+- 验证：`tests/resolution/brand/brand-matcher.spec.ts`
+- 验证：`tests/tools/tool/duliday-job-list.tool.spec.ts`
+- 验证：`tests/tools/tool/send-store-location.tool.spec.ts`
 - 落点：`src/tools/duliday-job-list.tool.ts#buildJobListTool`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#brand_alias_fuzzy_match_ignored`
 - 落点：`src/agent/guardrail/output/rules/brand-name-errors.rule.ts#detectBrandAliasFuzzyMatchIgnored`
@@ -157,6 +165,7 @@ R8 的配置变更见[定向迁移](../../supabase/migrations/20261110080000_rem
 ## 变更记录
 
 - 2026-11-11：城市规则真实回归发现同店多岗位被误计为多家门店；修正摘要门店计数和最近三家展示，保留完整岗位列表，沿用 GP-02。
+- 2026-12-01：WP5 按 `861b2kbm`、`xkeptohd`、`r8a7zfnw`、`66gskqoi`、`qq7vu4gx` 校准 GP-03 的品牌来源、门店消歧、截图补查与定位目标。
 - 2026-11-10：取消 R8 的品牌开城限制，移除默认查上海及外地未开店话术。R8 仅保留品牌名消歧。
 - 2026-11-06：线上脱敏样本 `b11c19663c81648f` 把邀请卡片成功说成已入群。统一工具描述和步骤末尾成功提示，覆盖普通邀群、报名后的复合回执、直接入群及未知结果；保持现有渠道契约，不等待普通回复的自发回调。
 - 2026-10-23：首次按主题建立口径、执行落点与验证关联；机械拆分手册，保持文案与顺序；不新增业务裁定。

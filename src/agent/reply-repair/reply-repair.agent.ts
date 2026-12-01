@@ -48,6 +48,7 @@ const VISUAL_KIND_LABELS: Record<VisualFactKind, string> = {
 const VISUAL_FIELD_LABELS: Record<VisualFactFieldKey, string> = {
   phone: '手机号',
   brand: '品牌',
+  job_title: '岗位标题',
   publisher: '发布方',
   store: '门店',
   city: '城市',

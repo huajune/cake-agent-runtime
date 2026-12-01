@@ -126,7 +126,11 @@ export class TurnDataLoaderService {
     try {
       const brandCatalogPromise = observe('brand_catalog', () => this.loadBrandCatalog(warnings));
       const turnHintsPromise = observe('turn_hints', async () =>
-        this.detectTurnHints(input.currentTurnTexts, (await brandCatalogPromise) ?? []),
+        this.detectTurnHints(
+          input.currentTurnTexts,
+          (await brandCatalogPromise) ?? [],
+          params.contactName,
+        ),
       );
       const memoryPromise = turnHintsPromise.then((turnHints) =>
         observe(
@@ -292,10 +296,14 @@ export class TurnDataLoaderService {
     }
   }
 
-  private detectTurnHints(currentTurnTexts: string[], brandData: BrandItem[]) {
+  private detectTurnHints(
+    currentTurnTexts: string[],
+    brandData: BrandItem[],
+    contactName?: string,
+  ) {
     const texts = currentTurnTexts.map((text) => text.trim()).filter(Boolean);
     if (texts.length === 0) return null;
-    const facts = produceTurnHints(texts, brandData);
+    const facts = produceTurnHints(texts, brandData, { contactName });
     if (facts) this.logger.debug(`前置规则识别命中: ${facts.reasoning}`);
     return facts;
   }

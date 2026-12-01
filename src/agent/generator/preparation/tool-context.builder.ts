@@ -220,6 +220,7 @@ export function resolveToolContextModel(input: {
   const trustedSessionFacts = unwrapSessionFacts(memory.shortTerm.sessionState?.facts ?? null, {
     minConfidence: 'high',
   });
+  const city = trustedSessionFacts?.preferences?.city;
   const candidatePrefillHints = buildCandidatePrefillHints(
     memory.shortTerm.sessionState?.facts ?? null,
   );
@@ -256,6 +257,10 @@ export function resolveToolContextModel(input: {
     archive: {
       profile: unwrapUserProfileFacts(memory.longTerm.semantic.profile, { minConfidence: 'high' }),
       sessionFacts,
+      confirmedCity:
+        city?.evidence === 'explicit_city' || city?.evidence === 'municipality_compact'
+          ? city.value
+          : null,
       candidatePrefillHints,
       sessionBrandState,
       currentStage: entryStage,

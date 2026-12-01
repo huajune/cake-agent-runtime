@@ -945,6 +945,90 @@ describe('buildJobListTool', () => {
     expect(mockSpongeService.fetchJobs).not.toHaveBeenCalled();
   });
 
+  it('只有龙华店时先问品牌和城市，模型的城市和旧坐标不能产生附近无岗', async () => {
+    const ctx = createToolContext({
+      turnInput: { currentUserMessage: '龙华店\n兼职什么时间可以？' },
+    });
+    const result = await executeTool(ctx, {
+      ...defaultInput,
+      cityNameList: ['上海'],
+      location: { longitude: 121.4, latitude: 31.2, range: 10000 },
+    } as typeof defaultInput);
+    expect(result.errorType).toBe(TOOL_ERROR_TYPES.JOB_LIST_MISSING_CITY_CONTEXT);
+    expect(result._replyInstruction).toContain('品牌和城市');
+    expect(result.noMatchScript).toBeUndefined();
+    expect(mockSpongeService.fetchJobs).not.toHaveBeenCalled();
+  });
+
+  it('已确认城市时按城市和店名查，剔除无关的旧坐标', async () => {
+    mockSpongeService.fetchJobs.mockResolvedValue({ jobs: [makeJobData()], total: 1 });
+    const ctx = createToolContext({
+      archive: { confirmedCity: '深圳' },
+      turnInput: { currentUserMessage: '龙华店' },
+    });
+    await executeTool(ctx, {
+      ...defaultInput,
+      cityNameList: ['上海'],
+      location: { longitude: 121.4, latitude: 31.2 },
+    } as typeof defaultInput);
+    expect(mockSpongeService.fetchJobs.mock.calls[0][0]).toMatchObject({
+      cityNameList: ['深圳'],
+      searchJobName: '龙华',
+    });
+    expect(mockSpongeService.fetchJobs.mock.calls[0][0].location).toBeUndefined();
+  });
+
+  it('本轮截图的岗位标题与品牌目录不符时返回一次保留城市的岗位名查询，发布方不能生成该建议', async () => {
+    for (const key of ['job_title', 'publisher'] as const) {
+      const ctx = createToolContext({
+        archive: { confirmedCity: '南京' },
+        turnInput: { currentUserMessage: '这张图的岗位还招吗？' },
+      });
+      ctx.ledger.recordVisualFacts(
+        {
+          kind: 'job_posting',
+          degraded: false,
+          rawDescription: '三立方兼职',
+          fields: [{ key, value: '三立方兼职', ownership: 'publisher' }],
+        },
+        { messageId: 'fixture-ad' },
+      );
+      const built = buildJobListTool(
+        mockSpongeService as never,
+        { recordEvent: jest.fn() } as never,
+        { geocode: jest.fn() } as never,
+      )(ctx);
+      const run = (input: Record<string, unknown>) =>
+        built.execute!(
+          input as never,
+          { toolCallId: 'picture', messages: [] } as never,
+        ) as ReturnType<typeof executeTool>;
+      const result = await run({ ...defaultInput, brandAliasList: ['三立方'] });
+      if (key === 'publisher') {
+        expect(result.suggestedQuery).toBeUndefined();
+        expect(result.errorType).toBe(TOOL_ERROR_TYPES.JOB_LIST_BRAND_NO_PROVENANCE);
+      } else {
+        expect(result.suggestedQuery).toEqual({
+          brandFilterMode: 'clear',
+          searchJobName: '三立方',
+          cityNameList: ['南京'],
+        });
+        expect(result.noMatchScript).toBeUndefined();
+        expect(result.brandNotPartneredScript).toBeUndefined();
+        mockSpongeService.fetchJobs.mockResolvedValue({
+          jobs: [makeJobData({ basicInfo: { jobName: '三立方兼职', brandName: '三立方' } })],
+          total: 1,
+        });
+        const found = await run({ ...defaultInput, ...result.suggestedQuery });
+        expect(found.resultCount).toBe(1);
+        expect(mockSpongeService.fetchJobs.mock.calls[0][0]).toMatchObject({
+          searchJobName: '三立方',
+          cityNameList: ['南京'],
+        });
+      }
+    }
+  });
+
   it('should block region-only queries when city is missing', async () => {
     const result = await executeTool(mockContext, {
       ...defaultInput,
