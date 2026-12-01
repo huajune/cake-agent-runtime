@@ -684,6 +684,7 @@ export function buildInterviewBookingTool(
             });
             const groupInvite = await runPostBookingGroupInvite({
               context,
+              bookedJobCity: existingJobId === jobId ? jobInfo.storeCity : null,
               groupInviteService: deps.groupInvite,
               sessionService: deps.sessionFacts,
               logger,
@@ -964,6 +965,7 @@ export function buildInterviewBookingTool(
           // 内部已全量兜底，任何失败都不影响报名成功回执。
           const groupInvite = await runPostBookingGroupInvite({
             context,
+            bookedJobCity: jobInfo.storeCity,
             groupInviteService: deps.groupInvite,
             sessionService: deps.sessionFacts,
             logger,
@@ -1263,6 +1265,7 @@ interface IdentityValues {
 interface JobInfo {
   brandName?: string;
   storeName?: string;
+  storeCity?: string;
   jobName?: string;
 }
 
@@ -1274,6 +1277,7 @@ function readJobInfo(job: JobDetail): JobInfo {
   return {
     brandName: normalizeText(job.basicInfo?.brandName),
     storeName: normalizeText(storeInfo?.storeName) ?? normalizeText(job.basicInfo?.storeName),
+    storeCity: normalizeText(storeInfo?.storeCityName) ?? normalizeText(job.basicInfo?.cityName),
     jobName: normalizeText(job.basicInfo?.jobName) ?? normalizeText(job.basicInfo?.jobNickName),
   };
 }

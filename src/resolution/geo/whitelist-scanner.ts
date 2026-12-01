@@ -7,6 +7,7 @@
  */
 
 import type { WhitelistScanHit, WhitelistScanResult } from './geo.types';
+import { maskCityPrefixedBusinessNames } from './city-prefixed-business-names';
 
 /**
  * 地名通名后缀：地名裸词后紧跟这些字样时，命中的是"路/街/公园"等**其他地物**的
@@ -97,6 +98,7 @@ export function scanWhitelistKeysByLongest(
  */
 export function mentionsPlaceNameStandalone(message: string, name: string): boolean {
   if (!name) return false;
+  message = maskCityPrefixedBusinessNames(message);
   let from = 0;
   while (from <= message.length - name.length) {
     const idx = message.indexOf(name, from);

@@ -1258,6 +1258,18 @@ describe('duliday_interview_booking（form → labelList）', () => {
       }) as Promise<BookingResultWithInvite>;
     }
 
+    it.each([
+      { cityName: '苏州', storeInfo: { storeName: '南京肯德基', storeCityName: '南京' } },
+      { cityName: '南京', storeInfo: { storeName: '南京肯德基' } },
+    ])('实际报名工具从门店或兼容岗位城市字段邀南京群', async (basicInfo) => {
+      sponge.fetchJobs.mockResolvedValue({
+        jobs: [{ ...JOB, basicInfo: { ...JOB.basicInfo, ...basicInfo } }],
+      });
+      const result = await executeWithInvite();
+      expect(result.success).toBe(true);
+      expect(groupInvite.invite).toHaveBeenCalledWith(expect.objectContaining({ city: '南京' }));
+    });
+
     it('报名成功后直接拉群：结果进回执、回复指令要求只按结果说话、运营事件带口径', async () => {
       const result = await executeWithInvite();
 
