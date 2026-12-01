@@ -103,6 +103,20 @@ export function resolveTurnContext(input: {
     nowMs,
   } = input;
   const promptMemoryView = adjudicatePromptMemory(sources.memory);
+  const dialogue = selectEvidenceDialogueMessages(conversationCorpusBlocks);
+  // 末尾连发都属本轮。只有经理此前接过候选人真实发言，才允许展示上一段会话的求职意向。
+  const previousReply = dialogue.map((message) => message.role).lastIndexOf('assistant');
+  const hasPriorCandidateTurn =
+    previousReply > 0 &&
+    dialogue
+      .slice(0, previousReply)
+      .some(
+        (message) =>
+          message.role === 'user' &&
+          stripFriendVerifyGreeting(
+            stripMessageDecorations(extractTextFromContent(message.content)),
+          ).trim(),
+      );
   const activeLaborForm = resolveActiveLaborForm(sources.memory, normalizedInput.laborFormIntent);
 
   const stageGoals = Object.fromEntries(
@@ -139,8 +153,13 @@ export function resolveTurnContext(input: {
     },
   });
   const memoryView: MemoryPromptView = {
-    recentSessionSummary: sources.memory.longTerm.recentSessionSummary,
-    adjudication: promptMemoryView,
+    isOpening: !hasPriorCandidateTurn,
+    recentSessionSummary: hasPriorCandidateTurn
+      ? sources.memory.longTerm.recentSessionSummary
+      : null,
+    adjudication: hasPriorCandidateTurn
+      ? promptMemoryView
+      : { ...promptMemoryView, jobIntent: null },
     booking: sources.booking,
     realtimeGroups: sources.realtimeGroups,
     contactName: params.contactName,
@@ -176,7 +195,8 @@ export function resolveTurnContext(input: {
     brandCatalog: sources.brandCatalog,
     mentionedBrands: collectMentionedBrands({
       sources,
-      conversationCorpusBlocks,
+      dialogue,
+      hasPriorCandidateTurn,
       contactName: params.contactName,
     }),
     turnHints: sources.memory.turnHints,
@@ -277,7 +297,8 @@ export function resolveTurnContext(input: {
  */
 function collectMentionedBrands(input: {
   sources: TurnSourceSnapshot;
-  conversationCorpusBlocks: readonly CorpusBlock[];
+  dialogue: ReturnType<typeof selectEvidenceDialogueMessages>;
+  hasPriorCandidateTurn: boolean;
   contactName?: string;
 }): ReadonlySet<string> | null {
   const { sources } = input;
@@ -312,7 +333,7 @@ function collectMentionedBrands(input: {
   // 不剥引用块、不只选候选人自陈：本集合只回答“是否提及”，不负责归属或极性。
   // Agent 自产回复不构成出处（chat 6aaf831e）：其合法推荐由下方岗位池/工单/品牌状态承接；
   // 经理侧只认带来源标记的真人手动文本，经理发图走 visualSheetsByContent。
-  for (const message of selectEvidenceDialogueMessages(input.conversationCorpusBlocks)) {
+  for (const message of input.dialogue) {
     const text = extractTextFromContent(message.content);
     if (message.role !== 'assistant') collect(text);
     else if (text.startsWith(HUMAN_AGENT_MESSAGE_MARKER)) {
@@ -328,7 +349,9 @@ function collectMentionedBrands(input: {
     collectIds(state?.currentBrand?.brandId != null ? [state.currentBrand.brandId] : null);
     collect(state?.excludedBrands?.map((brand) => brand.canonicalName));
   }
-  collect(unwrapUserProfileFactValue(sources.memory.longTerm.semantic.jobIntent?.brands));
+  if (input.hasPriorCandidateTurn) {
+    collect(unwrapUserProfileFactValue(sources.memory.longTerm.semantic.jobIntent?.brands));
+  }
 
   // 与工具 archive.recentBrandPool 相同的三个历史岗位来源，额外承接岗位名中的品牌。
   const jobs = [

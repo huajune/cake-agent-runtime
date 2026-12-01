@@ -72,6 +72,7 @@ export type BookingPromptSnapshot =
 
 /** MemorySection 消费的类型化视图；所有事实已经在 preparation/resolution 层裁决。 */
 export interface MemoryPromptView {
+  isOpening?: boolean;
   recentSessionSummary?: SummaryEntry | null;
   adjudication: PromptMemoryAdjudication;
   booking: BookingPromptSnapshot;
@@ -112,12 +113,15 @@ function promptEvidenceBlock(id: string, content: string): PromptCorpusBlock | n
 function buildMemoryCoreBlock(memory: MemoryPromptView): string {
   const { adjudication } = memory;
   return (
+    (memory.isOpening
+      ? '\n\n[本次对话开场]\n只使用本轮消息、经核实的备注或当前工具事实。未提供求职地点时直接询问城市和区域，不能替候选人填入城市、偏好或面试安排。\n'
+      : '') +
     formatContactNamePreferenceHint(memory.contactName, memory.contactBrandAliases) +
     formatContactCityHint(memory.contactCityHint) +
     formatProfile(adjudication.profile) +
     formatLongTermJobIntent(adjudication.jobIntent) +
     (memory.recentSessionSummary
-      ? `\n\n[最近一次咨询摘要]\n[${memory.recentSessionSummary.endTime?.slice(0, 10) ?? '历史'}] ${memory.recentSessionSummary.summary}\n`
+      ? `\n\n[最近一次咨询摘要]\n上一段会话的记录。只有候选人本次确认后，才可据此描述其当前意向或安排。\n[${memory.recentSessionSummary.endTime?.slice(0, 10) ?? '历史'}] ${memory.recentSessionSummary.summary}\n`
       : '') +
     formatConflictAnnotations(adjudication.conflicts) +
     (adjudication.sessionState
@@ -481,7 +485,7 @@ function formatLongTermJobIntent(preferences: JobIntentFacts | null): string {
   return (
     `\n\n[历史求职意向]\n\n` +
     `_以下是候选人上一段求职会话沉淀的意向（记录于 ${recordedDate}），仅供参考承接；` +
-    `候选人本次会话表达的新意向一律优先，不一致时以本次为准，不要拿旧意向反驳候选人。_\n` +
+    `未经候选人在本次对话确认，不能用旧意向开场或说成候选人本次已提过。本次表达优先。_\n` +
     lines.join('\n')
   );
 }

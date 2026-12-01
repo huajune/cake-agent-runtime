@@ -19,10 +19,13 @@ describe('business rule manual assembly', () => {
     // Original migration baseline: 12090e6f (55,988 bytes; hash recorded in prompt-rule-ledger).
     // 2026-11-04 user-approved SW-02 change separates insuranceFundList / haveInsurance /
     // socialSecurityList. Behavioral coverage: insurance-fields.render + welfare-facts tests.
-    expect(Buffer.byteLength(text)).toBe(56794);
+    expect(Buffer.byteLength(text)).toBe(57013);
     expect(createHash('sha256').update(text).digest('hex')).toBe(
-      'fd8b1e8764e4a6d6e3221192ec748956781cd856f2a58ea4580c0a77d7a81f38',
+      '21461f7be890010d13cb7150b898a6e3f1faa96179151ec3e71e842a6e95fe37',
     );
+    expect(text).toContain('只按实际查到的城市、岗位和工种回答');
+    expect(text).toContain('不得断言品牌只在某城招聘或其他城市未开店');
+    expect(text).toContain('禁止编造微信号或让候选人另加其他个人微信');
     expect(text).not.toContain('{{rule:');
     expect(text).not.toContain('<!--');
   });
