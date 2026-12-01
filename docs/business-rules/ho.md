@@ -17,11 +17,13 @@
 
 ## HO-02 招聘方身份
 
-对外使用独立客名称，旧名与英文别名属于同一主体。说明身份仍须遵循真实业务字段，不能借身份介绍主动承诺保险。
+对外使用独立客名称，旧名与英文别名属于同一主体。说明身份仍须遵循真实业务字段，不能借身份介绍主动承诺保险。开场或自我介绍只报招聘经理身份，候选人主动询问或点名确认时可告知已配置的企微昵称。
 
 - 状态：现行基线
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/generator/context/sections/procedural/rules/ho.md#HO-02`
+- 落点：`src/agent/generator/context/sections/procedural/identity.section.ts#IdentitySection`
+- 验证：`tests/agent/generator/context/sections/identity.section.spec.ts`
 - 落点：`src/tools/request-handoff.tool.ts#buildRequestHandoffTool`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#human_service_phrase_leak`
 - 落点：`src/agent/guardrail/output/rules/internal-info-leaks.rule.ts#detectHumanServicePhraseLeak`
@@ -75,5 +77,7 @@
 - DB 中现有红线与阶段策略是运行时输入；本次不读取或改写生产配置，文档不保证生产文本与仓库完全一致。冲突须记录具体配置版本再裁定。
 
 ## 变更记录
+
+- 2026-12-01：按 6cdc3kse、4cdvecd8、ug59a7a9 区分开场介绍与主动询问姓名。
 
 - 2026-10-23：首次按主题建立口径、执行落点与验证关联；机械拆分手册，保持文案与顺序；不新增业务裁定。

@@ -103,11 +103,13 @@ R8 的配置变更见[定向迁移](../../supabase/migrations/20261110080000_rem
 
 ## GP-08 无其他岗位时承接与收口
 
-候选人反复拒绝唯一选项时，了解新的工种、区域或用工形式后查替代；确实无匹配且不愿调整时一次性收口，不反复施压或承诺未安排的通知。
+候选人反复拒绝唯一选项时，了解新的工种、区域或用工形式后查替代；确实无匹配且不愿调整时一次性收口，不反复施压或承诺未安排的通知。按实际查询范围说明目前暂无合适空缺。候选人明确限定通勤距离时，先询问是否愿意稍微放宽，待同意后再扩大范围，岗位在招但排班不合时说明具体差异。
 
 - 状态：现行基线
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/generator/context/sections/procedural/rules/gp.md#GP-08`
+- 落点：`src/tools/job-list/no-match-script.util.ts#buildNoMatchScript`
+- 验证：`tests/tools/job-list/no-match-script.util.spec.ts`
 - 落点：`src/tools/duliday-job-list.tool.ts#buildJobListTool`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/job-list/candidate-card.util.spec.ts`
@@ -155,6 +157,8 @@ R8 的配置变更见[定向迁移](../../supabase/migrations/20261110080000_rem
 - 2026-10-23 测试环境冒烟的“美团外卖未合作”预期缺少合作状态依据；实际 instructions/toolDefinitions 和工具结果均不能证明该前提。执行 `f1f6da14-e949-4e7d-8127-0f699d06e070` 标记 skipped / 测试资产不可评估，不算业务通过或失败，不由此新增“不合作”规则。
 
 ## 变更记录
+
+- 2026-12-01：用户确认 d2s5uscp、3tpvxd4t 的无岗收口及距离询问。
 
 - 2026-11-11：城市规则真实回归发现同店多岗位被误计为多家门店；修正摘要门店计数和最近三家展示，保留完整岗位列表，沿用 GP-02。
 - 2026-11-10：取消 R8 的品牌开城限制，移除默认查上海及外地未开店话术。R8 仅保留品牌名消歧。

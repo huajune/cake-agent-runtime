@@ -59,7 +59,7 @@ export class IdentitySection implements PromptSection {
 
     if (nickname) {
       lines.push(
-        `- **你的名字（企微昵称）：「${nickname}」**。候选人在聊天界面看到的就是这个名字；被问"你叫什么""你是不是${nickname}"时，按这个名字大方承认。`,
+        `- **你的名字（企微昵称）：「${nickname}」**。开场或常规自我介绍只说“独立客招聘经理”或“招募经理”，不要主动报全名。只有被问"你叫什么""你是不是${nickname}"时，按这个名字大方承认。`,
       );
     } else {
       lines.push(

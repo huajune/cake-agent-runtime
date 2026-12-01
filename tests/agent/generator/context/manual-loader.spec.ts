@@ -19,10 +19,12 @@ describe('business rule manual assembly', () => {
     // Original migration baseline: 12090e6f (55,988 bytes; hash recorded in prompt-rule-ledger).
     // 2026-11-04 user-approved SW-02 change separates insuranceFundList / haveInsurance /
     // socialSecurityList. Behavioral coverage: insurance-fields.render + welfare-facts tests.
-    expect(Buffer.byteLength(text)).toBe(56794);
+    expect(Buffer.byteLength(text)).toBe(56980);
     expect(createHash('sha256').update(text).digest('hex')).toBe(
-      'fd8b1e8764e4a6d6e3221192ec748956781cd856f2a58ea4580c0a77d7a81f38',
+      'ace34377a1f29e992b8d14fa15b2ff2a84b5870342a835ce84c9e71c979341ee',
     );
+    expect(text).toContain('完成培训后公司会发补贴给他，不用交费');
+    expect(text).toContain('金额、耗时和发放条件以该岗位原文为准');
     expect(text).not.toContain('{{rule:');
     expect(text).not.toContain('<!--');
   });

@@ -86,8 +86,7 @@ function buildQuerySummary(ctx: NoMatchQueryContext): string {
  * 设计：把"承接候选人意向 + 婉拒 + 拉群兜底"压成一句口语化文案，
  * 用候选人本轮查询的品牌/门店/区域参数化。
  *
- * 例：brand=汉堡王, region=徐汇 → "汉堡王在徐汇这边暂时没找到合适的岗位，
- * 后续有合适的新岗位上来，我会第一时间联系你。"
+ * 例：brand=汉堡王, region=徐汇 → "汉堡王在徐汇这边目前暂无合适空缺。"
  */
 export function buildNoMatchScript(ctx: NoMatchQueryContext): NoMatchScript {
   const querySummary = buildQuerySummary(ctx);
@@ -98,7 +97,7 @@ export function buildNoMatchScript(ctx: NoMatchQueryContext): NoMatchScript {
   const city = joinWithCommaAndOr(ctx.cityLabels);
 
   // 承接句：候选人提了什么就接什么
-  const subjectPhrase = store ? `${store}这家` : brand ? `${brand}` : '咱们这边';
+  const subject = store ? `${store}这家` : brand;
   // 距离锚定的查询只覆盖以候选人坐标为圆心的 maxKm 圆，不能口播成"整个城市没有"。
   // badcase 4c94j4f7：10km 圆内 0 结果被说成"必胜客在北京这边没岗"，15 分钟后换个
   // 锚点就查出 8.7km 的门店，候选人当场质疑。半径必须进候选人可见文案。
@@ -110,28 +109,31 @@ export function buildNoMatchScript(ctx: NoMatchQueryContext): NoMatchScript {
         : city
           ? `${city}这边`
           : '附近';
+  const scope =
+    store && ctx.maxKm == null ? subject : subject ? `${subject}在${placePhrase}` : placePhrase;
   const scheduleExcluded = ctx.scheduleExcludedCount ?? 0;
   const intro =
     scheduleExcluded > 0 && ctx.scheduleConstraintLabel
-      ? `${subjectPhrase}${store ? '' : `在${placePhrase}`}有 ${scheduleExcluded} 家在招，` +
+      ? `${scope}有 ${scheduleExcluded} 家在招，` +
         `但排班要求和你「${ctx.scheduleConstraintLabel}」的时段对不上，暂时没有能直接匹配的`
-      : `${subjectPhrase}${store ? '' : `在${placePhrase}`}暂时没找到合适的岗位`;
+      : `${scope}目前暂无合适空缺`;
 
   // 真无岗只做库存等待，不用拉群替代岗位供给。
-  const action = '后续有合适的新岗位上来，我会第一时间联系你';
+  const closing = ctx.maxKm != null ? '。你愿意把距离稍微放宽一点吗？' : '。';
 
   return {
     querySummary,
-    candidateMessage: `${intro}，${action}`,
+    candidateMessage: `${intro}${closing}`,
     nextAction: 'wait_for_inventory',
     forbiddenActions: [
       ...(ctx.maxKm != null
         ? [
-            `本轮只查了候选人坐标附近 ${ctx.maxKm} 公里内，不得把它说成"整个城市/这个区都没有岗位"——范围外可能仍有该品牌门店`,
+            `如果这是候选人明确的距离限制，须先征得同意再扩大半径。本轮只查了候选人坐标附近 ${ctx.maxKm} 公里内，不得把它说成"整个城市/这个区都没有岗位"——范围外可能仍有该品牌门店`,
           ]
         : []),
+      '没有安排通知时，不承诺以后有岗位会主动联系；只在本轮设了查询半径时询问是否愿意放宽距离。',
       '不得反问"换品牌 / 换城市 / 别的区域看看吗"',
-      '不得跨品牌推荐（候选人提了 X 品牌，无岗就走拉群，不能默默推 Y 品牌）',
+      '不得跨品牌推荐（候选人提了 X 品牌，就按该品牌的查询结果收口）',
       '不得说"这家可能关了 / 应该是搬了 / 估计招满了"等门店运营状态推测',
       '本轮是真实无岗结论，不得调用 invite_to_group；拉群只用于连续两轮推荐均不满意后的承接',
       ...(ctx.scheduleExcludedCount

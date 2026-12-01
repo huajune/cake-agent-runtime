@@ -33,6 +33,8 @@
 
 ## 居所索引（终态）
 
+2026-12-01，HO-02 的开场身份由 `identity.section.ts` 消费（6cdc3kse 等）。SW-01 明确培训包补贴由公司发放，卡片与详情共用 `formatTrainingPackageMemo`（rr23sudd、byfc4uay）。GP-08 的 `buildNoMatchScript` 按查询范围说明暂无合适空缺，候选人可选择是否放宽距离（d2s5uscp、3tpvxd4t，用户确认）。
+
 2026-11-04 五险一金字段接入（用户明确裁定，关联 SW-02，持续有效）：
 跨工具回答口径唯一居于 `procedural/rules/sw.md#SW-02`，区分五险一金明细、保险购买设置和社保准入；
 “独立日不购买”不代表岗位没有五险一金，缺失不按无、部分项目不补全。

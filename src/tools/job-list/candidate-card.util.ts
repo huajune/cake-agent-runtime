@@ -1,3 +1,4 @@
+import { formatTrainingPackageMemo } from './welfare-facts.util';
 import { formatJobShiftTimeForCandidate } from './format-shift-time.util';
 import { asRecord } from '@infra/utils/object.util';
 /**
@@ -321,7 +322,7 @@ function flattenText(text: unknown): string {
 
 function collectRemarks(job: JobDetail): string {
   const parts: string[] = [];
-  const memo = sanitizeConstraintText(flattenText(job?.welfare?.memo));
+  const memo = sanitizeConstraintText(flattenText(formatTrainingPackageMemo(job?.welfare?.memo)));
   if (memo) parts.push(`福利备注：${memo}`);
   const wtRemark = sanitizeConstraintText(flattenText(job?.workTime?.workTimeRemark));
   if (wtRemark) parts.push(`班次备注：${wtRemark}`);
