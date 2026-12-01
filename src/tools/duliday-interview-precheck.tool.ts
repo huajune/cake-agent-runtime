@@ -77,6 +77,7 @@ import {
   resolveBookedInterviewWindow,
   type BookableSlot,
 } from '@tools/booking/bookable-slot.util';
+import { isDateOnlyWindow } from '@tools/booking/interview-window.util';
 import {
   formatShanghaiDate,
   formatShanghaiTime,
@@ -623,7 +624,8 @@ export function buildInterviewPrecheckTool(
 
           // 海绵查得到即登记为工具确权焦点：轮末写入 currentFocusJob，候选池过期后回复
           // 文本投影失效时焦点也不会一直为空（出站守卫据焦点判"报名成功"是否假回执）。
-          context.ledger.recordAttestedFocusJob(mapJobsToRecommendedSummaries([job])[0]);
+          const focusJob = mapJobsToRecommendedSummaries([job])[0];
+          context.ledger.recordAttestedFocusJob(focusJob);
 
           const formRun = await runForm({
             deps: { ...deps, collectionForms: deps.collectionForms },
@@ -739,6 +741,23 @@ export function buildInterviewPrecheckTool(
             fieldsAnsweredThisTurn: formRun.result.answeredThisTurn,
           });
           const scheduleRule = interviewTimeWaitNotice ? '' : buildScheduleRule(windows);
+          // 只保留本次预检实际给出的钟点，用于下一轮复述。不把历史可约日期存成实时库存。
+          const provenWindows = [
+            ...(scheduleRule
+              ? windows.filter((window) => window.weekday && !isDateOnlyWindow(window))
+              : []),
+            ...bookableSlots.filter((slot) => !slot.dateOnly),
+          ];
+          if (provenWindows.length) {
+            const interviewTimeRanges = [
+              ...new Set(
+                provenWindows
+                  .filter((slot) => slot.startTime && slot.endTime)
+                  .map((slot) => `${slot.startTime}-${slot.endTime}`),
+              ),
+            ];
+            context.ledger.recordAttestedFocusJob({ ...focusJob, interviewTimeRanges });
+          }
           // bookableSlots 在候选人指定日期时会把该日排到最前，"最近可约"必须按日期时间重新取最早一场。
           const nearestBookableSlot = [...bookableSlots]
             .filter((slot) => slot.bookingAllowed)

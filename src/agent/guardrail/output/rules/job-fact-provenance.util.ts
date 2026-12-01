@@ -19,6 +19,8 @@
  */
 
 import { normalizeQuantifiedJobFact } from './job-fact-signals.util';
+import type { TimeRange } from '@resolution/schedule/types';
+import { clockToMinutes, MINUTES_PER_DAY } from '@resolution/schedule/time';
 
 const CN_DIGITS: Readonly<Record<string, number>> = {
   零: 0,
@@ -37,9 +39,9 @@ const CN_DIGITS: Readonly<Record<string, number>> = {
 
 /** 点号写的时刻（"9.30-16.30""7.00--16:30"）：区间另一端也是时刻才转，避免误伤"19.50-21.50 元"。 */
 const DOTTED_RANGE_START_PATTERN =
-  /(\d{1,2})[.．]([0-5]\d)(?=\s*[-~—至到]+\s*(?:次日|凌晨)?\s*\d{1,2}[.．:：][0-5]\d(?!\s*(?:\d|元|块|\/)))/gu;
+  /(\d{1,2})[.．]([0-5]\d)(?=\s*[-~～—至到]+\s*(?:次日|凌晨)?\s*\d{1,2}[.．:：][0-5]\d(?!\s*(?:\d|元|块|\/)))/gu;
 const DOTTED_RANGE_END_PATTERN =
-  /(?<=\d{1,2}[.．:：][0-5]\d\s*[-~—至到]+\s*(?:次日|凌晨)?\s*)(\d{1,2})[.．]([0-5]\d)(?!\s*(?:\d|元|块|\/))/gu;
+  /(?<=\d{1,2}[.．:：][0-5]\d\s*[-~～—至到]+\s*(?:次日|凌晨)?\s*)(\d{1,2})[.．]([0-5]\d)(?!\s*(?:\d|元|块|\/))/gu;
 /** 来源里单独出现的点号时刻（"下午17点21.30都可以"），只进时刻索引。 */
 const LONE_DOTTED_TIME_PATTERN =
   /(?<![\d.])(\d{1,2})[.．]([0-5]\d)(?![\d.]|\s*(?:元|块|\/|%|km|公里))/gu;
@@ -132,7 +134,12 @@ export function buildJobFactProvenanceIndex(texts: readonly string[]): JobFactPr
 }
 
 /** `fact` 为 QUANTIFIED_JOB_FACT_PATTERN 命中的原文片段。 */
-export function isJobFactSupported(fact: string, index: JobFactProvenanceIndex): boolean {
+export function isJobFactSupported(
+  fact: string,
+  index: JobFactProvenanceIndex,
+  flexibleWindows: readonly (TimeRange & { minimumMinutes: number })[] = [],
+  example = false,
+): boolean {
   const normalized = normalizeJobFact(fact);
   if (index.normalizedText.includes(normalized)) return true;
 
@@ -148,7 +155,18 @@ export function isJobFactSupported(fact: string, index: JobFactProvenanceIndex):
 
   const shift = normalized.match(/^(\d{2}:\d{2})-(\d{2}:\d{2})$/);
   if (shift) {
-    return index.clockTimesByLine.some((times) => times.has(shift[1]) && times.has(shift[2]));
+    if (index.clockTimesByLine.some((times) => times.has(shift[1]) && times.has(shift[2])))
+      return true;
+    const from = clockToMinutes(shift[1]);
+    const to = clockToMinutes(shift[2]);
+    const duration = to > from ? to - from : to + MINUTES_PER_DAY - from;
+    return flexibleWindows.some(
+      (window) =>
+        (example || duration >= window.minimumMinutes) &&
+        [from, from + MINUTES_PER_DAY].some(
+          (start) => start >= window.startMinute && start + duration <= window.endMinute,
+        ),
+    );
   }
 
   const unit = normalized.match(/元\/(时|天|月)$/)?.[1];

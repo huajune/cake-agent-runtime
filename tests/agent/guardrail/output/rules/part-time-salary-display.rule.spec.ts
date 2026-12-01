@@ -52,6 +52,20 @@ describe('part_time_salary_display_mismatch（兼职岗按月薪介绍）', () =
     ).toBe('part_time_salary_display_mismatch');
   });
 
+  it('逐项区别补助、否定、候选人问句与肯定月薪', () => {
+    const context = { sessionJobs: [partTimeJob], focusJobId: partTimeJob.jobId };
+    for (const reply of [
+      '全勤奖300元/月，另有房补300元/月。',
+      '没有固定月薪4000元。',
+      '你问的是月薪4000元吗？',
+    ]) {
+      expect(detectPartTimeSalaryDisplayMismatch(reply, context)).toBeNull();
+    }
+    expect(detectPartTimeSalaryDisplayMismatch('餐补300元/月，月薪4000元。', context)?.ruleId).toBe(
+      'part_time_salary_display_mismatch',
+    );
+  });
+
   it('本轮查岗召回的兼职岗同样适用', () => {
     expect(
       detectPartTimeSalaryDisplayMismatch('塔克贝尔值班经理（徐汇店）月薪3000-4000', {

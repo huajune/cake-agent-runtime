@@ -69,6 +69,8 @@ export interface RecommendedJobSummary {
   settlementSummary?: string | null;
   /** 班次摘要（由 composeShiftTimeText 生成）。null 表示工具调用时未获取到班次数据。 */
   shiftSummary?: string | null;
+  /** 最近一次预检取得的面试时段，仅为时刻作证。可约日期仍以实时预检为准。 */
+  interviewTimeRanges?: string[];
   jobCategoryName: string | null;
   ageRequirement?: string | null;
   educationRequirement?: string | null;
@@ -100,6 +102,7 @@ export const RecommendedJobSummarySchema = z.object({
   salaryDesc: z.string().nullable(),
   settlementSummary: z.string().nullable().optional(),
   shiftSummary: z.string().nullable().optional(),
+  interviewTimeRanges: z.array(z.string()).optional(),
   jobCategoryName: z.string().nullable(),
   ageRequirement: z.string().nullable().optional(),
   educationRequirement: z.string().nullable().optional(),

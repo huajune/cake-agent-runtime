@@ -478,6 +478,7 @@ describe('duliday_interview_precheck（collection form 唯一路径）', () => {
     expect(result.collectionVerdict).toBe('collecting');
     expect(result.bookingChecklist.templateText).toContain('姓名：');
     expect(result.interview.bookableSlots.length).toBeGreaterThan(0);
+    expect(context.ledger.jobs.attestedFocusJob?.interviewTimeRanges).toEqual(['10:00-18:00']);
     expect(result.interview.bookableSlots).toEqual(
       expect.arrayContaining([expect.objectContaining({ bookingAllowed: true })]),
     );
@@ -1001,6 +1002,7 @@ describe('duliday_interview_precheck（collection form 唯一路径）', () => {
       expect(pending.recap.candidateMessage).toContain('姓名：兮兮');
       expect(pending._replyInstruction).toContain('禁止展示为可选时间');
       expect(pending._replyInstruction).not.toContain('允许一轮确认资料并选时间');
+      expect(context.ledger.jobs.attestedFocusJob?.interviewTimeRanges).toBeUndefined();
       expect(
         pending.interview.bookableSlots.every(
           (slot: { bookingAllowed: boolean }) => !slot.bookingAllowed,
