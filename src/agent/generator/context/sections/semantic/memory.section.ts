@@ -22,6 +22,7 @@ import {
 import type { RecommendedJobSummary } from '@resolution/job/types';
 import { normalizeJobId } from '@resolution/job';
 import type { SignupWorkOrderItem } from '@sponge/sponge.types';
+import type { RecentPostInterviewEntry } from '@tools/booking/booking-snapshot.types';
 import type {
   PromptMemoryAdjudication,
   PromptMemoryConflict,
@@ -40,6 +41,8 @@ export interface BookingLocationDetails {
   /** 门店所在城市（岗位详情 storeInfo.storeCityName），供城市出处门消费；prompt 不单独渲染。 */
   storeCity?: string;
   interviewMethod?: string;
+  processRemark?: string;
+  secondInterviewMethod?: string;
   interviewAddress?: string;
 }
 
@@ -62,12 +65,13 @@ export interface BookingPromptEntry {
  */
 export type BookingPromptSnapshot =
   | { state: 'hidden' }
-  | { state: 'none' }
+  | { state: 'none'; recentPostInterviewEntries?: RecentPostInterviewEntry[] }
   | {
       state: 'active';
       source: 'active_booking' | 'out_of_band' | 'snapshot';
       entries: BookingPromptEntry[];
       syncing: boolean;
+      recentPostInterviewEntries?: RecentPostInterviewEntry[];
     };
 
 /** MemorySection 消费的类型化视图；所有事实已经在 preparation/resolution 层裁决。 */
@@ -270,7 +274,8 @@ function formatBookingEntryNotes(entry: BookingPromptEntry): string {
 /** 把类型化预约快照渲染成模型证据，不在加载层拼 Prompt 文案。 */
 export function renderBookingPrompt(snapshot: BookingPromptSnapshot): string {
   if (snapshot.state === 'hidden') return '';
-  if (snapshot.state === 'none') return NO_BOOKING_STATUS_BLOCK;
+  const postInterview = formatPostInterviewEntries(snapshot.recentPostInterviewEntries ?? []);
+  if (snapshot.state === 'none') return postInterview || NO_BOOKING_STATUS_BLOCK;
 
   const visible = visibleBookingEntries(snapshot);
   const parts = [
@@ -281,7 +286,23 @@ export function renderBookingPrompt(snapshot: BookingPromptSnapshot): string {
     ...(visible.length > 0 ? [BOOKING_CONTEXT_SHARED_RULES] : []),
     ...(snapshot.syncing ? [BOOKING_SYNCING_BLOCK] : []),
   ];
-  return parts.length > 0 ? `\n\n[当前预约信息]\n\n${parts.join('\n\n')}` : '';
+  const active = parts.length > 0 ? `\n\n[当前预约信息]\n\n${parts.join('\n\n')}` : '';
+  return active + postInterview;
+}
+
+function formatPostInterviewEntries(entries: readonly RecentPostInterviewEntry[]): string {
+  if (!entries.length) return '';
+  const labels = entries.map(
+    ({ brandName, projectName, jobName }) =>
+      [brandName, projectName, sanitizeJobDisplayText(jobName ?? null)]
+        .filter(Boolean)
+        .join(' · ') || '岗位名称未提供',
+  );
+  return (
+    '\n\n[近期已通过/待入职工单]\n\n' +
+    labels.map((label) => `- ${label}`).join('\n') +
+    '\n以上是本人已进入试工或入职跟进阶段的只读记录。不得重复报名、改约或取消。候选人询问其中岗位的面试结果、试工安排、报到改期或入职手续时，调用 request_handoff(reasonCode="onboarding_paperwork") 请真人对接；不得播报录用结果或自行安排到店。'
+  );
 }
 
 /** 当前快照是否真的会向模型暴露 [当前预约信息]。 */
@@ -594,13 +615,10 @@ function formatSessionFacts(
 export function formatBookingContext(
   workOrder: SignupWorkOrderItem,
   index = 1,
-  location?: {
-    storeAddress?: string;
-    interviewMethod?: string;
-    interviewAddress?: string;
-  },
+  location?: BookingLocationDetails,
 ): string {
   const displayJobName = sanitizeJobDisplayText(workOrder.jobName ?? null);
+  const isAiInterview = location?.interviewMethod === 'AI面试';
   const businessLines = [
     workOrder.brandName ? `品牌: ${workOrder.brandName}` : null,
     workOrder.projectName ? `门店/项目: ${workOrder.projectName}` : null,
@@ -610,9 +628,16 @@ export function formatBookingContext(
     workOrder.signUpTime ? `报名时间: ${workOrder.signUpTime}` : null,
     // 海绵下发；缺了它模型只看到「约面待确认」这个无日期状态词，
     // 会把"已排期"语义补全成"还在等门店确认排期"。
-    workOrder.interviewTime ? `面试时间: ${workOrder.interviewTime}` : null,
-    location?.storeAddress ? `工作门店地址: ${location.storeAddress}` : null,
+    workOrder.interviewTime && !isAiInterview ? `面试时间: ${workOrder.interviewTime}` : null,
+    isAiInterview
+      ? 'AI 面试登记时段仅用于调度。通知未给出截止时间时，收到入口即可按通知完成，不要用历史登记时段建议最晚何时完成。'
+      : null,
+    location?.storeAddress && !isAiInterview ? `工作门店地址: ${location.storeAddress}` : null,
     location?.interviewMethod ? `面试形式: ${location.interviewMethod}` : null,
+    location?.processRemark ? `本岗位公开面试流程: ${location.processRemark}` : null,
+    location?.secondInterviewMethod
+      ? `第一轮通过后的复试形式（时间等通知）: ${location.secondInterviewMethod}`
+      : null,
     location?.interviewAddress ? `面试地址: ${location.interviewAddress}` : null,
   ].filter((line): line is string => Boolean(line));
 

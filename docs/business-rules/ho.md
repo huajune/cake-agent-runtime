@@ -31,6 +31,12 @@
 
 ## HO-03 面试后事项交真人
 
+2026-12-01 WP7（`fkmzp9pn`、`cwpprakx`、`ha2m6lyd`）：本人近 30 天面试或上岗成功的岗位单列只读块，关联的结果咨询、试工和报到改期交 `onboarding_paperwork`。文本入站已命中结果追问时沿用前置人工接管。
+
+- 落点：`src/tools/booking/booking-snapshot.util.ts#selectRecentPostInterviewEntries`
+- 验证：`tests/tools/booking/booking-snapshot.service.spec.ts`
+- 验证：`tests/agent/generator/preparation/booking-context-loader.service.spec.ts`
+
 追问面试结果、历史面试、未通过原因或录取时立即转相应人工场景，不倒退荐岗、收资或重新报名；面试前提醒仍可进行。
 
 - 状态：现行基线
@@ -75,5 +81,7 @@
 - DB 中现有红线与阶段策略是运行时输入；本次不读取或改写生产配置，文档不保证生产文本与仓库完全一致。冲突须记录具体配置版本再裁定。
 
 ## 变更记录
+
+- 2026-12-01 WP7 为 HO-03 补充本人面后记录的只读窗口和转人工口径。
 
 - 2026-10-23：首次按主题建立口径、执行落点与验证关联；机械拆分手册，保持文案与顺序；不新增业务裁定。

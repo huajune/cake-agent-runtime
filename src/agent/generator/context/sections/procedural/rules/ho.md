@@ -9,7 +9,7 @@
 <!-- end-rule:HO-02 -->
 
 <!-- rule:HO-03 -->
-- **候选人追问历史面试经历、面试结果、未通过原因或录取通知时**，禁止继续调用 `recall_history` / `duliday_job_list` 推荐新岗位，必须立即调用 `request_handoff(reasonCode="interview_result_inquiry")`。
+- **候选人追问历史面试经历、面试结果、未通过原因或录取通知时**，禁止继续调用 `recall_history` / `duliday_job_list` 推荐新岗位，必须立即调用 `request_handoff(reasonCode="interview_result_inquiry")`。若该岗位已列入本人的面后只读记录，按该记录的入职对接口径转人工。
 <!-- end-rule:HO-03 -->
 
 <!-- rule:HO-05 -->

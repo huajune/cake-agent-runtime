@@ -126,7 +126,7 @@ describe('buildPreHandoffReceipt', () => {
       },
     ]);
     expect(receipt?.text).toBe(
-      '肯德基 的报名资料已经提交成功了，这个岗位是等通知的，第一轮是 AI 面试，面试链接会短信发到你手机，留意短信并按时完成；通过后店长再联系你。',
+      '肯德基 的报名资料已经提交成功了，这个岗位是等通知的，第一轮是 AI 面试，面试链接会短信发到你手机，留意短信并按通知要求完成。',
     );
     expect(receipt?.text).not.toContain('电话联系');
   });

@@ -105,6 +105,26 @@ describe('BookingContextLoaderService', () => {
   });
 
   describe('load（快照优先）', () => {
+    it('面后记录为独立只读块：即使与指针重复，也不加载该岗位的面试动作', async () => {
+      const entry = { workOrderId: 88, brandName: '肯德基', projectName: '城南店' };
+      snapshot.load.mockResolvedValue({
+        status: 'ok',
+        entries: [],
+        recentPostInterviewEntries: [entry],
+      });
+      longTerm.getActiveBookings.mockResolvedValue([
+        { work_order_id: 88, linked_at: new Date().toISOString() },
+      ]);
+      const result = await service.load(
+        memoryWithPhone({ name: '张三' }),
+        params,
+        '试工能换一天吗？',
+      );
+      expect(renderBookingPrompt(result)).toContain('肯德基 · 城南店');
+      expect(renderBookingPrompt(result)).not.toContain('[当前预约信息]');
+      expect(visibleBookingWorkOrders(result)).toEqual([]);
+      expect(sponge.getCachedWorkOrderById).not.toHaveBeenCalled();
+    });
     it('有本人手机号时按手机号查快照：传本会话账号、已知姓名，关键词穿透缓存；同时刷新手机号→会话索引', async () => {
       snapshot.load.mockResolvedValue({
         status: 'ok',
@@ -390,6 +410,35 @@ describe('BookingContextLoaderService', () => {
       }),
     );
   });
+
+  it.each([
+    ['先做线上AI面试。通过后通知店长到店复试。', true],
+    ['仅限本地户籍。通过后安排店长复试。', false],
+  ])(
+    '主聊不调用工具时，预约块也能说明本岗位公开复试流程并排除内部条件',
+    async (remark, isPublic) => {
+      snapshot.load.mockResolvedValue({ status: 'ok', entries: [supplierEntry] });
+      sponge.fetchJobs.mockResolvedValue({
+        jobs: [
+          {
+            interviewProcess: {
+              firstInterview: { firstInterviewWay: 'AI面试', firstInterviewDesc: remark },
+              secondInterview: { secondInterviewWay: '线下面试' },
+            },
+          },
+        ],
+      });
+      const result = await service.load(
+        memoryWithPhone({ name: '张三' }),
+        params,
+        '要直接去面试吗？',
+      );
+      const prompt = renderBookingPrompt(result);
+      expect(prompt).toContain('第一轮通过后的复试形式（时间等通知）: 线下面试');
+      if (isPublic) expect(prompt).toContain(remark);
+      else expect(prompt).not.toContain('仅限本地户籍');
+    },
+  );
 
   it('不询问定位的回合不拉取岗位地址详情', async () => {
     longTerm.getActiveBookings.mockResolvedValue([{ work_order_id: 449822 }]);

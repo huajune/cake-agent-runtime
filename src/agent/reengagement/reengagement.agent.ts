@@ -84,6 +84,7 @@ export const REENGAGEMENT_BLOCK_REASONS = [
   'interview_done_reported',
   'result_inquiry_already_sent',
   'interview_reminder_already_sent',
+  'ai_interview_already_completed',
   'confirmation_already_sent',
   'interview_not_started_per_chat',
   'chat_interview_time_mismatch',
@@ -97,6 +98,10 @@ export type ReengagementBlockReason = (typeof REENGAGEMENT_BLOCK_REASONS)[number
 /** 聊天约定时间与工单时间差异小于该值按同一时间处理（工单精确到分钟）。 */
 const INTERVIEW_TIME_MATCH_TOLERANCE_MS = 60_000;
 
+/** 只对照截止引文内的日期及钟点格式；通知语义和工单归属由本轮结构化决策判定。 */
+const AI_DEADLINE_TIME_PART =
+  /(?:\d{4}[-/年])?\d{1,2}[-/月]\d{1,2}[日号]?|(?:本|下)?(?:周|星期)[一二三四五六日天]|[今明后][天日]|[次当]日|上午|下午|中午|凌晨|晚上|早上|(?:[01]?\d|2[0-3])[:：][0-5]\d|(?:[01]?\d|2[0-3]|[零一二两三四五六七八九十]{1,3})点(?:半|[零一二三四五六七八九十\d]{1,3}分)?/gu;
+
 // 字段顺序即模型生成顺序：判定依据（reason）必须先于 decision 产出，
 // 强制“先摆证据再下结论”。曾有判例：模型推理已识别到候选人放弃岗位，
 // 但 decision 排在最前导致先写了 send，随后的分析未能修正结论。
@@ -105,6 +110,12 @@ const REENGAGEMENT_OUTPUT_SCHEMA = z.object({
     .string()
     .describe(
       '判定依据：引用近期对话里决定发送或跳过的关键证据（谁在何时说了什么）；只引用输入证据，不得补写未提供的阅读状态或当前活动',
+    ),
+  aiDeadlineQuote: z
+    .string()
+    .default('')
+    .describe(
+      '仅在 AI 面试提醒回复中转述具体截止时，逐字引用本岗位公开流程或本场通知中含截止时间的原句。没有明确时限时留空并省略具体时间。',
     ),
   chatAgreedInterviewTime: z
     .string()
@@ -276,7 +287,8 @@ export class ReengagementAgent {
         : (output.blockReason ?? 'none');
       const temporalCorrection = this.correctInterviewTemporalFacts(
         ctx,
-        output.message,
+        output,
+        memory,
         composeNow,
       );
       const text = temporalCorrection.text;
@@ -432,6 +444,10 @@ export class ReengagementAgent {
     const blockReason = output.blockReason ?? 'none';
     const hasMessage = !!output.message?.trim();
 
+    if (blockReason === 'ai_interview_already_completed' && !this.isAiInterviewReminder(ctx)) {
+      return 'ai_completion_outside_ai_reminder';
+    }
+
     // 「候选人还在等回复」的确定性前提：对话以候选人消息结尾。最后一条已是 assistant
     // （Agent 或真人）时不成立，纠正重试，避免模型拿更早的问题跳过到点任务。
     if (
@@ -486,6 +502,10 @@ export class ReengagementAgent {
     memory: ReengagementMemorySnapshot,
     now: number,
   ): string {
+    const aiReminder = this.isAiInterviewReminder(ctx);
+    const remoteReminderClock = aiReminder
+      ? 'AI 面试的工单时段只用于调度。提醒按原通知入口完成，只转述本岗位流程或真实通知明确给出的截止时间；没有明确截止就不报钟点。'
+      : '提醒钟点一律按工单时间。';
     return [
       '你是「独立客」的招募经理，正在企业微信上为大型企业开展招聘，帮候选人对接合适的岗位，覆盖蓝领和白领岗位。候选人看到的这个企微账号就是你本人。此刻候选人已经沉默或到了某个关键节点，你要主动发一条简短、自然的消息，把 TA 往前推进一步。',
       '',
@@ -541,26 +561,31 @@ export class ReengagementAgent {
               ? []
               : [
                   this.isRemoteInterview(ctx)
-                    ? `- 时间口径（本次为${this.resolveInterviewMethodLabel(ctx)}，不到店；工单为准）：状态摘要里的面试时间来自工单登记，提醒钟点一律按工单时间。AI/线上面试的「X 点前完成」「截止 X 点」「X 点之前做完」是完成时限，不是面试时间：本次不适用时间不一致判定，不得填入 chatAgreedInterviewTime，interviewTimeMismatch 必须为 false，blockReason 不得为 chat_interview_time_mismatch。`
+                    ? `- 时间口径（本次为${this.resolveInterviewMethodLabel(ctx)}，不到店；工单为准）：状态摘要里的面试时间来自工单登记。${remoteReminderClock}AI/线上面试的「X 点前完成」「截止 X 点」「X 点之前做完」是完成时限，不是面试时间：本次不适用时间不一致判定，不得填入 chatAgreedInterviewTime，interviewTimeMismatch 必须为 false，blockReason 不得为 chat_interview_time_mismatch。`
                     : '- 时间口径（工单为准，聊天不一致则不发）：状态摘要里的面试时间来自工单登记。先检查近期对话：若候选人（user）或招募经理（assistant）已明确约定、确认或更正了本次面试（同一岗位、同一工单）的实际时间，且该时间与工单面试时间不同（日期或钟点任一不同），必须把该时间填入 chatAgreedInterviewTime（YYYY-MM-DD HH:mm，相对日期按该条消息的发送时间换算），interviewTimeMismatch=true，blockReason=chat_interview_time_mismatch，decision=skip，message 留空。提醒钟点不得改写成聊天时间——工单需由运营修正后系统再按新时间提醒。对话中没有明确时间约定、约定时间与工单一致、或无法确认该时间属于本工单本次面试时，interviewTimeMismatch=false、chatAgreedInterviewTime 留空，一律按工单时间处理，不得据此 skip。',
-                  '- 候选人（user）本人最新明确表示取消面试、去不了/不去了、无法参加，或不再考虑这个岗位：blockReason=candidate_declined_interview。候选人得知岗位要求或条件后表示无法接受，即使语气委婉、未直接声明取消，也属于放弃本岗位；只认候选人本人的明确表态，不能用自动回复替候选人表态。',
+                  '- 候选人（user）本人最新明确表示取消面试、去不了/不去了、无法参加，或不再考虑这个岗位：blockReason=candidate_declined_interview。候选人得知岗位要求或条件后表示无法接受，即使语气委婉、未直接声明取消，也属于放弃本岗位；“好的”“谢谢”“先这样”只代表结束对话，不阻止本次提醒。只认候选人本人的明确表态，不能用自动回复替候选人表态。',
                   `- candidate_declined_interview 的另一类证据：带有来源标记 ${HUMAN_AGENT_MESSAGE_MARKER} 的真人招募经理明确将本次面试改推为其他岗位，且此后没有重新确认参加本次面试。没有该标记的 assistant 消息不得当作真人改推证据；仅角色为 assistant 不代表真人。单纯邀请进群、说「群里看新岗位」「稍后邀你进群」属于群收口话术，不是候选人放弃信号；招募经理为本次面试拉群同样不属于放弃信号。既无候选人明确放弃、也无上述真人改推证据时，不得判 candidate_declined_interview。`,
                   '- 招募经理（assistant）明确表示不用参加本次面试，理由包括面试取消、已经招满、不合适等：blockReason=manager_cancelled_interview。**婉拒也算取消**：招募经理在了解候选人条件后给出否定性结论，且此后没有重新确认面试继续的，同样命中本条；候选人接受该否定结论可作为补充证据。不要求出现明确取消措辞，也不得因工单仍显示约面成功而放行发送。',
                   '- 对话已经给出面试通过、未通过、录用或淘汰等结果，或者已有充分证据表明面试流程已经终止：blockReason=interview_result_known。等待通知或尚不知道结果不算已有结果。',
                   '- 招募经理（assistant）在本次面试时间**之后**已经发出询问本次面试结果、是否完成或面试是否顺利的语句：blockReason=result_inquiry_already_sent。只看发送时间晚于状态摘要中面试时间的询问；面试时间之前发出的完成情况或到店情况询问是进程确认，不算已询问结果。候选人自己询问结果不属于此项。',
                 ]),
+            ...(aiReminder
+              ? [
+                  `- 本次报名完成之后，候选人或带 ${HUMAN_AGENT_MESSAGE_MARKER} 标记的真人招募经理已明确说本工单的 AI 面试已完成（如“昨天做完 AI 面了”“已面完在等结果”），即使工单仍显示约面成功也要 blockReason=ai_interview_already_completed、decision=skip、message 留空。报名之前、别的工单、单纯发送面试码、询问“做完了吗”、普通 assistant 推测或只说“等通知”均不构成已完成。`,
+                ]
+              : []),
             ...(ctx.scenario.code === 'interview_reminder'
               ? ctx.jobData.touchVariant === 'd2_confirm'
                 ? [
                     '- 本场景是面试前 2 天的意向确认；若报名成功当轮之后，招募经理（assistant）已经另行发出过确认候选人是否还在找工作、是否仍会参加本次面试的同类消息：blockReason=confirmation_already_sent。预约成功当轮的时间地点告知与收尾叮嘱不算另行确认。',
                     this.isRemoteInterview(ctx)
-                      ? '- 本次面试的具体钟点一律按状态摘要里的工单面试时间；AI/线上面试的完成时限或截止时间不是面试时间，不得据此改写钟点或跳过。候选人可能同时有多个面试；近期对话中出现的其它岗位、其它工单的面试时间，禁止用来生成本次确认。'
+                      ? `- ${remoteReminderClock}AI/线上面试的完成时限或截止时间不是面试时间，不得据此改写钟点或跳过。候选人可能同时有多个面试；只用本次工单的事实。`
                       : '- 本次面试的具体钟点一律按状态摘要里的工单面试时间；聊天约定了不同时间的按上面的时间口径不发。候选人可能同时有多个面试；近期对话中出现的其它岗位、其它工单的面试时间，禁止用来生成本次确认。',
                   ]
                 : [
                     '- 本场景是面试提醒；只有招募经理（assistant）在**面试当天**（发送时间与状态摘要中面试时间同一天）另行发出过提醒候选人参加本次面试的语句才算已提醒：blockReason=interview_reminder_already_sent。前一天或更早发出的提醒不算，今天照常提醒。以下都不算已提醒：预约成功当轮的告知与收尾叮嘱（时间地点确认、到场准备要求）、改时间或通知面试时间、询问 AI 面试是否完成、发送面试码/二维码、发送地址、面试前 1–3 天的求职意向确认。可用状态摘要里的报名完成时间区分：与其紧邻的消息属于预约当轮。',
                     this.isRemoteInterview(ctx)
-                      ? '- 本次面试的具体钟点一律按状态摘要里的工单面试时间；AI/线上面试的完成时限或截止时间不是面试时间，不得据此改写钟点或跳过。候选人可能同时有多个面试；近期对话中出现的其它岗位、其它工单的面试时间，禁止用来生成本次提醒。'
+                      ? `- ${remoteReminderClock}AI/线上面试的完成时限或截止时间不是面试时间，不得据此改写钟点或跳过。候选人可能同时有多个面试；只用本次工单的事实。`
                       : '- 本次面试的具体钟点一律按状态摘要里的工单面试时间；聊天约定了不同时间的按上面的时间口径不发。候选人可能同时有多个面试；近期对话中出现的其它岗位、其它工单的面试时间，禁止用来生成本次提醒。',
                   ]
               : ctx.scenario.code === 'post_interview_onboarding'
@@ -624,6 +649,13 @@ export class ReengagementAgent {
   private isRemoteInterview(ctx: ReengagementComposeContext): boolean {
     const method = parseInterviewMethod(ctx.bookingContext?.interviewType);
     return method !== null && !requiresStoreVisit(method);
+  }
+
+  private isAiInterviewReminder(ctx: ReengagementComposeContext): boolean {
+    return (
+      ctx.scenario.code === 'interview_reminder' &&
+      parseInterviewMethod(ctx.bookingContext?.interviewType) === 'AI面试'
+    );
   }
 
   private resolveInterviewMethodLabel(ctx: ReengagementComposeContext): string {
@@ -778,14 +810,22 @@ export class ReengagementAgent {
       if (!isOnboarding && booking?.interviewRequirement) {
         lines.push(`- 面试要求：${booking.interviewRequirement}`);
       }
+      if (this.isAiInterviewReminder(ctx) && booking?.aiProcessRemark)
+        lines.push(`- 本岗位公开面试流程：${booking.aiProcessRemark}`);
       if (!isOnboarding && booking?.interviewAt != null && Number.isFinite(booking.interviewAt)) {
-        lines.push(`- 面试时间：${formatShanghaiTime(booking.interviewAt)}`);
-        if (ctx.jobData.touchVariant === 'd2_confirm') {
+        if (this.isAiInterviewReminder(ctx)) {
           lines.push(
-            `- 面试日期（含星期）：${formatShanghaiDateWithWeekday(booking.interviewAt, 0)}`,
+            `- AI 面试工单登记日期（仅作调度）：${formatShanghaiDateWithWeekday(booking.interviewAt, 0)}`,
           );
+        } else {
+          lines.push(`- 面试时间：${formatShanghaiTime(booking.interviewAt)}`);
+          if (ctx.jobData.touchVariant === 'd2_confirm') {
+            lines.push(
+              `- 面试日期（含星期）：${formatShanghaiDateWithWeekday(booking.interviewAt, 0)}`,
+            );
+          }
+          lines.push(`- 面试日期相对当前：${formatRelativeShanghaiDate(booking.interviewAt, now)}`);
         }
-        lines.push(`- 面试日期相对当前：${formatRelativeShanghaiDate(booking.interviewAt, now)}`);
       }
     }
     return lines.length > 0 ? lines.join('\n') : '（无额外状态信息）';
@@ -892,11 +932,35 @@ export class ReengagementAgent {
 
   private correctInterviewTemporalFacts(
     ctx: ReengagementComposeContext,
-    message: string,
+    output: ReengagementOutput,
+    memory: ReengagementMemorySnapshot,
     now: number,
   ): { text: string; reason?: string } {
+    const message = output.message;
     if (ctx.scenario.phase !== 'post_booking' || ctx.scenario.code !== 'interview_reminder') {
       return { text: message };
+    }
+    if (this.isAiInterviewReminder(ctx)) {
+      const timeParts = message.match(AI_DEADLINE_TIME_PART) ?? [];
+      if (timeParts.length === 0) return { text: message };
+      const quote = output.aiDeadlineQuote?.trim();
+      const sources = [
+        ctx.bookingContext?.aiProcessRemark,
+        ctx.bookingContext?.interviewRequirement,
+        ...memory.recentMessages
+          .filter((entry) => entry.role === 'user' || isHumanAgentTextMessage(entry))
+          .map((entry) => stripTimeContext(entry.content)),
+      ];
+      if (
+        quote &&
+        timeParts.every((part) => quote.includes(part)) &&
+        sources.some((source) => source?.includes(quote))
+      )
+        return { text: message };
+      return {
+        text: '记得按本次面试通知里的入口和要求在线完成 AI 面试。',
+        reason: 'ai_deadline_unattested',
+      };
     }
     const interviewAt = ctx.bookingContext?.interviewAt;
     if (interviewAt == null || !Number.isFinite(interviewAt)) return { text: message };
