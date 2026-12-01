@@ -215,7 +215,7 @@
 
 ## IB-13 复聊提醒与回访
 
-2026-12-01 WP7（`83awm4fl`、`9glgjegv`）：报名后本人或真人经理明确完成本工单的 AI 面试时停止提醒。群收口和礼貌道别仍可按工单提醒。
+2026-12-01 WP7（`83awm4fl`、`9glgjegv`）：报名后本人或真人经理明确完成本工单的 AI 面试时停止提醒，运营可在复聊详情查看该原因。群收口和礼貌道别仍可按工单提醒。
 
 复聊使用独立链路：按实际工单、真人来源和候选人诉求判断是否提醒或停止。仅到店面试适用聊天约定时间不一致闸；AI完成截止不当成改约时间。
 
@@ -229,6 +229,7 @@
 - 落点：`src/tools/booking/booking-snapshot.util.ts#isWorkOrderOwnedByCandidate`
 - 落点：`src/agent/reengagement/follow-up.processor.ts#process`
 - 验证：`tests/agent/reengagement/reengagement.agent.spec.ts`
+- 验证：`tests/web/reengagement-decision-reason-labels.spec.ts`
 - 验证：`tests/agent/reengagement/scenario-registry.spec.ts`
 - 验证：`tests/biz/candidate-progress/candidate-progress.service.spec.ts`
 - 验证：`tests/agent/reengagement/follow-up.processor.spec.ts`
