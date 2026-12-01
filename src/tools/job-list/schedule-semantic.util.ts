@@ -1,4 +1,6 @@
+// business-rules: SH-03
 import type { CandidateScheduleConstraint } from '@resolution/schedule/types';
+import { averageWeeklyDays, monthlyToWeeklyDays } from '@resolution/schedule/frequency';
 import { asRecord, isRecord } from '@infra/utils/object.util';
 /**
  * 既有周频约束的解释与匹配。日内班次只由 resolution/schedule 的结构化规则处理。
@@ -91,13 +93,7 @@ function deriveStructuredScheduleSemantics(
   const wm = asRecord(parsed.weekAndMonthWorkTime);
   if (!wm) return [];
 
-  const limitType = typeof wm.onWorkLimitType === 'string' ? wm.onWorkLimitType : '';
-  const unit = typeof wm.onWorkTimeUnit === 'string' ? wm.onWorkTimeUnit : '';
-
-  let weeklyWorkDays = resolveWeeklyWorkDays(wm).days;
-  if (weeklyWorkDays === null && unit === '天' && /至少/.test(limitType)) {
-    weeklyWorkDays = numberOf(wm.onWorkTime);
-  }
+  const weeklyWorkDays = resolveEffectiveWeeklyWorkDays(wm).minDays;
 
   if (weeklyWorkDays !== null && weeklyWorkDays >= 5) {
     return ['requires_full_week'];
@@ -118,18 +114,40 @@ function deriveStructuredScheduleSemantics(
  * 工作日也要到岗），此时 perWeekWorkDays 不是周频，须换算成平均每周天数；直接当周频读会把
  * 做一休一当成"每周 1 天"，既在卡片上误报，又被判成低频岗放给只做周末的候选人。
  */
-export function resolveWeeklyWorkDays(wm: {
-  perWeekWorkDays?: unknown;
-  perWeekRestDays?: unknown;
-}): {
-  days: number | null;
+export function resolveEffectiveWeeklyWorkDays(wm: Record<string, unknown>): {
+  minDays: number | null;
   cyclic: boolean;
+  sourceLabel: string | null;
 } {
   const work = numberOf(wm.perWeekWorkDays);
   const rest = numberOf(wm.perWeekRestDays);
-  if (work === null) return { days: null, cyclic: false };
-  if (rest === null || work + rest === 7 || work + rest <= 0) return { days: work, cyclic: false };
-  return { days: Math.floor((7 * work) / (work + rest)), cyclic: true };
+  if (work !== null && Number.isInteger(work) && work > 0 && work <= 7) {
+    if (rest !== null && Number.isInteger(rest) && rest >= 0 && work + rest !== 7) {
+      return { minDays: averageWeeklyDays(work, work + rest), cyclic: true, sourceLabel: null };
+    }
+    return { minDays: work, cyclic: false, sourceLabel: `每周 ${work} 天` };
+  }
+  const count = numberOf(wm.onWorkTime);
+  if (
+    wm.onWorkLimitType === '至少上岗' &&
+    wm.onWorkTimeUnit === '天' &&
+    count !== null &&
+    Number.isInteger(count) &&
+    count > 0
+  ) {
+    if (wm.arrangementCycleType === '每月' && count <= 31) {
+      return {
+        minDays: monthlyToWeeklyDays(count),
+        cyclic: false,
+        sourceLabel: `每月至少 ${count} 天`,
+      };
+    }
+    // 早期快照没有 arrangementCycleType，按既有“至少上岗 N 天”周频协议读取。
+    if ((wm.arrangementCycleType == null || wm.arrangementCycleType === '每周') && count <= 7) {
+      return { minDays: count, cyclic: false, sourceLabel: `每周至少 ${count} 天` };
+    }
+  }
+  return { minDays: null, cyclic: false, sourceLabel: null };
 }
 
 function numberOf(value: unknown): number | null {
@@ -144,9 +162,17 @@ function numberOf(value: unknown): number | null {
 export function matchScheduleConstraint(
   semantics: ScheduleSemantic[],
   constraint: CandidateScheduleConstraint | undefined | null,
+  minWeeklyDays: number | null = null,
 ): { matched: boolean; reason?: string } {
   if (!constraint) return { matched: true };
   const has = (s: ScheduleSemantic) => semantics.includes(s);
+  const cap = Math.min(constraint.maxDaysPerWeek ?? 7, constraint.onlyWeekends ? 2 : 7);
+  if (minWeeklyDays !== null && minWeeklyDays > cap) {
+    return {
+      matched: false,
+      reason: `岗位每周需要约 ${minWeeklyDays} 天，超过候选人每周最多 ${cap} 天`,
+    };
+  }
 
   if (constraint.onlyWeekends) {
     // 冲突语义必须先于宽松语义判定。海绵岗位可能同时标记“灵活排班”和

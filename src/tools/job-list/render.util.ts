@@ -22,7 +22,7 @@ import { sanitizeJobDisplayText, sanitizeLaborFormForDisplay } from '@resolution
 import { asRecord, asRecordArray } from '@infra/utils/object.util';
 import type { JobDetail } from '@sponge/sponge.types';
 import { formatJobShiftTime } from '@tools/job-list/format-shift-time.util';
-import { resolveWeeklyWorkDays } from '@tools/job-list/schedule-semantic.util';
+import { resolveEffectiveWeeklyWorkDays } from '@tools/job-list/schedule-semantic.util';
 import {
   buildJobPolicyAnalysis,
   cleanPolicyText,
@@ -805,6 +805,7 @@ function renderWorkTimeSection(job: JobDetail): string {
 
   // 每周/每月排班（海绵2.0 weekAndMonthWorkTime）
   const wm = asRecord(wt.weekAndMonthWorkTime) ?? {};
+  const weekly = resolveEffectiveWeeklyWorkDays(wm);
   const cycleLabel = hasValue(wm.arrangementCycleType) ? String(wm.arrangementCycleType) : '';
   const wmParts: string[] = [];
   // 做X休Y（用中文数字以触发"做六休一"等全周强排班识别）。
@@ -819,12 +820,14 @@ function renderWorkTimeSection(job: JobDetail): string {
       if (weekWorkDays + weekRestDays === 7) {
         renderedWeeklyDays = weekWorkDays;
         wmParts.push(`${idiom}（每周出勤 ${weekWorkDays} 天）`);
-      } else {
-        const cycleWeekly = resolveWeeklyWorkDays(wm).days ?? 0;
+      } else if (weekly.cyclic) {
+        const cycleWeekly = weekly.minDays;
         renderedWeeklyDays = cycleWeekly;
         wmParts.push(
           `${idiom}（上${weekWorkDays}休${weekRestDays}循环班型，平均每周出勤约 ${cycleWeekly} 天，不是每周休 ${weekRestDays} 天）`,
         );
+      } else {
+        wmParts.push(idiom);
       }
     } else {
       wmParts.push(idiom);
@@ -863,6 +866,7 @@ function renderWorkTimeSection(job: JobDetail): string {
   if (
     renderedWeeklyDays !== null &&
     Number.isFinite(minWeeklyRequired) &&
+    (wm.arrangementCycleType == null || wm.arrangementCycleType === '每周') &&
     hasValue(wm.onWorkLimitType) &&
     String(wm.onWorkLimitType).includes('至少') &&
     hasValue(wm.onWorkTimeUnit) &&
@@ -877,6 +881,9 @@ function renderWorkTimeSection(job: JobDetail): string {
 
   const shiftText = formatJobShiftTime(job);
   if (shiftText) lines.push(`- **每日排班**: ${shiftText}`);
+  if (weekly.minDays === null && Object.keys(wt).length > 0) {
+    lines.push('- **每周出勤**: 天数未明确，以门店排班为准');
+  }
 
   // 自由文本（休息说明/工时备注）——新结构未必下发，存在则保留（自由文本优先于结构化字段）。
   pushLongText(lines, '休息说明', wt.restTimeDesc);

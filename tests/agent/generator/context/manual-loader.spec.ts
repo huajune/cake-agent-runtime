@@ -19,9 +19,11 @@ describe('business rule manual assembly', () => {
     // Original migration baseline: 12090e6f (55,988 bytes; hash recorded in prompt-rule-ledger).
     // 2026-11-04 user-approved SW-02 change separates insuranceFundList / haveInsurance /
     // socialSecurityList. Behavioral coverage: insurance-fields.render + welfare-facts tests.
-    expect(Buffer.byteLength(text)).toBe(56794);
+    expect(text).toContain('工具标注门店统筹轮班时，候选人须能配合各班次');
+    expect(text).toContain('岗位只给月出勤时按月说明；没有明确每周天数时说明以门店排班为准');
+    expect(Buffer.byteLength(text)).toBe(56995);
     expect(createHash('sha256').update(text).digest('hex')).toBe(
-      'fd8b1e8764e4a6d6e3221192ec748956781cd856f2a58ea4580c0a77d7a81f38',
+      '5d2c32aa5aae2c3fb5833d5202f26a7e985dc9abcf0e44136da46c46b8731628',
     );
     expect(text).not.toContain('{{rule:');
     expect(text).not.toContain('<!--');

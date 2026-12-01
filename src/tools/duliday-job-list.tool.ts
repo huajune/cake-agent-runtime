@@ -1069,6 +1069,8 @@ export function buildJobListTool(
             candidateScheduleCitation,
             context.turnInput.currentUserMessage ?? '',
             context.ledger.jobs.collectionAnswers ?? [],
+            candidateScheduleConstraint?.onlyWeekends === true &&
+              persistedConstraint?.onlyWeekends !== true,
           )
         ) {
           return buildToolError({

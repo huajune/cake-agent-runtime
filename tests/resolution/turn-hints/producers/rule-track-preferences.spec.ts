@@ -173,10 +173,19 @@ describe('extractScheduleConstraintStructured', () => {
     expect(extractScheduleConstraintStructured('我只能做早班，有没有岗位')).toEqual({
       includeAnyTags: ['early', 'morning'],
     });
-    expect(extractScheduleConstraintStructured('帮我找黄浦区周六嘛兼职')).toEqual({
-      onlyWeekends: true,
-    });
+    expect(extractScheduleConstraintStructured('帮我找黄浦区周六嘛兼职')).toBeNull();
   });
+
+  it.each(['一个月上15个班', '每月上十五个班', '我每个月最多做15天', '我只能做一休一'])(
+    'converts the candidate’s cycle to a weekly cap: %s', (text) => {
+      expect(extractScheduleConstraintStructured(text)?.maxDaysPerWeek).toBe(3.5);
+    },
+  );
+  it.each(['周末也能上', '平时和周末都可以', '我不是只能周末', '一个月要上15个班吗？'])(
+    'does not persist a hard limit from %s', (text) => {
+      expect(extractScheduleConstraintStructured(text)).toBeNull();
+    },
+  );
 
   it('turns 只上早班 into includeAnyTags', () => {
     expect(extractScheduleConstraintStructured('只能上早班')).toMatchObject({

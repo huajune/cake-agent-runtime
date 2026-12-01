@@ -2,6 +2,7 @@ import { normalizeHealthCertificateState } from '@resolution/candidate/health-ce
 import { scheduledJob, flexibleJob } from '../../helpers/job-schedule.fixture';
 import { buildJobListTool, shortenSearchJobName } from '@tools/duliday-job-list.tool';
 import { ToolBuildContext } from '@shared-types/tool.types';
+import { verifyScheduleCitation } from '@tools/job-list/schedule-evidence';
 import { TOOL_ERROR_TYPES } from '@tools/shared/tool-error-types';
 import type { TurnLedger } from '@shared-types/turn.types';
 import { createToolContext, mergeToolContext } from '../../helpers/tool-context.fixture';
@@ -2912,6 +2913,18 @@ describe('buildJobListTool', () => {
   });
 
   describe('班次条件引用与事实核对', () => {
+    it.each([
+      ['可出勤时间：（只能周末上班）', true],
+      ['可出勤时间：周末也能上', false],
+      ['可出勤时间：不是只能周末', false],
+    ])('表单须用候选人实际勾选的排他原话：%s', (quote, expected) => {
+      const answer = {
+        id: 'availability', jobId: 1, labelId: 10, labelTitle: '可出勤时间',
+        value: '只能周末上班', quote: String(quote),
+      };
+      expect(verifyScheduleCitation({collectionAnswerIds: [answer.id]}, '', [answer], true)).toBe(expected);
+    });
+
     it('引用 precheck 已验证的本人表单答案，免抄原话，并在后续查岗继续保留有效时间条件', async () => {
       const context = createToolContext({ turnInput: { currentUserMessage: '帮我看看其他岗位' } });
       context.ledger.recordCollectionAnswers(529230, [
@@ -2957,6 +2970,22 @@ describe('buildJobListTool', () => {
       const next = await run({ ...defaultInput, cityNameList: ['北京'] });
       expect(next.resultCount).toBe(1);
       expect(next.queryMeta.scheduleFilter.applied).toBe(true);
+    });
+
+    it.each([
+      ['周末也能上', '周末也能上'],
+      ['我不是只能周末上班', '只能周末上班'],
+      ['只有周末班吗？', '只有周末班'],
+    ])('不把 %s 当作只能周末的证据', async (message, quote) => {
+      const context = createToolContext({ turnInput: { currentUserMessage: message } });
+      const result = await executeTool(context, {
+        ...defaultInput,
+        candidateScheduleConstraint: { onlyWeekends: true },
+        candidateScheduleCitation: { quote },
+      } as typeof defaultInput);
+      expect(result.errorType).toBe(TOOL_ERROR_TYPES.JOB_LIST_SCHEDULE_NO_PROVENANCE);
+      expect(context.ledger.jobs.scheduleConstraint).toBeUndefined();
+      expect(mockSpongeService.fetchJobs).not.toHaveBeenCalled();
     });
 
     it('无效表单引用不能更改班次或调用岗位接口，回执提供修复出口', async () => {

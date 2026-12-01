@@ -369,6 +369,21 @@ describe('SessionStateService（S1-S6）', () => {
       expect(detail).toContain('不代表兜底或保存已成功');
     });
 
+    it.each([
+      ['周末也可以', false],
+      ['我只有周末有空', true],
+    ])('周末公证与查岗共用同一排他证据要求：%s', async (quote, exclusive) => {
+      respondValidated({
+        preferences: preferences({ schedule_constraint: { onlyWeekends: true } }),
+        schedule_constraint_citation: { quote },
+        reasoning: '周末可用性',
+      });
+      await service.extractAndSave(...scope, [{ role: 'user', content: String(quote) }]);
+      expect((await savedPreferences())?.schedule_constraint?.value?.onlyWeekends === true).toBe(
+        exclusive,
+      );
+    });
+
     it('新班次有有效专用原话时，空通用证据不误丢弃变更', async () => {
       respondValidated({
         preferences: preferences({ schedule_constraint: { maxDaysPerWeek: 2 } }),

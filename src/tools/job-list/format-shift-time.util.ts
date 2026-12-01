@@ -1,5 +1,5 @@
 import type { JobSchedule, ShiftSlot, ShiftTag, TimeRange } from '@resolution/schedule/types';
-import { SHIFT_TAG_LABELS } from '@resolution/schedule/types';
+import { ScheduleRotationMode, SHIFT_TAG_LABELS } from '@resolution/schedule/types';
 import { fixedSlotsRelation, type FixedSlotsRelation } from '@resolution/schedule/slots';
 import { minutesToClock } from '@resolution/schedule/time';
 import {
@@ -42,6 +42,7 @@ const FIXED_RELATION_TEXT: Record<FixedSlotsRelation, string> = {
  */
 export function formatSchedule(schedule: JobSchedule | null): string | null {
   if (!schedule) return null;
+  if (needsRotationDescription(schedule)) return formatStoreAssignedRotation(schedule);
   if (schedule.arrangementType === '灵活排班') {
     const tags = tagText(schedule.tags);
     return `灵活排班：排班区间 ${rangeText(schedule.window)}${tags ? `（可排${tags}）` : ''}，门店按候选人可上班时间在区间内安排每班 ${durationText(schedule.minimumMinutes)}，需完整上完一班`;
@@ -113,6 +114,7 @@ function longSlotText(slot: ShiftSlot): string {
  */
 export function formatScheduleForCandidate(schedule: JobSchedule | null): string | null {
   if (!schedule) return null;
+  if (needsRotationDescription(schedule)) return formatStoreAssignedRotation(schedule);
   if (schedule.arrangementType === '灵活排班') {
     const { window, minimumMinutes } = schedule;
     const where =
@@ -144,6 +146,26 @@ export function formatScheduleForCandidate(schedule: JobSchedule | null): string
       ? `${texts[0]} 和 ${texts[1]}，两个都要能上`
       : `${texts.slice(0, -1).join('、')} 和 ${texts[texts.length - 1]}，都要能上`;
   return listed;
+}
+
+function formatStoreAssignedRotation(schedule: JobSchedule): string {
+  if (schedule.arrangementType === '灵活排班') {
+    return `${shortRangeText(schedule.window)}，门店统筹轮班，每班 ${durationText(schedule.minimumMinutes)}，不能只选单一时段`;
+  }
+  const listed = schedule.slots.map((slot) =>
+    slot.arranged ? longSlotText(slot) : shortRangeText(slot),
+  );
+  return `${listed.join(' / ')}，门店统筹轮班，不能只选单一时段`;
+}
+
+function needsRotationDescription(schedule: JobSchedule): boolean {
+  return (
+    schedule.rotationMode === ScheduleRotationMode.StoreAssigned &&
+    !(
+      schedule.arrangementType === '固定排班' &&
+      fixedSlotsRelation(schedule.slots) === 'separate_days'
+    )
+  );
 }
 
 export function formatJobShiftTimeForCandidate(job: JobScheduleInput): string | null {
