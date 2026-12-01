@@ -990,17 +990,27 @@ export function buildJobListTool(
           if (sessionCity) cityNameList = [sessionCity];
         }
         const normalizedCityNameList = cityNameList.map((city) => city.trim()).filter(Boolean);
-        const queryCity =
-          normalizedCityNameList.length === 0
-            ? (context.ledger.geo.cityAttestation?.city ??
-              context.turnInput.geocodeLocationAnchor?.city)
-            : normalizedCityNameList.length === 1
-              ? normalizedCityNameList[0]
-              : null;
-        const groupCity = normalizeCityName(queryCity);
-        const cityGroupAvailable = groupCity
-          ? context.turnInput.availableGroupCities?.has(groupCity)
-          : undefined;
+        const geocodeAnchorForQuery = () => {
+          const longitude = location?.longitude;
+          const latitude = location?.latitude;
+          if (longitude == null || latitude == null) return undefined;
+          return (context.ledger.geo.anchors ?? []).find(
+            (anchor) =>
+              Math.abs(anchor.longitude - longitude) <= GEOCODE_ANCHOR_COORD_TOLERANCE &&
+              Math.abs(anchor.latitude - latitude) <= GEOCODE_ANCHOR_COORD_TOLERANCE,
+          );
+        };
+        const groupAvailabilityForQuery = (): { cityGroupAvailable?: boolean } => {
+          const queryCity =
+            normalizedCityNameList.length === 0
+              ? geocodeAnchorForQuery()?.city
+              : normalizedCityNameList.length === 1
+                ? normalizedCityNameList[0]
+                : null;
+          const city = normalizeCityName(queryCity);
+          const cities = context.turnInput.availableGroupCities;
+          return city && cities ? { cityGroupAvailable: cities.has(city) } : {};
+        };
         const normalizedRegionNameList = regionNameList
           .map((region) => region.trim())
           .filter(Boolean);
@@ -1288,7 +1298,7 @@ export function buildJobListTool(
             fuzzySuggestions,
             idNeighbors: findRejectedIdNeighbors(brandPlan, brandCatalog),
             noMatchScript: buildNoMatchScript({
-              cityGroupAvailable,
+              ...groupAvailabilityForQuery(),
               brandLabels: rejectedInputs,
               storeLabels: storeNameList,
               cityLabels: normalizedCityNameList,
@@ -1485,7 +1495,7 @@ export function buildJobListTool(
                 ...args.details,
                 queryMeta: {
                   ...(isRecord(args.details?.queryMeta) ? args.details.queryMeta : {}),
-                  ...(cityGroupAvailable === undefined ? {} : { cityGroupAvailable }),
+                  ...groupAvailabilityForQuery(),
                   ...invalidWorkTimeMeta(),
                 },
               },
@@ -1769,15 +1779,7 @@ export function buildJobListTool(
           // 1) 工具内区级兜底（regionRelaxedToLocation）本身用的就是区中心坐标 → area_level；
           // 2) 本轮坐标与 geocode 写入回合上下文的区级锚点坐标匹配 → area_level；
           // 3) 其余（位置分享 / POI 级 geocode）→ poi 精确口径。
-          const matchedGeocodeAnchor =
-            locationLatitude != null && locationLongitude != null
-              ? (context.ledger.geo.anchors ?? []).find(
-                  (anchor) =>
-                    Math.abs(anchor.longitude - locationLongitude) <=
-                      GEOCODE_ANCHOR_COORD_TOLERANCE &&
-                    Math.abs(anchor.latitude - locationLatitude) <= GEOCODE_ANCHOR_COORD_TOLERANCE,
-                )
-              : undefined;
+          const matchedGeocodeAnchor = geocodeAnchorForQuery();
           const distanceAnchor: DistanceAnchorPrecision | null = regionRelaxedToLocation
             ? { precision: 'area_level', areaName: regionRelaxedToLocation.region }
             : matchedGeocodeAnchor?.areaLevelQuery
@@ -1934,7 +1936,7 @@ export function buildJobListTool(
                   details: {
                     maxKm,
                     noMatchScript: buildNoMatchScript({
-                      cityGroupAvailable,
+                      ...groupAvailabilityForQuery(),
                       brandLabels: noMatchBrandLabels,
                       storeLabels: storeNameList,
                       cityLabels: normalizedCityNameList,
@@ -2115,7 +2117,7 @@ export function buildJobListTool(
                   ? { brandFilterNotice: brandPlan.disclosure }
                   : {}),
                 noMatchScript: buildNoMatchScript({
-                  cityGroupAvailable,
+                  ...groupAvailabilityForQuery(),
                   brandLabels: noMatchBrandLabels,
                   storeLabels: storeNameList,
                   cityLabels: normalizedCityNameList,
@@ -2178,7 +2180,7 @@ export function buildJobListTool(
                   candidateScheduleConstraint,
                 ),
                 noMatchScript: buildNoMatchScript({
-                  cityGroupAvailable,
+                  ...groupAvailabilityForQuery(),
                   brandLabels: brandAliasList,
                   storeLabels: storeNameList,
                   cityLabels: normalizedCityNameList,
@@ -2332,7 +2334,7 @@ export function buildJobListTool(
                     },
                   },
                   noMatchScript: buildNoMatchScript({
-                    cityGroupAvailable,
+                    ...groupAvailabilityForQuery(),
                     brandLabels: brandAliasList,
                     storeLabels: storeNameList,
                     cityLabels: normalizedCityNameList,
