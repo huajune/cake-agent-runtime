@@ -9,6 +9,7 @@
 
 import { isFromAutoGreeting, parseName } from '@resolution/candidate';
 import { isPlaceholderPhone, isStorableCandidatePhone } from '@resolution/candidate/phone';
+import { normalizeNumericText } from './numeric-text';
 import {
   extractQuotedSpeakers,
   extractUserTexts,
@@ -58,16 +59,18 @@ export function evaluateBookingNameGate(
 }
 
 export function isPhoneAuthoritative(phone: string, messages: readonly unknown[]): boolean {
-  const digits = (phone ?? '').replace(/\D/g, '');
+  const digits = normalizeNumericText(phone ?? '').replace(/\D/g, '');
   if (!isStorableCandidatePhone(digits) || isPlaceholderPhone(digits)) return false;
-  return extractCandidateTexts(messages).some((text) => text.replace(/\D/g, '').includes(digits));
+  return extractCandidateTexts(messages).some((text) =>
+    normalizeNumericText(text).replace(/\D/g, '').includes(digits),
+  );
 }
 
 export function evaluateBookingPhoneGate(
   phone: string,
   messages: readonly unknown[],
 ): NameGateVerdict {
-  const digits = (phone ?? '').replace(/\D/g, '');
+  const digits = normalizeNumericText(phone ?? '').replace(/\D/g, '');
   if (!digits) return { decision: 'allow' };
   if (isPhoneAuthoritative(phone, messages)) return { decision: 'allow' };
   return {

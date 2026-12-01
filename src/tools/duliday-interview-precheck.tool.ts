@@ -17,6 +17,7 @@ import {
   mapContractFields,
   needsRecap,
   parseIdentityAnchors,
+  PROPOSAL_REJECTION_REASONS,
   reconcileScheduleDraft,
   verdictOf,
   type BookingCollectionForm,
@@ -31,6 +32,7 @@ import {
 import { verifyCitation } from '@resolution/notary/citation-verifier';
 import { normalizedIncludes } from '@resolution/notary/text-normalization';
 import { isStorableCandidatePhone } from '@resolution/candidate/phone';
+import { normalizeNumericText } from '@resolution/candidate/numeric-text';
 import { selectEvidenceDialogueMessages } from '@resolution/signal/corpus';
 import { extractCandidateTexts } from '@resolution/signal/self-report';
 import { EMPTY_CONTRACT_ESCALATION_REASON } from '@sponge/collection-contract.types';
@@ -54,6 +56,7 @@ import {
 } from '@tools/collection/field-value-proposal-input';
 import { renderRecap, renderRecapRedeliveryText } from '@tools/collection/recap-renderer';
 import { renderRejection } from '@tools/collection/rejection-renderer';
+import { bookingBrandMismatch } from '@tools/booking/booking-guards.util';
 import {
   findActiveBookingForJob,
   findRecentSameJobBooking,
@@ -147,10 +150,10 @@ export const PRECHECK_DESCRIPTION = `面试前置校验。实时读取岗位收�
 - collect_fields：只收 bookingChecklist.requiredFieldsToCollectNow。${COLLECTION_TEMPLATE_SEND_INSTRUCTION}
 - confirm_collection：返回 recap.candidateMessage 时必须照发；未返回表示当前 KV 已真实送达，只需简短请候选人确认。如尚未选时间，仅可展示 bookingAllowed=true 的时段；全部时段需人工确认时，只确认资料，不能让候选人选时间。
 - select_interview_time：资料已授权但尚未选择具体时段；interview.bookableSlots 是按 availabilityAuthority.evaluatedAt 和完整日期时间过滤后的唯一可约事实。只展示 bookingAllowed=true 的时段，不得根据 scheduleRule/processRemark 中“当天、前一天”等相对词二次计算或删减，不再复述资料。
-- screening_rejected：只使用 rejection.candidateMessage，不自行披露内部筛选原因。被筛掉的字段在本岗是终态：候选人改口也不入账，不要承诺在本岗更新该字段即可继续办理，换岗表单才会重新收这项。
+- screening_rejected：按 rejection.candidateMessage 承接，保守内部原因。只有候选人本轮主动明确更正本人办理健康证或接受工作条件的意愿时，带 operation=correct 和本轮原话重调预检。客观条件继续锁定，禁止引导改答。
 - handoff：停止收资并转人工。
 - age_boundary_handoff：候选人年龄在岗位要求的弹性带内，报名接口必拒；资料不重问、禁止 booking，调用 request_handoff（identity_age_exception）交人工裁量。
-- interview_time_manual_handoff：岗位近期面试窗口只标日期、没有具体面试时间，系统无可自助提交的时段；资料不重问、禁止 booking、不让候选人挑时间、不承诺"截止前帮你提交/留意来电"，直接调用 request_handoff（interview_slot_coordination）由人工线下提交。
+- interview_time_manual_handoff：到店面试未配置近期可自助提交的时段、只标日期或场次已过；资料不重问、禁止 booking、不让候选人挑时间、不承诺"截止前帮你提交/留意来电"，直接调用 request_handoff（interview_slot_coordination）协调。
 - ready_to_book：才允许调用 duliday_interview_booking；booking 成功前禁止声称已报名。
 - already_submitted：停止重复提交。
 - already_booked：候选人在该岗位已有在途工单（见 duplicateBookingGuard，可能刚由同事/另一账号提交），预约已经存在；禁止 booking、不再收资或征询日期，如实告知已约上并按工单登记的面试时间播报。改时间用 duliday_modify_interview_time（传 duplicateBookingGuard.workOrderId），取消用 duliday_cancel_work_order。`;
@@ -312,8 +315,12 @@ interface RejectionGuidance {
 }
 
 const REJECTION_HINTS: Readonly<Record<string, RejectionGuidance>> = {
+  [PROPOSAL_REJECTION_REASONS.willingnessNeedsConfirmation]: {
+    hint: '先回答候选人主动提出的问题，说明可以按本人现在的真实意愿重新核验；中性询问其当前决定，明确答复前保留原状态。',
+    action: 'ask_candidate',
+  },
   slot_disqualified: {
-    hint: '该字段已按本岗筛选条件判不合格，是本岗终态：改口不入账、不要重投，也不要邀请候选人重报数值；只按 rejection.candidateMessage 承接并转向其他岗位，换岗表单会重新收这项。',
+    hint: '按 rejection.candidateMessage 承接。客观条件为本岗终态。只有候选人主动明确更正办理健康证或接受工作条件的意愿时，才按本轮本人原话用 operation=correct 重投，不得引导改答。',
     action: 'drop',
   },
   source_text_not_found: {
@@ -528,11 +535,12 @@ export function buildInterviewPrecheckTool(
       execute: async ({
         mode,
         jobId,
-        candidatePhone,
+        candidatePhone: rawCandidatePhone,
         requestedDate,
         fieldValueProposals,
         recapConfirmation,
       }) => {
+        const candidatePhone = rawCandidatePhone && normalizeNumericText(rawCandidatePhone);
         if (!deps?.collectionForms) {
           return buildToolError({
             errorType: TOOL_ERROR_TYPES.PRECHECK_FAILED,
@@ -617,6 +625,19 @@ export function buildInterviewPrecheckTool(
             });
           }
 
+          const brandInstruction = bookingBrandMismatch(
+            job,
+            context.turnInput.currentCandidateBrand,
+          );
+          if (brandInstruction && !context.archive.activeBookingJobIds?.includes(jobId)) {
+            context.ledger.jobs.collectionReadyJobId = undefined;
+            return buildToolError({
+              errorType: TOOL_ERROR_TYPES.PRECHECK_FAILED,
+              outcome: '报名目标品牌待核实',
+              replyInstruction: brandInstruction,
+              details: { jobId },
+            });
+          }
           const analysis = buildJobPolicyAnalysis(job);
           const interviewTimeWaitNotice = isWaitNoticeInterview(analysis);
           const windows = analysis.interviewWindows;
@@ -713,9 +734,7 @@ export function buildInterviewPrecheckTool(
           // 回执既禁 booking 又不指示转人工，模型只能向候选人承诺"我会在截止前帮你提交、留意来电"
           // （2026-10-19 BadCase [13]，trace batch_6aca144ace406a6aeee2726c_1791629394395）。
           const allSlotsRequireManualConfirmation =
-            !interviewTimeWaitNotice &&
-            bookableSlots.length > 0 &&
-            bookableSlots.every((slot) => !slot.bookingAllowed);
+            !interviewTimeWaitNotice && bookableSlots.every((slot) => !slot.bookingAllowed);
           const nextAction = actionForForm(
             formRun,
             interviewTimeWaitNotice,
@@ -738,6 +757,10 @@ export function buildInterviewPrecheckTool(
             contract: formRun.contract,
             fieldsAnsweredThisTurn: formRun.result.answeredThisTurn,
           });
+          const willingnessQuestion =
+            nextAction === 'screening_rejected'
+              ? willingnessClarificationMessage(formRun)
+              : undefined;
           const scheduleRule = interviewTimeWaitNotice ? '' : buildScheduleRule(windows);
           // bookableSlots 在候选人指定日期时会把该日排到最前，"最近可约"必须按日期时间重新取最早一场。
           const nearestBookableSlot = [...bookableSlots]
@@ -782,6 +805,7 @@ export function buildInterviewPrecheckTool(
                 formRun,
                 duplicateBookingGuard,
                 allSlotsRequireManualConfirmation,
+                willingnessQuestion,
               ),
               ...(verifiedWorkAnswers.length ? [VERIFIED_WORK_ANSWERS_INSTRUCTION] : []),
             ].join(' '),
@@ -876,7 +900,7 @@ export function buildInterviewPrecheckTool(
             rejection:
               nextAction === 'screening_rejected' && rejection
                 ? {
-                    candidateMessage: rejection.candidateMessage,
+                    candidateMessage: willingnessQuestion ?? rejection.candidateMessage,
                     forbiddenActions: rejection.forbiddenActions,
                     deferred: rejection.deferred,
                   }
@@ -1176,7 +1200,6 @@ function actionForForm(
       }
       if (!isCollectionAuthorized(run.form)) return 'confirm_collection';
       // 近期窗口无一可自助提交：资料获授权后仍没有 booking 出口，转人工协调。
-      // 这类岗位是直接转人工还是海绵补齐面试时间，待运营裁定；裁定前按转人工实现。
       if (allSlotsRequireManualConfirmation) return 'interview_time_manual_handoff';
       return isSubmissionAuthorized({
         form: run.form,
@@ -1189,11 +1212,27 @@ function actionForForm(
   }
 }
 
+function willingnessClarificationMessage(run: FormRun): string | undefined {
+  const pending = run.rejectedAnswers.filter(
+    (item) => item.reason === PROPOSAL_REJECTION_REASONS.willingnessNeedsConfirmation,
+  );
+  if (
+    pending.length &&
+    run.contract.every(
+      (field) =>
+        run.form.slots[field.labelId]?.state !== 'disqualified' ||
+        pending.some((item) => item.labelTitle === field.labelTitle),
+    )
+  )
+    return '这项可以按你现在的实际意愿重新核实。你现在是怎么考虑的？';
+}
+
 function replyInstruction(
   action: PrecheckAction,
   run: FormRun,
   duplicateBookingGuard?: DuplicateBookingGuard,
   allSlotsRequireManualConfirmation = false,
+  willingnessQuestion?: string,
 ): string {
   switch (action) {
     case 'collect_fields': {
@@ -1232,6 +1271,8 @@ function replyInstruction(
     case 'select_interview_time':
       return '候选人资料已经授权，但尚未选择具体预约时段。interview.bookableSlots 已按 availabilityAuthority.evaluatedAt 和完整报名截止时间过滤；只展示 bookingAllowed=true 的时段，严禁根据“当天”或当前钟点二次计算、删除时段。保留已收资料，不得重新收资或签发 booking。';
     case 'screening_rejected': {
+      if (willingnessQuestion)
+        return '按 rejection.candidateMessage 回答候选人主动提出的意愿变更问题，中性询问当前决定。等本人明确答复后，用新原话和 operation=correct 重新预检。保留现有资料，禁止宣称永久不能改或已经通过，暂不提交预约。';
       const dropped = run.rejectedAnswers.filter((item) => item.action === 'drop');
       const droppedNote =
         dropped.length > 0
@@ -1243,9 +1284,9 @@ function replyInstruction(
       return `表单已转人工：${run.form.escalatedReason ?? 'unknown'}。停止发问并调用 request_handoff。`;
     case 'interview_time_manual_handoff':
       return (
-        '该岗位近期的面试窗口只标注日期、没有具体面试时间（interview.bookableSlots 全部 bookingAllowed=false，需门店线下确认提交时间）：' +
+        '该岗位近期没有可自助提交的面试时间，可能只标注了日期或可约窗口已经结束。' +
         '系统没有任何可自助提交的时段，禁止调用 duliday_interview_booking，也不要让候选人挑时间、不要承诺"我会在截止前帮你提交 / 留意来电 / 到时候去门店"。' +
-        '资料已收齐，不要重问；直接调用 request_handoff（reasonCode=interview_slot_coordination，reason 写明岗位、候选人资料已收齐、面试窗口无具体时间需人工线下提交初筛），由人工接手提交并答复候选人。'
+        '资料已收齐，不要重问；直接调用 request_handoff（reasonCode=interview_slot_coordination，reason 写明岗位、候选人资料已收齐和实际时段情况），由人工接手协调并答复候选人。'
       );
     case 'age_boundary_handoff': {
       const signal = ageBoundarySignalOf(run.form, run.contract);

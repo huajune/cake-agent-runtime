@@ -105,6 +105,8 @@ export interface ToolTurnInputContext {
   /** 事实相关消费方优先用此结构化旁路；messages 仅保留给对话语义判定与模型 transport。 */
   corpusBlocks?: CorpusBlock[];
   currentUserMessage?: string;
+  /** 本轮候选人本人唯一、无歧义且逐字命中目录的正向品牌。 */
+  currentCandidateBrand?: string;
   currentLaborFormIntent?: LaborFormIntentDecision;
   imageMessageIds?: string[];
   imageUrls?: string[];

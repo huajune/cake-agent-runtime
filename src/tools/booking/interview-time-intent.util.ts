@@ -1,3 +1,5 @@
+import { stripMessageDecorations } from '@resolution/signal/markers';
+
 /**
  * 候选人只是在询问某个面试时段是否仍可约，而没有明确要求提交改约。
  *
@@ -21,4 +23,32 @@ export function isInterviewSlotAvailabilityInquiryOnly(message: string | undefin
     ) || /(?:那就|就)(?:约|改到|换到)/.test(normalized);
 
   return !explicitlyRequestsChange;
+}
+
+/** 只解析独立选时值（日期、半天、可选钟点）；询问、否定和带其他事项的散文不充当选时。 */
+export function selectedInterviewPeriodConflicts(
+  time?: string,
+  current?: string,
+  saved?: string,
+): boolean {
+  if (!time) return false;
+  const hour = /\s(\d{2}):\d{2}/u.exec(time)?.[1];
+  if (!hour) return false;
+  for (const raw of [current, saved]) {
+    const text = stripMessageDecorations(raw ?? '')
+      .normalize('NFKC')
+      .replace(/[。！!]+$/u, '');
+    if (!text) continue;
+    const match =
+      /^(?:我选|我想约|选|约|那就|就)?(?:今天|明天|后天|周[一二三四五六日天]|\d{4}-\d{2}-\d{2})?(上午|早上|下午|晚上)(?:\s*(?:\d{1,2}(?::\d{2}|点(?:半|\d{1,2}分?)?)|[一二三四五六七八九十两]+点半?))?(?:面试|的|吧|可以|可以的)?$/u.exec(
+        text,
+      );
+    if (match) {
+      const h = Number(hour);
+      if (match[1] === '下午') return h < 12 || h >= 18;
+      if (match[1] === '晚上') return h < 18;
+      return h >= 12;
+    }
+  }
+  return false;
 }

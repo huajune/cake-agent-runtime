@@ -268,6 +268,21 @@ describe('bookable-slot.util', () => {
     ).toEqual([]);
   });
 
+  it('候选人指定今天时，保留今天尚未结束的场次，已经结束的场次没有可约入口', () => {
+    const date = '2026-11-05';
+    const windows = [
+      { date, startTime: '10:00', endTime: '11:00' },
+      { date, startTime: '14:00', endTime: '15:00' },
+    ];
+    const slots = buildBookableSlots({
+      windows,
+      requestedDate: date,
+      now: new Date('2026-11-05T13:00:00+08:00'),
+    });
+    expect(slots.map((slot) => slot.startTime)).toEqual(['14:00']);
+    expect(slots[0].bookingAllowed).toBe(true);
+  });
+
   it('does not reintroduce an expired date explicitly requested by the candidate', () => {
     const now = new Date('2026-11-05T17:59:00+08:00');
     const windows = [{ date: '2026-11-04', startTime: '14:00', endTime: '16:30' }];

@@ -1,5 +1,9 @@
 # 程序性知识索引 · Prompt 规则台账（Procedural Knowledge Index）
 
+### 2026-12-01 本岗筛选后的本人意愿更正
+
+- ID-06 根据 gpfb0ri5 与候选人意愿更正裁定增加办证、工作条件的复核入口。候选人主动询问变更意愿时先中性澄清。明确答复后，预检工具用本轮原话和本岗契约重新筛选，客观属性继续锁定。常设。
+
 > **本文件是程序性知识（procedural knowledge）的唯一总目录**——手册、procedural sections、工具 description、
 > DB 策略文本、条件式规则块与守卫 hard-rules 的全量登记处，也是三项治理的挂载点：
 > **容量**（台账+膨胀哨兵）、**沉淀**（批次删减循环，即 procedural refinement）、**放置**（判定树）。

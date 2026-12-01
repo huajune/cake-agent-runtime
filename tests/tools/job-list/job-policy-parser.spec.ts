@@ -362,6 +362,20 @@ describe('job-policy-parser', () => {
       } as never);
       expect(noWindow.interviewWindows.length).toBe(0);
       expect(isWaitNoticeInterview(noWindow)).toBe(true);
+      const onsite = {
+        ...noWindow,
+        interviewMeta: { ...noWindow.interviewMeta, method: '线下面试' as const },
+      };
+      expect(isWaitNoticeInterview(onsite)).toBe(false);
+      expect(
+        isWaitNoticeInterview({
+          ...onsite,
+          interviewMeta: {
+            ...onsite.interviewMeta,
+            address: '先审核简历，待简历审核通过后，告知面试地点&时间',
+          },
+        }),
+      ).toBe(true);
 
       const windowedResumeReview = buildJobPolicyAnalysis({
         basicInfo: { jobId: 2 },

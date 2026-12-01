@@ -53,7 +53,11 @@ function applyFieldValueProposal(
   field: ContractFieldDef,
   fixture: FieldValueProposalFixture,
 ) {
-  const { candidateTexts = [fixture.sourceText], messages = [], ...valueProposal } = fixture;
+  const {
+    candidateTexts = [fixture.sourceText],
+    messages = fixture.restatement ? candidateTexts.map(userMessage) : [],
+    ...valueProposal
+  } = fixture;
   return applyFieldValueProposalRaw(targetForm, field, valueProposal, {
     candidateTexts,
     messages,
@@ -539,6 +543,118 @@ describe('防线 3 · 先筛后收：命中 rejectedOptions 当轮即 disqualifi
     expect(result.outcome).toBe('accepted');
     expect(result.form.slots[GENDER_MALE_ONLY_FIELD.labelId].value?.optionCodes).toEqual(['1']);
   });
+
+  it('已筛退的办证意愿只允许用本轮本人更正重开，保存证件事实、历史答复和未通过筛选的答复均不能翻案', () => {
+    const declined = '没有健康证，不接受办理';
+    const accepts = '没有健康证，可以办';
+    const rejected = applyFieldValueProposal(
+      form(),
+      HEALTH_CERT_FIELD,
+      proposal({
+        sourceText: declined,
+        value: HEALTH_CERT_FIELD.rejectedOptions[0].optionLabel,
+        optionCodes: ['3'],
+      }),
+    ).form;
+    expect(rejected.slots[13].state).toBe('disqualified');
+    const correction = {
+      value: HEALTH_CERT_FIELD.acceptedOptions[1].optionLabel,
+      optionCodes: ['2'],
+      sourceText: accepts,
+      restatement: true,
+    };
+    const reopened = applyFieldValueProposal(
+      rejected,
+      HEALTH_CERT_FIELD,
+      proposal({ ...correction, candidateTexts: [declined, accepts] }),
+    );
+    expect(reopened.outcome).toBe('reopened');
+    expect(reopened.form.slots[13]).toMatchObject({
+      state: 'filled',
+      value: { sourceText: accepts, optionCodes: ['2'] },
+    });
+    const question = '那接受办理呢可以吗';
+    const pending = applyFieldValueProposal(
+      rejected,
+      HEALTH_CERT_FIELD,
+      proposal({ ...correction, sourceText: question, candidateTexts: [question] }),
+    );
+    expect(pending.reason).toBe(PROPOSAL_REJECTION_REASONS.willingnessNeedsConfirmation);
+    expect(pending.form).toBe(rejected);
+    for (const patch of [
+      { restatement: false },
+      { candidateTexts: [accepts, declined] },
+      { candidateTexts: ['没有健康证，可以办？'] },
+      { sourceText: '接受办理', candidateTexts: ['那接受办理呢可以吗'] },
+      { sourceText: '是的', agentQuestionQuote: '可以办健康证，对吗？' },
+      {
+        sourceText: '我有本地健康证',
+        value: HEALTH_CERT_FIELD.acceptedOptions[0].optionLabel,
+        optionCodes: ['1'],
+      },
+      {
+        sourceText: declined,
+        value: HEALTH_CERT_FIELD.rejectedOptions[0].optionLabel,
+        optionCodes: ['3'],
+      },
+    ]) {
+      expect(
+        applyFieldValueProposal(rejected, HEALTH_CERT_FIELD, proposal({ ...correction, ...patch }))
+          .form,
+      ).toBe(rejected);
+    }
+  });
+
+  it('工作内容意愿只认本人本轮接受的契约选项，否定句不能改成接受', () => {
+    const work = {
+      ...HEALTH_CERT_FIELD,
+      labelTitle: '工作内容接受度',
+      acceptedOptions: [{ optionCode: 'Y', optionLabel: '接受' }],
+      rejectedOptions: [{ optionCode: 'N', optionLabel: '不接受' }],
+    };
+    const rejected = form([work]);
+    rejected.slots[work.labelId] = {
+      labelId: work.labelId,
+      state: 'disqualified',
+      askCount: 1,
+      value: { value: '不接受', optionCodes: ['N'], sourceText: '不接受', producer: 'model' },
+    };
+    const correction = { value: '接受', optionCodes: ['Y'], sourceText: '接受', restatement: true };
+    expect(applyFieldValueProposal(rejected, work, proposal(correction)).outcome).toBe('reopened');
+    expect(
+      applyFieldValueProposal(
+        rejected,
+        work,
+        proposal({ ...correction, candidateTexts: ['不接受'] }),
+      ).form,
+    ).toBe(rejected);
+  });
+
+  it.each(['年龄', '学历', '户籍', '身高', '体重', '门店工作经验'])(
+    '客观字段 %s 的本轮主动更正也不能重开筛退',
+    (title) => {
+      const field = {
+        ...HEALTH_CERT_FIELD,
+        labelTitle: title,
+        acceptedOptions: [{ optionCode: 'Y', optionLabel: '满足' }],
+        rejectedOptions: [{ optionCode: 'N', optionLabel: '不满足' }],
+      };
+      const rejected = form([field]);
+      rejected.slots[field.labelId] = {
+        labelId: field.labelId,
+        state: 'disqualified',
+        askCount: 1,
+        value: { value: '不满足', optionCodes: ['N'], sourceText: '不满足', producer: 'model' },
+      };
+      expect(
+        applyFieldValueProposal(
+          rejected,
+          field,
+          proposal({ value: '满足', optionCodes: ['Y'], sourceText: '满足', restatement: true }),
+        ).form,
+      ).toBe(rejected);
+    },
+  );
 
   it('年龄越出契约 min/max 硬区间 → 值域筛不合格（判决单源：判据读契约）', () => {
     const contract = [AGE_FIELD_18_40];

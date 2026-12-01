@@ -405,6 +405,9 @@ export function buildInterviewBookingTool(
             job,
             name: identity.name,
             interviewTime,
+            currentCandidateBrand: context.turnInput.currentCandidateBrand,
+            timeSelection: context.turnInput.currentUserMessage,
+            savedTimeSelection: form.scheduleDraft?.sourceText,
           });
           if (guardFailure) return fail(guardFailure);
 

@@ -324,6 +324,13 @@ describe('duliday_interview_precheck（collection form 唯一路径）', () => {
     ).toBe(false);
   });
 
+  it('候选人本轮要求其他品牌时不写入错误岗位的报名表', async () => {
+    context.turnInput.currentCandidateBrand = '奥乐齐';
+    expect((await execute({ jobId: 100 })).errorType).toBe('precheck.failed');
+    expect(collectionForms.loadOrCreate).not.toHaveBeenCalled();
+    expect(context.ledger.jobs.collectionReadyJobId).toBeUndefined();
+  });
+
   it('多人报名显式指定本轮手机号时使用独立 additional 表单并禁止污染主联系人事实', async () => {
     const candidatePhone = '18271421691';
     const text = [
@@ -993,6 +1000,35 @@ describe('duliday_interview_precheck（collection form 唯一路径）', () => {
       { labelTitle: '性别', value: '女', quote: '我是女的' },
     ];
 
+    it('所有固定场次都已结束时，空时段也直接转人工', async () => {
+      sponge.fetchJobs.mockResolvedValue({
+        jobs: [
+          {
+            ...JOB,
+            interviewProcess: {
+              firstInterview: {
+                firstInterviewWay: '线下面试',
+                periodicInterviewTimes: [],
+                fixedInterviewTimes: [
+                  {
+                    interviewDate: '2020-01-01',
+                    interviewTimes: [{ interviewStartTime: '09:00', interviewEndTime: '10:00' }],
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      });
+      context.turnInput.messages = [
+        { role: 'user', content: '我叫兮兮，电话18271421690，我今年25岁，我是女的' },
+      ];
+      const result = await execute({ jobId: 100, fieldValueProposals: filledProposals });
+      expect(result.interview.bookableSlots ?? []).toEqual([]);
+      expect(result.nextAction).toBe('interview_time_manual_handoff');
+      expect(result._replyInstruction).toContain('reasonCode=interview_slot_coordination');
+    });
+
     it('外部预填资料先确认复述，确认后才允许人工协调日期型面试', async () => {
       sponge.fetchJobs.mockResolvedValue({ jobs: [JOB_WITH_DATE_ONLY_WINDOWS] });
       currentForm = filledForm();
@@ -1069,6 +1105,53 @@ describe('duliday_interview_precheck（collection form 唯一路径）', () => {
   // 生产 batch …_1789456796864：体重 76 被筛退，候选人改口「实际65」后模型提交 correct，
   // 改口在公证之前被 disqualified 棘轮挡回；回执里什么都没有，模型只能猜"系统不信任"，
   // 上一轮还向候选人许了"说下真实体重我帮你更新"这种状态机永远兑现不了的话。
+  it('本人主动询问办证后能否重新报名时，保留原判并中性澄清；明确愿意后才重开', async () => {
+    const health = {
+      labelId: 105,
+      labelTitle: '有无本地健康证',
+      fieldType: 'SINGLE_OPTION' as const,
+      required: true,
+      acceptedOptions: [{ optionCode: 'accept', optionLabel: '无本地有效健康证，接受办理' }],
+      rejectedOptions: [{ optionCode: 'decline', optionLabel: '无本地有效健康证，不接受办理' }],
+    };
+    const contract = [...CONTRACT, health];
+    sponge.fetchJobCollectionContract.mockResolvedValue({ jobId: 100, fields: contract });
+    currentForm = createForm({ jobId: 100, contract });
+    currentForm.slots[105] = {
+      labelId: 105,
+      state: 'disqualified',
+      askCount: 1,
+      value: {
+        value: health.rejectedOptions[0].optionLabel,
+        optionCodes: ['decline'],
+        sourceText: '我不办健康证',
+        producer: 'candidate_quote',
+      },
+    };
+    const correction = async (quote: string) => {
+      context.turnInput.messages = [{ role: 'user', content: quote }];
+      return execute({
+        jobId: 100,
+        fieldValueProposals: [
+          {
+            labelTitle: health.labelTitle,
+            value: health.acceptedOptions[0].optionLabel,
+            quote,
+            operation: 'correct',
+          },
+        ],
+      });
+    };
+    const pending = await correction('那接受办理呢可以吗');
+    expect(pending.rejectedAnswers[0].action).toBe('ask_candidate');
+    expect(pending._replyInstruction).toContain('中性询问');
+    expect(pending.rejection.candidateMessage).toContain('按你现在的实际意愿重新核实');
+    expect(currentForm.slots[105].state).toBe('disqualified');
+    const updated = await correction('没有健康证，我愿意办理');
+    expect(updated.nextAction).toBe('collect_fields');
+    expect(currentForm.slots[105].state).toBe('filled');
+  });
+
   it('筛退槽位的改口被挡回：rejectedAnswers 以 action=drop 回显、审计落 proposal_ignored、指令禁止重投与邀请重报', async () => {
     const agedContract = CONTRACT.map((field) =>
       field.labelId === 103

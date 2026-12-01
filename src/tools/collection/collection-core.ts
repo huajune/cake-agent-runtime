@@ -70,6 +70,7 @@ export interface CollectionAuditEvent {
     | 'proposal_ignored'
     | 'slot_disqualified'
     | 'slot_restated'
+    | 'slot_reopened_by_candidate'
     | 'config_debt'
     | 'escalated'
     | 'escalation_yielded';
@@ -161,10 +162,11 @@ export function runCollectionCore(input: CollectionCoreInput): CollectionCoreRes
     switch (result.outcome) {
       case 'accepted':
       case 'restated':
+      case 'reopened':
         answeredThisTurn.push(field);
-        if (result.outcome === 'restated') {
+        if (result.outcome !== 'accepted') {
           audits.push({
-            kind: 'slot_restated',
+            kind: result.outcome === 'reopened' ? 'slot_reopened_by_candidate' : 'slot_restated',
             labelId: field.labelId,
             detail: result.detail,
             channel: proposal.channel,

@@ -64,6 +64,23 @@ function buildResolverInput(paramsOverride: Record<string, unknown> = {}) {
 }
 
 describe('resolveTurnContext', () => {
+  it.each([
+    ['我要报奥乐齐', '奥乐齐'],
+    ['不要KFC，要奥乐齐', '奥乐齐'],
+    ['我不做奥乐齐', undefined],
+    ['奥乐齐和肯德基都想看看', undefined],
+    ['[引用 小陈：奥乐齐] 帮我登记', undefined],
+    ['换成肯德基', '肯德基'],
+    ['我以前在肯德基工作过', undefined],
+  ])('只投影候选人本轮唯一的意向品牌 %s', (text, expected) => {
+    const input = buildResolverInput();
+    (input.sources as TurnSourceSnapshot).brandCatalog = [
+      { name: '奥乐齐', aliases: [] },
+      { name: '肯德基', aliases: ['KFC'] },
+    ];
+    input.normalizedInput.currentTurnTexts = [text!];
+    expect(resolveTurnContext(input).toolModel.turnInput.currentCandidateBrand).toBe(expected);
+  });
   it('passes remembered candidate and presented jobs into the location tool context', () => {
     const input = buildResolverInput();
     const sources = input.sources as TurnSourceSnapshot;
