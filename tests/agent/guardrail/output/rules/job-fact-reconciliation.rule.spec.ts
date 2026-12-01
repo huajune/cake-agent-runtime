@@ -4,7 +4,8 @@ import {
   formatJobFactProvenanceTexts,
 } from '@agent/guardrail/output/rules/job-fact-reconciliation.rule';
 import type { RecommendedJobSummary } from '@resolution/job/types';
-import { formatSchedule } from '@tools/job-list/format-shift-time.util';
+import { formatJobShiftTime } from '@tools/job-list/format-shift-time.util';
+import { flexibleJob } from '../../../../helpers/job-schedule.fixture';
 
 const jobListCall = { toolName: 'duliday_job_list', args: {}, result: { resultCount: 1 } } as never;
 
@@ -384,12 +385,7 @@ describe('job_fact_without_provenance 出处按事实种类比对（2026-09-10~1
   it('使用工具产生的灵活排班窗口核验示例，固定班、窗口外或不足一班不作证', () => {
     const job = {
       ...memoryJob(2),
-      shiftSummary: formatSchedule({
-        arrangementType: '灵活排班',
-        window: { startMinute: 570, endMinute: 1350 },
-        minimumMinutes: 240,
-        tags: [],
-      }),
+      shiftSummary: formatJobShiftTime(flexibleJob(2, '09:30', '22:30', '4')),
     };
     const check = (text: string, source = job) =>
       detectJobFactWithoutProvenance(text, [], [], { sessionJobs: [source] });
