@@ -202,6 +202,22 @@ function recapConfirmationInput() {
 }
 
 describe('duliday_interview_precheck（collection form 唯一路径）', () => {
+  it.each([true, false, '能接受', 68])(
+    'validates field value %p identically in structured and serialized proposals',
+    (value) => {
+      const proposals = [{ labelTitle: '应聘信息', value, quote: String(value) }];
+      for (const fieldValueProposals of [proposals, JSON.stringify(proposals)]) {
+        const result = PRECHECK_INPUT_SCHEMA.safeParse({
+          mode: 'validate',
+          jobId: 100,
+          fieldValueProposals,
+        });
+        expect(result.success).toBe(typeof value !== 'boolean');
+        if (result.success) expect(result.data.fieldValueProposals).toEqual(proposals);
+      }
+    },
+  );
+
   let currentForm: BookingCollectionForm | null;
   let context: ToolBuildContext;
   const collectionForms = {
