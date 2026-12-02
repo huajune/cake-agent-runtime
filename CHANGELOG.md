@@ -14,10 +14,10 @@
 **预计版本**: `v11.23.1`
 **最近更新**: `2026-12-02`
 **来源分支**: `develop`
-**累计 PR**: 1
+**累计 PR**: 2
 
 ### 运营说明
-- 无
+- 无。此 PR 回写已经上线的 v11.23.0 验收结果。
 
 ### 更新摘要
 - PR #1618 将共享维护 skills 迁至根目录 .agents/skills 并新增架构验收 skill
@@ -25,6 +25,9 @@
 - PR #1618 将 5 个既有共享维护 skills（`analyze-chat-badcases`、`analyze-guardrail`、`maintain-business-rules`、`ship-release`、`weekly-ops-report`）从 `src/skills/` 迁移至仓库根目录 `.agents/skills/`，使其脱离 `nest-cli.json` 对 `src/**/*.md` / `src/**/*.json` 的构建拷贝范围（`dist/` 不再产出 `dist/skills/`）。
 - PR #1618 新增跨模型双工协作（架构设计 + 对抗式验收）skill `.agents/skills/architect-review-handoff/`，提供统一开工蓝图模板与验收清单。
 - PR #1618 将 `.claude/skills/` 下 6 个项目 skill 软链统一指向 `../../.agents/skills/<name>`，并同步更新全仓文档、脚本与测试中的路径引用。
+- PR #1606 回写组织账号上线验收与剩余待办
+- PR #1606 将产品设计和部署指南的首次开户计划更新为生产结果。17 位员工、1 位系统管理员、17 个小组和 12 个 Bot 均已核验。
+- PR #1606 从项目待办移除已经完成的迁移、开户和目录登记。保留员工实际使用、新消息归属抽查与存量回填，由对应负责人验收。
 
 ### 新功能
 - PR #1618 新增跨模型双工协作（架构设计 + 对抗式验收）skill `.agents/skills/architect-review-handoff/`，提供统一开工蓝图模板与验收清单。
@@ -43,9 +46,12 @@
 - PR #1618 同步更新 `AGENTS.md`、`CLAUDE.md`、`docs/`、`scripts/ops-release-notice/send-notice-card.js`、`tests/scripts/send-notice-card.spec.ts` 等 13 处引用；全仓除历史 `CHANGELOG.md` 外已无 `src/skills` 残留引用。
 - PR #1618 将 5 个既有共享维护 skills（`analyze-chat-badcases`、`analyze-guardrail`、`maintain-business-rules`、`ship-release`、`weekly-ops-report`）从 `src/skills/` 迁移至仓库根目录 `.agents/skills/`，使其脱离 `nest-cli.json` 对 `src/**/*.md` / `src/**/*.json` 的构建拷贝范围（`dist/` 不再产出 `dist/skills/`）。
 - PR #1618 补全 ship-release 跨周与跨版本发版日志写作规范
+- PR #1606 将产品设计和部署指南的首次开户计划更新为生产结果。17 位员工、1 位系统管理员、17 个小组和 12 个 Bot 均已核验。
+- PR #1606 从项目待办移除已经完成的迁移、开户和目录登记。保留员工实际使用、新消息归属抽查与存量回填，由对应负责人验收。
+- PR #1606 回写组织账号上线验收与剩余待办
 
 ### 配置变更
-- 无
+- PR #1606 仅修改文档，已上线的变更见 [v11.23.0](https://github.com/huajune/cake-agent-runtime/releases/tag/v11.23.0)。
 
 ### 环境变量提醒
 - 无
@@ -60,6 +66,9 @@
 - PR #1618 `pnpm exec jest tests/scripts/send-notice-card.spec.ts` 23/23 通过；
 - PR #1618 `pnpm run business-rules:validate` 7 个主题 55 条规则校验通过；
 - PR #1618 6 个 `.agents/skills/*/SKILL.md` 与 `.claude/skills/*/SKILL.md` 软链路径均已验证可解析。
+- PR #1606 生产 deploy 作业成功。通过正式登录入口和账号管理接口核对开通名单、组织、角色和小组，无会话访问权限接口返回 401。[部署运行](https://github.com/huajune/cake-agent-runtime/actions/runs/45982853410)
+- PR #1606 测试库和生产库均无待执行迁移，生产开户回执显示 17 位新开，待处理为零。首次 Stride 同步完成后，17 位员工均能匹配小组名称。
+- PR #1606 飞书产品设计与开户 SOP 回读成功，保留 6 张设计表格和 12 张操作截图。已核对 5 份 Markdown 的相对链接、差异格式和本地提交检查。
 <!-- release:pending:end -->
 
 ## [11.23.0] - 2026-11-27
