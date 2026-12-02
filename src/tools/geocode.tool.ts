@@ -654,13 +654,16 @@ export function buildGeocodeTool(geocodingService: GeocodingService): ToolBuilde
 
       // 真歧义兜底：未传 city + 命中通用后缀黑名单 → 不打高德，直接让 Agent 反问
       // 标准地址重调可能带有「吾悦广场」等通名。显式市名只允许发起搜索，落账仍需核对本轮具体地点。
+      const embeddedCity = cityProvenance.ignored
+        ? scanGeoSignalsFromText(trimmedAddress).city
+        : null;
       const retryWithFullAddress =
-        cityProvenance.ignored &&
-        scanGeoSignalsFromText(trimmedAddress).cityHits.some(
-          (hit) =>
-            trimmedAddress.startsWith('市', hit.end) ||
-            trimmedAddress.slice(hit.start, hit.end).endsWith('市'),
-        );
+        embeddedCity &&
+        (embeddedCity.evidence === 'explicit_city' ||
+          embeddedCity.evidence === 'municipality_compact') &&
+        isRecognizedCityName(embeddedCity.value) &&
+        normalizeCityName(embeddedCity.value) ===
+          normalizeCityName(cityProvenance.ignored?.requestedCity);
       if (!normalizedCity && !retryWithFullAddress && hasGenericAmbiguousSuffix(trimmedAddress)) {
         return buildToolError({
           errorType: TOOL_ERROR_TYPES.GEOCODE_AMBIGUOUS_SUFFIX,

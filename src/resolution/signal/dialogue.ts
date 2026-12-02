@@ -93,7 +93,7 @@ const AFFIRMATIVE_TOKEN_SOURCE = [
 ].join('|');
 
 export function hasConfirmationReservation(text: string): boolean {
-  const remainder = text.replaceAll('没错', '');
+  const remainder = text.replaceAll('没错', '').replaceAll('没问题', '');
   return ['不', '没', '未', '非', '无', '否', '别', '待', '错', '改', '换', '？', '?'].some(
     (part) => remainder.includes(part),
   );

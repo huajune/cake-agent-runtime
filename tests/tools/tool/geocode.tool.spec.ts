@@ -835,7 +835,7 @@ describe('geocode tool', () => {
       ];
       expect(
         await (instance as unknown as { execute: ExecuteFn }).execute({ ...retry, city: '南京' }),
-      ).toMatchObject({ resolution: 'needs_confirmation' });
+      ).toMatchObject({ errorType: TOOL_ERROR_TYPES.GEOCODE_AMBIGUOUS_SUFFIX });
       expect(await (instance as unknown as { execute: ExecuteFn }).execute(retry)).toMatchObject({
         resolution: 'unique',
       });
@@ -894,6 +894,82 @@ describe('geocode tool', () => {
       (buildGeocodeTool(mockGeocodingService)(ctx) as unknown as { execute: ExecuteFn }).execute(
         args,
       ) as Promise<Record<string, unknown>>;
+
+    it('杭州标准地址可以按首次回执重调，仍须本人确认相同地点才写锚点', async () => {
+      const address = '浙江省杭州市拱墅区万达广场';
+      const city = '杭州市';
+      const poiName = '拱墅区万达广场';
+      const ctx = createToolContext({
+        turnInput: { messages: [{ role: 'user', content: '运河万哒' }] },
+      });
+      (mockGeocodingService.searchCandidates as jest.Mock).mockResolvedValue([
+        makeCandidate({
+          city,
+          province: '浙江省',
+          district: '拱墅区',
+          township: '',
+          poiName,
+          formattedAddress: address,
+          confidence: 'medium',
+        }),
+      ]);
+      const first = await run(ctx, { address: '运河万哒' });
+      expect(first).toMatchObject({
+        resolution: 'needs_confirmation',
+        confirmedAddress: address,
+        confirmedCity: city,
+      });
+      const retry = { address: String(first.confirmedAddress), city: String(first.confirmedCity) };
+      expect(await run(ctx, retry)).toMatchObject({ resolution: 'needs_confirmation' });
+      expect(ctx.ledger.geo.anchors).toHaveLength(0);
+      ctx.turnInput.messages = [
+        { role: 'assistant', content: '你说的是拱墅区万达广场，对吗？' },
+        { role: 'user', content: '是的' },
+      ];
+      expect(await run(ctx, retry)).toMatchObject({ resolution: 'unique' });
+      expect(mockGeocodingService.searchCandidates).toHaveBeenLastCalledWith(address, null);
+      expect(ctx.ledger.geo.anchors).toHaveLength(1);
+    });
+
+    it('上海浦东的紧凑行政地名与重调城市匹配时支持地点确认', async () => {
+      const address = '上海浦东万达广场';
+      const ctx = createToolContext({
+        turnInput: {
+          messages: [
+            { role: 'assistant', content: '你说的是浦东万达广场，对吗？' },
+            { role: 'user', content: '是的' },
+          ],
+        },
+      });
+      (mockGeocodingService.searchCandidates as jest.Mock).mockResolvedValue([
+        makeCandidate({
+          city: '上海市',
+          district: '浦东新区',
+          poiName: '浦东万达广场',
+          formattedAddress: address,
+        }),
+      ]);
+      expect(await run(ctx, { address, city: '上海市' })).toMatchObject({ resolution: 'unique' });
+      expect(mockGeocodingService.searchCandidates).toHaveBeenCalledWith(address, null);
+    });
+
+    it.each([
+      ['浙江省杭州市拱墅区万达广场', '宁波'],
+      ['北京市朝阳区万达广场', '杭州'],
+      ['拱墅区万达广场', '杭州'],
+      ['浦东新区万达广场', '上海'],
+      ['陆家嘴万达广场', '上海'],
+      ['大超市万达广场', '杭州'],
+    ])('通名重调只接受同一显式行政市：%s / %s', async (address, city) => {
+      const ctx = createToolContext({
+        turnInput: { messages: [{ role: 'user', content: '是的' }] },
+      });
+      expect(await run(ctx, { address, city })).toMatchObject({
+        errorType: TOOL_ERROR_TYPES.GEOCODE_AMBIGUOUS_SUFFIX,
+      });
+      expect(mockGeocodingService.searchCandidates).not.toHaveBeenCalled();
+      expect(ctx.ledger.geo.anchors).toHaveLength(0);
+    });
 
     it('city 无出处被忽略 + 全国搜落在别城 → needs_confirmation、回执 _cityIgnored、不宣称已确认、不写锚点', async () => {
       // 生产复现：模型传 city=佛山（候选人没打过「佛山」、无 pref.city），出处门丢弃后全国搜「王府井」

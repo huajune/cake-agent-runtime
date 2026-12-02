@@ -60,7 +60,7 @@ const ADMIN_NAME_PATTERN = /(?:区|县|镇|乡|街道)$/u;
 const QUESTION_TONE_PATTERN = /(?:吗|么|吧|呢|对不对|是不是|[？?])/u;
 // 硬解锁只认询问地点本身的句尾。品牌、道路作为其他问题的宾语不能解锁地理坐标。
 const LOCATION_QUESTION_SUFFIX =
-  /^[」”"'）)】]*(?:附近|这边|这里|这个位置|这个地方|这个地址)?[,，]?(?:对吧|对吗|对么|对不对|是吧|是吗|是么|没错吧|吗|么|吧|呢|[?])[?!.。]*$/u;
+  /^[」”"')】]*(?:附近|这边|这里|这个位置|这个地方|这个地址)?[,，]?(?:对吧|对吗|对么|对不对|是吧|是吗|是么|没错吧|吗|么|吧|呢|[?])[?!.。]*$/u;
 const LOCATION_QUESTION_PREFIXES = [
   '你说的是',
   '您说的是',
@@ -168,7 +168,7 @@ function asksForThisPlace(question: string, keys: readonly string[]): boolean {
         const name = normalizeCitationText(key);
         const index = sentence.lastIndexOf(name);
         if (name.length < MIN_MATCH_LENGTH || index < 0) return false;
-        const before = sentence.slice(0, index).replace(/[「“"']+$/u, '');
+        const before = sentence.slice(0, index).replace(/^(?:请问|那)|[「“"'(]+$/gu, '');
         const clause = before.split(',').at(-1) ?? '';
         const positionQuestion =
           !before ||
