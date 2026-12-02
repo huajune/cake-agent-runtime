@@ -78,7 +78,12 @@ export function filterNicknameBrandIntents(
   const spoken = new Set(
     utterances.flatMap((value) => catalogBrandMentionKeys(value, 'user_text', catalog)),
   );
+  for (const brand of resolveBrands(contactName, 'contact_name', catalog)) {
+    if (!brand.ambiguous && brand.canonicalName)
+      spoken.add(normalizeBrandNameForComparison(brand.canonicalName));
+  }
   return intents.filter((intent) => {
+    if (intent.intentPolarity !== 'positive') return true;
     const key = normalizeBrandNameForComparison(intent.canonicalName ?? '');
     return !identity.has(key) || spoken.has(key);
   });

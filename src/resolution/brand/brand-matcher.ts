@@ -15,6 +15,7 @@
 import type { BrandItem } from '@/sponge/sponge.types';
 import { stripLocationShareMarkup, stripTimeContext } from '@resolution/signal/markers';
 import { maskSelfIntroductionValue } from '@resolution/signal/self-introduction';
+import { readBrandIdMentions } from '@resolution/signal/brand-id';
 import { listUniqueDistrictCityEntries } from '@resolution/geo';
 import {
   BRAND_CONFIDENCE,
@@ -125,19 +126,12 @@ const DISTRICT_SUFFIXES_BY_CITY = listUniqueDistrictCityEntries().reduce(
   new Map<string, string[]>(),
 );
 
-/** "品牌ID：10239" 行的格式契约（两侧 prompt 已约定，§8.1）。 */
-const BRAND_ID_CONTRACT_REGEX = /品牌\s*ID\s*[：:]\s*(\d{1,10})/gi;
-
 /** 只遮名字槽。自介后的独立求职语句仍由同一个目录匹配入口处理。 */
 export function candidateBrandText(text: string, contactName?: string): string {
   const content = stripTimeContext(text).trim();
   if (contactName && normalizeForBrandMatch(content) === normalizeForBrandMatch(contactName))
     return '';
-  return maskSelfIntroductionValue(content, (value) =>
-    ['想问', '想找', '想做', '想应聘', '来应聘', '来问', '想了解'].some((prefix) =>
-      value.startsWith(prefix),
-    ),
-  );
+  return maskSelfIntroductionValue(content, (value) => SELF_INTRO_JOB_HINT_PATTERN.test(value));
 }
 
 interface ClauseMatch {
@@ -178,18 +172,16 @@ export function resolveBrands(
 
   // 位置分享段先整体剥除再解析（含品类展开轨——场所名里的品类词同样不是意向）。
   // 运营备注常用分隔符或「KFC松江」这样的缩写+地名。纯中文昵称独立出现没有意向证据。
-  if (
-    source === 'contact_name' &&
-    (/^[\p{Script=Han}]+$/u.test(trimmed) ||
-      buildBrandCatalogIndex(catalog).byNormalized.has(normalizeForBrandMatch(trimmed)))
-  )
-    return [];
+  const index = buildBrandCatalogIndex(catalog);
+  if (source === 'contact_name' && /^[\p{Script=Han}]+$/u.test(trimmed)) {
+    const exact = index.byNormalized.get(normalizeForBrandMatch(trimmed)) ?? [];
+    if (!exact.some((entry) => entry.isCanonical)) return [];
+  }
   const content = stripLocationShareSegments(
     source === 'user_text' ? candidateBrandText(trimmed, contactName) : trimmed,
   );
   if (!content.trim()) return [];
 
-  const index = buildBrandCatalogIndex(catalog);
   const results: BrandResolution[] = [];
 
   // 1. 品牌 ID 契约行（图片描述为主，任何来源出现均认）。
@@ -335,8 +327,8 @@ function resolveBrandIdMentions(
 ): BrandResolution[] {
   const results: BrandResolution[] = [];
   const seen = new Set<number>();
-  for (const match of text.matchAll(BRAND_ID_CONTRACT_REGEX)) {
-    const brandId = Number(match[1]);
+  for (const match of readBrandIdMentions(text)) {
+    const brandId = match.id;
     if (!Number.isFinite(brandId) || seen.has(brandId)) continue;
     seen.add(brandId);
     if (index.nonEmployerBrandIds.has(brandId)) continue;
@@ -345,7 +337,7 @@ function resolveBrandIdMentions(
     results.push({
       canonicalName: brand.name,
       brandId,
-      matchedText: match[0],
+      matchedText: match.text,
       sourceText: truncateSourceText(text),
       source,
       matchType: 'brand_id',
@@ -371,8 +363,10 @@ function isLowInformationShortLatinMatch(params: {
   source: BrandResolutionSource;
   /** 该别名所属品牌标准名的归一化形态（昵称轨短中文别名豁免判据）。 */
   canonicalNormalized?: string;
+  exactContactLabel: boolean;
 }): boolean {
   if (params.source === 'contact_name') {
+    if (params.exactContactLabel) return false;
     // 昵称轨的 1-2 字中文别名（阳光/星星/美好）几乎全是日常词，命中即把候选人昵称当品牌
     // （badcase fhae8r60：昵称「阳光」→ Sunflour阳光粮品，候选人答"浦东张江"被回"阳光粮品附近无岗"）。
     // 两字前缀不能代表运营已标注的品牌；候选人点名仍使用目录的显式别名。
@@ -576,6 +570,10 @@ function matchClause(
         normalizedAlias: candidate.normalized,
         source,
         canonicalNormalized: normalizeForBrandMatch(candidate.brandName),
+        exactContactLabel:
+          normalizedClause === candidate.normalized &&
+          (candidate.isCanonical ||
+            (/^[A-Z]{2,3}$/u.test(clause.trim()) && candidate.alias === clause.trim())),
       }) ||
       isGeographicNameMatch(normalizedClause, spanStart, candidate.normalized.length) ||
       isCityHomographGeographicMatch(

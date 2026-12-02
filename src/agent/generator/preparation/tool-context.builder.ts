@@ -257,10 +257,7 @@ export function resolveToolContextModel(input: {
     archive: {
       profile: unwrapUserProfileFacts(memory.longTerm.semantic.profile, { minConfidence: 'high' }),
       sessionFacts,
-      confirmedCity:
-        city?.evidence === 'explicit_city' || city?.evidence === 'municipality_compact'
-          ? city.value
-          : null,
+      confirmedCity: city?.value ?? null,
       candidatePrefillHints,
       sessionBrandState,
       currentStage: entryStage,

@@ -254,7 +254,13 @@ export function listUniqueDistrictCityEntries(): ReadonlyArray<readonly [string,
  * 避免消费方直接拼接 HIGH_CONFIDENCE_BARE_LOCATION_ALIASES / NATIONAL_CITY_SUFFIX_TO_CITY 数据表。
  */
 export function hasKnownCityPrefix(text: string): boolean {
+  return resolveKnownCityPrefix(text) !== null;
+}
+
+export function resolveKnownCityPrefix(text: string): string | null {
   const trimmed = text.trim();
-  if (!trimmed) return false;
-  return KNOWN_CITY_NAMES.some((city) => trimmed.startsWith(city) && trimmed.length > city.length);
+  return (
+    KNOWN_CITY_NAMES.find((city) => trimmed.startsWith(city) && trimmed.length > city.length) ??
+    null
+  );
 }

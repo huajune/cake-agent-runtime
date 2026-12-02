@@ -24,6 +24,7 @@ export {
 export {
   detectGeoSignalConflict,
   hasKnownCityPrefix,
+  resolveKnownCityPrefix,
   isKnownCanonicalAdministrativeAreaName,
   isRecognizedCityName,
   listUniqueDistrictCityEntries,

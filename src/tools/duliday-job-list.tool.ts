@@ -48,7 +48,13 @@ import {
   filterJobsToRequestedAdministrativeArea,
   normalizeSpongeCityFilters,
 } from '@tools/job-list/sponge-area-filter.util';
-import { detectGeoSignalConflict, isRecognizedCityName, normalizeCityName } from '@resolution/geo';
+import {
+  detectGeoSignalConflict,
+  isRecognizedCityName,
+  normalizeCityName,
+  resolveKnownCityPrefix,
+  scanGeoSignalsFromText,
+} from '@resolution/geo';
 import { candidateBrandText, resolveBrands } from '@resolution/brand/brand-matcher';
 import { getTurnHintValue } from '@resolution/turn-hints/reducer';
 import {
@@ -83,7 +89,7 @@ import { ScheduleCitationSchema, verifyScheduleCitation } from './job-list/sched
 import { WorkTimeContractError } from '@sponge/work-time.types';
 import { SpongeResponseContractError } from '@sponge/response-contract.error';
 import { selectCorpusMessages, selectEvidenceDialogueMessages } from '@resolution/signal/corpus';
-import { visualJobNames } from '@resolution/signal/visual';
+import { fieldValues, visualJobNames } from '@resolution/signal/visual';
 import { extractMessageText } from '@resolution/signal/markers';
 import { getJobSchedule } from '@tools/job-list/schedule-normalizer.util';
 import {
@@ -177,7 +183,10 @@ function hasCandidateGroundedPostInviteLookup(params: {
   });
 }
 
-function storeLookupEvidence(context: ToolBuildContext) {
+function storeLookupEvidence(
+  context: ToolBuildContext,
+  catalog: Awaited<ReturnType<SpongeService['fetchBrandList']>>,
+) {
   const dialogue = selectEvidenceDialogueMessages(context.turnInput.corpusBlocks ?? []);
   const current = dialogue.slice(
     dialogue.map((message) => message.role).lastIndexOf('assistant') + 1,
@@ -212,23 +221,45 @@ function storeLookupEvidence(context: ToolBuildContext) {
       value.length <= 16 &&
       value.endsWith('店') &&
       !generic.includes(value) &&
+      !value.endsWith('的店') &&
+      !['附近', '换一家', '第一家', '第二家', '第三家', '刚才', '刚刚', '别家', '哪家'].some(
+        (term) => value.includes(term),
+      ) &&
       !['我', '去', '想', '找', '有没有', '看看', '在', '请'].some((prefix) =>
         value.startsWith(prefix),
       ),
   );
-  const spokenCities = new Set(
-    clauses
-      .filter((value) => value !== store)
-      .map((value) => normalizeCityName(value.replace(/^(?:本人在|我现在在|我在|我住在|在)/u, '')))
-      .filter((city): city is string => !!city && isRecognizedCityName(city)),
-  );
+  const brands = texts
+    .flatMap((value) => resolveBrands(value, 'user_text', catalog, context.session.contactName))
+    .filter(
+      (brand) =>
+        brand.intentPolarity === 'positive' &&
+        !brand.ambiguous &&
+        brand.canonicalName &&
+        brand.matchType !== 'category_expansion',
+    );
+  const spokenCities = new Set<string>();
+  for (const clause of clauses) {
+    let place = clause;
+    for (const brand of brands) {
+      if (brand.matchedText) place = place.split(brand.matchedText).join(' ');
+    }
+    place = place.trim();
+    const scan = scanGeoSignalsFromText(place);
+    const city =
+      scan.city?.value ??
+      (clause === store ? resolveKnownCityPrefix(place) : normalizeCityName(place));
+    if (city && isRecognizedCityName(city)) spokenCities.add(city);
+  }
+  const attestation = context.ledger.geo.cityAttestation;
+  const spokenCity = spokenCities.size === 1 ? [...spokenCities][0] : null;
   const city =
     spokenCities.size > 0
-      ? spokenCities.size === 1
-        ? [...spokenCities][0]
-        : null
-      : (context.archive.confirmedCity ?? null);
-  return { store, city, texts };
+      ? spokenCity
+      : (!attestation?.nationwideSearch && attestation?.city) ||
+        context.archive.confirmedCity ||
+        null;
+  return { store, city, spokenCity, brands };
 }
 
 /**
@@ -261,7 +292,7 @@ function collectCandidateBrandProvenanceTexts(context: ToolBuildContext): string
   return [
     ...texts,
     ...(context.turnInput.contactBrandAliases ?? []),
-    ...sheets.flatMap(visualJobNames),
+    ...sheets.flatMap((sheet) => visualJobNames(sheet)),
   ].filter(Boolean);
 }
 
@@ -1292,24 +1323,15 @@ export function buildJobListTool(
           catalog: brandCatalog,
         });
 
-        const storeEvidence = storeLookupEvidence(context);
+        const storeEvidence = storeLookupEvidence(context, brandCatalog);
         if (storeEvidence.store && !jobIdList.length) {
-          const requestedBrand =
-            brandPlan.filterMode === 'enforce' &&
-            brandPlan.applied.some(
-              (brand) =>
-                brand.canonicalName ===
-                  context.archive.sessionBrandState?.currentBrand?.canonicalName ||
-                storeEvidence.texts.some((text) =>
-                  resolveBrands(text, 'user_text', brandCatalog).some(
-                    (item) =>
-                      item.intentPolarity === 'positive' &&
-                      !item.ambiguous &&
-                      item.canonicalName === brand.canonicalName,
-                  ),
-                ),
-            );
-          if (!requestedBrand && !storeEvidence.city) {
+          const knownBrands = new Set([
+            ...storeEvidence.brands.map((brand) => brand.canonicalName),
+            ...(context.archive.sessionBrandState?.currentBrand
+              ? [context.archive.sessionBrandState.currentBrand.canonicalName]
+              : []),
+          ]);
+          if (!knownBrands.size && !storeEvidence.city) {
             return buildToolError({
               errorType: TOOL_ERROR_TYPES.JOB_LIST_MISSING_CITY_CONTEXT,
               outcome: '门店简称尚未确定品牌或城市，未执行查询',
@@ -1318,7 +1340,10 @@ export function buildJobListTool(
               details: { storeName: storeEvidence.store },
             });
           }
-          if (!requestedBrand && brandPlan.filterMode === 'enforce') {
+          if (
+            brandPlan.filterMode === 'enforce' &&
+            brandPlan.applied.some((brand) => !knownBrands.has(brand.canonicalName))
+          ) {
             return buildToolError({
               errorType: TOOL_ERROR_TYPES.JOB_LIST_BRAND_NO_PROVENANCE,
               outcome: '候选人只提供了门店简称，品牌条件待核实',
@@ -1332,12 +1357,30 @@ export function buildJobListTool(
               },
             });
           }
-          normalizedCityNameList = storeEvidence.city ? [storeEvidence.city] : [];
-          normalizedRegionNameList = [];
-          searchJobName = shortenSearchJobName(storeEvidence.store) ?? storeEvidence.store;
-          storeNameList = [];
-          // 门店名是查询对象，已有位置或距离不能代替门店的城市。
-          location = undefined;
+          if (storeEvidence.city) {
+            const city = normalizeCityName(storeEvidence.city);
+            if (
+              normalizedCityNameList.length &&
+              !normalizedCityNameList.some((value) => normalizeCityName(value) === city)
+            ) {
+              // 参数来自另一座城市，随它提供的区县、坐标不能用于本店。
+              normalizedRegionNameList = [];
+              location = undefined;
+              normalizedCityNameList = [storeEvidence.city];
+            } else if (normalizedCityNameList.length === 0) {
+              normalizedCityNameList = [storeEvidence.city];
+            }
+          }
+          if (!searchJobName?.trim() && !storeNameList.length) {
+            const prefix =
+              storeEvidence.city && storeEvidence.store.startsWith(storeEvidence.city)
+                ? storeEvidence.city
+                : '';
+            const term = prefix
+              ? storeEvidence.store.slice(prefix.length).replace(/^市/u, '')
+              : storeEvidence.store;
+            searchJobName = shortenSearchJobName(term) ?? term;
+          }
         }
 
         // 矛盾组合：列表空 + enforce/exclude（§8.1 组合表第 4 行）。
@@ -1381,23 +1424,36 @@ export function buildJobListTool(
           }
           // 再与会话最近推荐品牌池做同音回指（"刘姐妹"→"成都你六姐"口误场景，§8.3）。
           const rejectedInputs = brandPlan.rejected.map((item) => item.input);
-          const sheets = context.ledger.visual.factSheets.map((entry) => entry.sheet);
-          for (const [content, sheet] of context.turnInput.visualSheetsByContent ?? []) {
-            if (context.turnInput.currentUserMessage?.includes(content)) sheets.push(sheet);
-          }
+          const sheets = [
+            ...context.ledger.visual.factSheets.map((entry) => entry.sheet),
+            ...(context.turnInput.visualSheetsByContent?.values() ?? []),
+          ];
           const pictured = picturedJobSearchTerm(brandPlan, sheets);
           if (pictured) {
+            const pictureCities = new Set(
+              sheets
+                .filter((sheet) => picturedJobSearchTerm(brandPlan, [sheet]) === pictured)
+                .flatMap((sheet) => fieldValues(sheet, 'city', 'publisher'))
+                .map(normalizeCityName)
+                .filter((city): city is string => !!city && isRecognizedCityName(city)),
+            );
+            const inputCity = normalizedCityNameList.find(isRecognizedCityName);
+            const city =
+              storeEvidence.spokenCity ??
+              (pictureCities.size === 1 ? [...pictureCities][0] : null) ??
+              inputCity ??
+              storeEvidence.city;
             return buildToolError({
               errorType: TOOL_ERROR_TYPES.JOB_LIST_NO_RESULTS,
               outcome: '截图名称未命中品牌目录，需按岗位名复查',
-              replyInstruction: storeEvidence.city
+              replyInstruction: city
                 ? '本轮用 suggestedQuery 按截图上的岗位名查询一次，依据查回的品牌和门店答复。'
                 : '请先确认这张招聘图对应的城市，再用 suggestedQuery 的关键词查一次。',
               details: {
                 suggestedQuery: {
                   brandFilterMode: 'clear',
                   searchJobName: pictured,
-                  ...(storeEvidence.city ? { cityNameList: [storeEvidence.city] } : {}),
+                  ...(city ? { cityNameList: [city] } : {}),
                 },
                 queryMeta: { brand: toBrandQueryMeta(brandPlan) },
               },

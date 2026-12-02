@@ -222,6 +222,21 @@ describe('mentioned brands accumulated by the ledger', () => {
     expect(ledger.mentionedBrands).toEqual(new Set(['肯德基']));
   });
 
+  it.each([
+    ['品牌 ID：1，发布方：麦当劳，工单号：3', ['肯德基']],
+    ['普通编号：1，发布方：麦当劳，品牌 ID：10000000000', []],
+  ] as const)('仅由带标签的品牌编号给目录品牌提供截图出处 %s', (description, expected) => {
+    const ledger = createTurnLedger({ mentionedBrands: [], brandCatalog: catalog });
+    ledger.recordVisualFacts(
+      finalizeVisualFactSheet(
+        { kind: 'job_posting', fields: [{ key: 'publisher', value: '麦当劳' }] },
+        description,
+      ),
+      { messageId: 'posting-id' },
+    );
+    expect(ledger.mentionedBrands).toEqual(new Set(expected));
+  });
+
   it('兼容没有岗位标题槽的旧招聘图，只使用带岗位名称标签的原文', () => {
     const ledger = createTurnLedger({ mentionedBrands: [], brandCatalog: catalog });
     ledger.recordVisualFacts(

@@ -388,6 +388,57 @@ describe('buildSendStoreLocationTool', () => {
     expect(mockMessageSenderService.sendMessage).toHaveBeenCalledTimes(1);
   });
 
+  it('本轮单个已确认预约优先于多个在途预约，拒绝其他岗位', async () => {
+    const result = await executeTool(
+      { jobId: 100 },
+      {
+        confirmedBookingJobIds: [200],
+        activeBookingJobIds: [100, 300],
+        currentUserMessage: '发定位',
+      },
+    );
+    expect(result.expectedJobId).toBe(200);
+    expect(mockSpongeService.fetchJobs).not.toHaveBeenCalled();
+  });
+  it('未传岗位时直接采用本轮唯一确认的预约', async () => {
+    mockSpongeService.fetchJobs.mockResolvedValue({ jobs: [makeJob()] });
+    const result = await executeTool(
+      {},
+      {
+        confirmedBookingJobIds: [100],
+        activeBookingJobIds: [200, 300],
+        currentUserMessage: '发上班地址',
+      },
+    );
+    expect(result).toMatchObject({ success: true, jobId: 100 });
+    expect(mockSpongeService.fetchJobs.mock.calls[0][0].jobIdList).toEqual([100]);
+  });
+
+  it('没有预约时可发本轮重新查回的岗位，仍核对候选人点名', async () => {
+    const newJob = { ...referencedStore, jobId: 200, storeName: '青塔店', brandName: '必胜客' };
+    const oldJob = { ...referencedStore, jobId: 100, storeName: '河西店' };
+    mockSpongeService.fetchJobs.mockResolvedValue({ jobs: [makeJob({ jobId: 200 })] });
+    const accepted = await executeTool(
+      { jobId: 200 },
+      { currentFocusJob: oldJob, fetchedJobs: [newJob], currentUserMessage: '发定位' },
+    );
+    expect(accepted).toMatchObject({ success: true, jobId: 200 });
+    const blocked = await executeTool(
+      { jobId: 200 },
+      { currentFocusJob: oldJob, fetchedJobs: [newJob], currentUserMessage: '只要河西店的地址' },
+    );
+    expect(blocked.errorType).toBe(TOOL_ERROR_TYPES.STORE_LOCATION_JOB_REFERENCE_MISMATCH);
+    expect(mockMessageSenderService.sendMessage).toHaveBeenCalledTimes(1);
+  });
+  it('多个历史预约均未被本轮确认时先问清楚', async () => {
+    const blocked = await executeTool(
+      { jobId: 100 },
+      { activeBookingJobIds: [100, 200], currentUserMessage: '发定位' },
+    );
+    expect(blocked.expectedJobId).toBeNull();
+    expect(mockSpongeService.fetchJobs).not.toHaveBeenCalled();
+  });
+
   it('unresolved location action does not claim sent or call transport again', async () => {
     mockSpongeService.fetchJobs.mockResolvedValue({ jobs: [makeJob()] });
     const actions = {

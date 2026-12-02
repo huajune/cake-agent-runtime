@@ -1,3 +1,4 @@
+import { readBrandIdMentions } from '../brand-id';
 import { hasResumeAttachmentLine, stripVisualPrefix } from '../markers';
 import {
   VISUAL_FACT_FIELD_KEYS,
@@ -121,13 +122,16 @@ export function fieldValues(
 }
 
 /** 岗位广告的发布方、地址不证明候选人看中这个品牌。旧图片仍可读取自由描述。 */
-export function visualJobNames(sheet: FinalizedVisualFactSheet): string[] {
+export function visualJobNames(sheet: FinalizedVisualFactSheet, includeStore = true): string[] {
   if (sheet.degraded || sheet.kind !== 'job_posting') {
     return [sheet.rawDescription, ...sheet.fields.map(({ value }) => value)];
   }
   const names = sheet.fields
-    .filter(({ key }) => key === 'brand' || key === 'store' || key === 'job_title')
+    .filter(
+      ({ key }) => key === 'brand' || (includeStore && key === 'store') || key === 'job_title',
+    )
     .map(({ value }) => value);
+  names.push(...readBrandIdMentions(sheet.rawDescription).map((mention) => mention.text));
   if (sheet.fields.some(({ key }) => key === 'job_title')) return names;
   // 存量招聘图没有 job_title 槽。只读取原描述中明确标作岗位名的字段。
   const labels = ['岗位标题：', '岗位标题:', '岗位名称：', '岗位名称:'];

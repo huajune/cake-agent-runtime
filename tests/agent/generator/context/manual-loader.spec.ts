@@ -26,6 +26,7 @@ describe('business rule manual assembly', () => {
       '0b1f251e1e02856c60e484e270f4fde9b5363879192998bd50f8a3ffd1d31037',
     );
     expect(text).not.toContain('{{rule:');
+    expect(text).toContain('招聘图标题未命中品牌目录时，按工具提供的截图关键词在对应城市复查一次');
     expect(text).not.toContain('<!--');
   });
 

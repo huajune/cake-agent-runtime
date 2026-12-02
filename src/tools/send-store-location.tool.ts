@@ -264,20 +264,21 @@ export function buildSendStoreLocationTool(
           ).values(),
         ];
         const namedJobs = findStoreReferencedJobs(knownJobs, candidateText);
+        const confirmed = [...new Set(context.ledger.jobs.confirmedBookingJobIds ?? [])];
         const bookings = [
-          ...new Set([
-            ...(context.archive.activeBookingJobIds ?? []),
-            ...(context.ledger.jobs.confirmedBookingJobIds ?? []),
-          ]),
+          ...new Set([...(context.archive.activeBookingJobIds ?? []), ...confirmed]),
         ];
-        const defaultJobId =
-          bookings.length === 1 ? bookings[0] : context.archive.currentFocusJob?.jobId;
+        const uniqueBooking =
+          confirmed.length === 1 ? confirmed[0] : bookings.length === 1 ? bookings[0] : null;
+        const ambiguousBooking = uniqueBooking == null && bookings.length > 1;
+        const defaultJobId = uniqueBooking ?? context.archive.currentFocusJob?.jobId;
+        const fetchedThisTurn = context.ledger.jobs.fetchedJobs.some((job) => job.jobId === jobId);
         // 已点名的其他店可查回后按海绵实名核验。泛指定位时模型入参不能替换唯一预约或焦点。
         if (
           !explicitReference &&
           !namedJobs.length &&
-          (bookings.length > 1 ||
-            ((bookings.length === 1 || candidateText.length > 0) &&
+          (ambiguousBooking ||
+            ((uniqueBooking != null || (candidateText.length > 0 && !fetchedThisTurn)) &&
               jobId != null &&
               defaultJobId != null &&
               jobId !== defaultJobId))
@@ -285,13 +286,12 @@ export function buildSendStoreLocationTool(
           return buildToolError({
             errorType: TOOL_ERROR_TYPES.STORE_LOCATION_JOB_REFERENCE_MISMATCH,
             outcome: '定位目标与预约或当前焦点未对齐，未发送定位',
-            replyInstruction:
-              bookings.length > 1
-                ? '有多个预约，先请候选人确认具体门店或面试。'
-                : '按已确认的目标岗位改传正确 jobId。候选人点名其他门店时带上对应原话复核。',
+            replyInstruction: ambiguousBooking
+              ? '有多个预约，先请候选人确认具体门店或面试。'
+              : '按已确认的目标岗位改传正确 jobId。候选人点名其他门店时带上对应原话复核。',
             details: {
               jobId,
-              expectedJobId: bookings.length > 1 ? null : defaultJobId,
+              expectedJobId: ambiguousBooking ? null : defaultJobId,
               activeBookingJobIds: bookings,
             },
           });

@@ -24,7 +24,7 @@ import {
   VISUAL_FACT_FIELD_KEY_PROMPT,
   VISUAL_FACT_KIND_PROMPT,
   VISUAL_FACT_KINDS,
-  fieldValues,
+  visualJobNames,
   finalizeVisualFactSheet,
   sanitizeVisualDescription,
   isResumeImageDescription,
@@ -159,7 +159,7 @@ export function buildSaveImageDescriptionTool(
           try {
             const brandInputs =
               !sheet.degraded && sheet.kind === 'job_posting'
-                ? fieldValues(sheet, 'brand')
+                ? visualJobNames(sheet, false)
                 : [description];
             const resolutions = (
               await Promise.all(

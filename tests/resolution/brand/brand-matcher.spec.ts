@@ -201,6 +201,21 @@ describe('resolveBrands - 微信昵称（contact_name，§14.1）', () => {
     }
   });
 
+  it.each([
+    ['我是想看肯德基', '肯德基'],
+    ['我是应聘必胜客的', '必胜客'],
+  ])('自介中有求职语境 %s', (value, expected) => {
+    expect(
+      names(resolveBrands(value, 'user_text', [{ name: expected, aliases: [] }], '得闲饮茶佛山')),
+    ).toEqual([expected]);
+  });
+  it.each([
+    ['KFC', '肯德基'],
+    ['M Stand', 'M Stand'],
+  ])('目录能确权的纯品牌运营备注 %s', (value, expected) => {
+    expect(names(resolveBrands(value, 'contact_name', catalog))).toEqual([expected]);
+  });
+
   it('"肯德基-上海" 微信昵称产生高置信品牌', () => {
     const results = resolveBrands('肯德基-上海', 'contact_name', catalog);
     expect(names(results)).toEqual(['肯德基']);

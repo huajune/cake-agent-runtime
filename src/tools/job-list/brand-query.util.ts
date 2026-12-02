@@ -13,7 +13,11 @@
  */
 
 import type { BrandItem } from '@/sponge/sponge.types';
-import { visualJobNames, type FinalizedVisualFactSheet } from '@resolution/signal/visual';
+import {
+  fieldValues,
+  visualJobNames,
+  type FinalizedVisualFactSheet,
+} from '@resolution/signal/visual';
 import { resolveBrandAliasInputs } from '@resolution/brand/brand-matcher';
 import { normalizeBrandNameForComparison } from '@resolution/brand/brand-normalize';
 import type {
@@ -58,18 +62,24 @@ export function picturedJobSearchTerm(
       .trim()
       .replace(/(?:兼职岗位|全职岗位|兼职|全职|小时工)$/u, '')
       .trim();
-  const rejected = new Set(
-    plan.rejected.map((item) => normalizeBrandNameForComparison(name(item.input))),
-  );
-  const terms = new Set(
-    sheets
-      .filter((sheet) => !sheet.degraded && sheet.kind === 'job_posting')
-      .flatMap(visualJobNames)
-      .map(name)
-      .filter(
-        (term) => [...term].length >= 2 && rejected.has(normalizeBrandNameForComparison(term)),
-      ),
-  );
+  const terms = new Set<string>();
+  for (const item of plan.rejected) {
+    const term = name(item.input);
+    const needle = normalizeBrandNameForComparison(term);
+    if ([...needle].length < 2) continue;
+    const found = sheets.some(
+      (sheet) =>
+        !sheet.degraded &&
+        sheet.kind === 'job_posting' &&
+        (visualJobNames(sheet).some(
+          (value) => normalizeBrandNameForComparison(name(value)) === needle,
+        ) ||
+          fieldValues(sheet, 'job_title').some((title) =>
+            normalizeBrandNameForComparison(title).includes(needle),
+          )),
+    );
+    if (found) terms.add(term);
+  }
   return terms.size === 1 ? [...terms][0] : null;
 }
 
