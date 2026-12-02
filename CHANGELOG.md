@@ -8,6 +8,60 @@
 
 ---
 
+<!-- release:pending:start -->
+## 待发布
+
+**预计版本**: `v11.23.1`
+**最近更新**: `2026-12-02`
+**来源分支**: `develop`
+**累计 PR**: 1
+
+### 运营说明
+- 无
+
+### 更新摘要
+- PR #1618 将共享维护 skills 迁至根目录 .agents/skills 并新增架构验收 skill
+- PR #1618 补全 ship-release 跨周与跨版本发版日志写作规范
+- PR #1618 将 5 个既有共享维护 skills（`analyze-chat-badcases`、`analyze-guardrail`、`maintain-business-rules`、`ship-release`、`weekly-ops-report`）从 `src/skills/` 迁移至仓库根目录 `.agents/skills/`，使其脱离 `nest-cli.json` 对 `src/**/*.md` / `src/**/*.json` 的构建拷贝范围（`dist/` 不再产出 `dist/skills/`）。
+- PR #1618 新增跨模型双工协作（架构设计 + 对抗式验收）skill `.agents/skills/architect-review-handoff/`，提供统一开工蓝图模板与验收清单。
+- PR #1618 将 `.claude/skills/` 下 6 个项目 skill 软链统一指向 `../../.agents/skills/<name>`，并同步更新全仓文档、脚本与测试中的路径引用。
+
+### 新功能
+- PR #1618 新增跨模型双工协作（架构设计 + 对抗式验收）skill `.agents/skills/architect-review-handoff/`，提供统一开工蓝图模板与验收清单。
+- PR #1618 将 `.claude/skills/` 下 6 个项目 skill 软链统一指向 `../../.agents/skills/<name>`，并同步更新全仓文档、脚本与测试中的路径引用。
+- PR #1618 将共享维护 skills 迁至根目录 .agents/skills 并新增架构验收 skill
+
+### 问题修复
+- 无
+
+### 优化调整
+- PR #1618 消除开发期 skills 随 `nest build` 被打包进 `dist/skills/` 与生产镜像的问题。
+- PR #1618 统一以 `.agents/skills/` 为项目共享 skills 唯一源文件目录（Antigravity / Codex 原生直读，`.claude/skills/` 软链指向同一源目录），保留 `.claude/skills/` 下第三方只读 skills 原样不变。
+
+### 运维与流程
+- PR #1618 新增 `.agents/skills/architect-review-handoff/`（含 `references/blueprint-template.md` 与 `references/review-checklist.md`）。
+- PR #1618 同步更新 `AGENTS.md`、`CLAUDE.md`、`docs/`、`scripts/ops-release-notice/send-notice-card.js`、`tests/scripts/send-notice-card.spec.ts` 等 13 处引用；全仓除历史 `CHANGELOG.md` 外已无 `src/skills` 残留引用。
+- PR #1618 将 5 个既有共享维护 skills（`analyze-chat-badcases`、`analyze-guardrail`、`maintain-business-rules`、`ship-release`、`weekly-ops-report`）从 `src/skills/` 迁移至仓库根目录 `.agents/skills/`，使其脱离 `nest-cli.json` 对 `src/**/*.md` / `src/**/*.json` 的构建拷贝范围（`dist/` 不再产出 `dist/skills/`）。
+- PR #1618 补全 ship-release 跨周与跨版本发版日志写作规范
+
+### 配置变更
+- 无
+
+### 环境变量提醒
+- 无
+
+### 验证记录
+- PR #1618 `pnpm run ci:check`（578/578 活跃测试套件、9479 个单测全绿，含 `lint` / `format` / `typecheck` / `geo` / `vocab` / `quality-ledger` / `business-rules` / `build:ci`）
+- PR #1618 关键链路已人工验证
+- PR #1618 未新增对开放自然语言直接 reject/覆盖/判缺的正则分支；如有探测需求，已先走 shadow diff
+- PR #1618 新增虚构 prompt 示例值均来自 `src/agent/guardrail/prompt/example-registry.ts`
+- PR #1618 其他说明：
+- PR #1618 `pnpm run build:ci` 后确认 `dist/skills` 不存在；
+- PR #1618 `pnpm exec jest tests/scripts/send-notice-card.spec.ts` 23/23 通过；
+- PR #1618 `pnpm run business-rules:validate` 7 个主题 55 条规则校验通过；
+- PR #1618 6 个 `.agents/skills/*/SKILL.md` 与 `.claude/skills/*/SKILL.md` 软链路径均已验证可解析。
+<!-- release:pending:end -->
+
 ## [11.23.0] - 2026-11-27
 
 **来源分支**: `develop`
