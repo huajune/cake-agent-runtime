@@ -1,10 +1,31 @@
-import { scanGeoSignalsFromText } from '@resolution/geo';
+import { mentionsPlaceNameStandalone, scanGeoSignalsFromText } from '@resolution/geo';
 
 /**
  * scanGeoSignalsFromText golden cases（方案 §8.4：三轮扫描编排平移，行为等价）。
  * 期望值与 Phase 0 提取层基线（tests/memory/high-confidence-facts.spec.ts）逐条对齐。
  */
 describe('scanGeoSignalsFromText（三轮扫描编排）', () => {
+  it.each([
+    '成都你六姐',
+    '成都你6姐',
+    '南京大牌档',
+    '广州酒家',
+    '上海阿姨',
+    '重庆小面',
+    '兰州拉面',
+  ])('品牌 %s 中的城市既不入档，也不作为邀群出处', (brand) => {
+    expect(scanGeoSignalsFromText(brand).city).toBeNull();
+    expect(mentionsPlaceNameStandalone(brand, brand.slice(0, 2))).toBe(false);
+    const text = `想去${brand}，我在北京`;
+    expect(scanGeoSignalsFromText(text).cityHits).toContainEqual({
+      key: '北京',
+      start: text.indexOf('北京'),
+      end: text.length,
+    });
+    expect(
+      mentionsPlaceNameStandalone(`我在${brand.slice(0, 2)}，想做${brand}`, brand.slice(0, 2)),
+    ).toBe(true);
+  });
   it('golden：浦东新区航头镇 → city 上海（unique_district_alias），districts 含 浦东新区+航头', () => {
     const scan = scanGeoSignalsFromText('浦东新区航头镇');
     expect(scan.city).toEqual({ value: '上海', evidence: 'unique_district_alias' });

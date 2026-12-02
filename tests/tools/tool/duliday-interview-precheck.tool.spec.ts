@@ -202,6 +202,22 @@ function recapConfirmationInput() {
 }
 
 describe('duliday_interview_precheck（collection form 唯一路径）', () => {
+  it.each([true, false, '能接受', 68])(
+    'validates field value %p identically in structured and serialized proposals',
+    (value) => {
+      const proposals = [{ labelTitle: '应聘信息', value, quote: String(value) }];
+      for (const fieldValueProposals of [proposals, JSON.stringify(proposals)]) {
+        const result = PRECHECK_INPUT_SCHEMA.safeParse({
+          mode: 'validate',
+          jobId: 100,
+          fieldValueProposals,
+        });
+        expect(result.success).toBe(typeof value !== 'boolean');
+        if (result.success) expect(result.data.fieldValueProposals).toEqual(proposals);
+      }
+    },
+  );
+
   let currentForm: BookingCollectionForm | null;
   let context: ToolBuildContext;
   const collectionForms = {
@@ -322,6 +338,13 @@ describe('duliday_interview_precheck（collection form 唯一路径）', () => {
         recapConfirmation: { candidateQuote: '好的', recapQuote: RECAP_TAIL },
       }).success,
     ).toBe(false);
+  });
+
+  it('候选人本轮要求其他品牌时不写入错误岗位的报名表', async () => {
+    context.turnInput.currentCandidateBrand = '奥乐齐';
+    expect((await execute({ jobId: 100 })).errorType).toBe('precheck.failed');
+    expect(collectionForms.loadOrCreate).not.toHaveBeenCalled();
+    expect(context.ledger.jobs.collectionReadyJobId).toBeUndefined();
   });
 
   it('多人报名显式指定本轮手机号时使用独立 additional 表单并禁止污染主联系人事实', async () => {
@@ -478,6 +501,7 @@ describe('duliday_interview_precheck（collection form 唯一路径）', () => {
     expect(result.collectionVerdict).toBe('collecting');
     expect(result.bookingChecklist.templateText).toContain('姓名：');
     expect(result.interview.bookableSlots.length).toBeGreaterThan(0);
+    expect(context.ledger.jobs.attestedFocusJob?.interviewTimeRanges).toEqual(['10:00-18:00']);
     expect(result.interview.bookableSlots).toEqual(
       expect.arrayContaining([expect.objectContaining({ bookingAllowed: true })]),
     );
@@ -993,6 +1017,35 @@ describe('duliday_interview_precheck（collection form 唯一路径）', () => {
       { labelTitle: '性别', value: '女', quote: '我是女的' },
     ];
 
+    it('所有固定场次都已结束时，空时段也直接转人工', async () => {
+      sponge.fetchJobs.mockResolvedValue({
+        jobs: [
+          {
+            ...JOB,
+            interviewProcess: {
+              firstInterview: {
+                firstInterviewWay: '线下面试',
+                periodicInterviewTimes: [],
+                fixedInterviewTimes: [
+                  {
+                    interviewDate: '2020-01-01',
+                    interviewTimes: [{ interviewStartTime: '09:00', interviewEndTime: '10:00' }],
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      });
+      context.turnInput.messages = [
+        { role: 'user', content: '我叫兮兮，电话18271421690，我今年25岁，我是女的' },
+      ];
+      const result = await execute({ jobId: 100, fieldValueProposals: filledProposals });
+      expect(result.interview.bookableSlots ?? []).toEqual([]);
+      expect(result.nextAction).toBe('interview_time_manual_handoff');
+      expect(result._replyInstruction).toContain('reasonCode=interview_slot_coordination');
+    });
+
     it('外部预填资料先确认复述，确认后才允许人工协调日期型面试', async () => {
       sponge.fetchJobs.mockResolvedValue({ jobs: [JOB_WITH_DATE_ONLY_WINDOWS] });
       currentForm = filledForm();
@@ -1001,6 +1054,7 @@ describe('duliday_interview_precheck（collection form 唯一路径）', () => {
       expect(pending.recap.candidateMessage).toContain('姓名：兮兮');
       expect(pending._replyInstruction).toContain('禁止展示为可选时间');
       expect(pending._replyInstruction).not.toContain('允许一轮确认资料并选时间');
+      expect(context.ledger.jobs.attestedFocusJob?.interviewTimeRanges).toBeUndefined();
       expect(
         pending.interview.bookableSlots.every(
           (slot: { bookingAllowed: boolean }) => !slot.bookingAllowed,
@@ -1069,6 +1123,57 @@ describe('duliday_interview_precheck（collection form 唯一路径）', () => {
   // 生产 batch …_1789456796864：体重 76 被筛退，候选人改口「实际65」后模型提交 correct，
   // 改口在公证之前被 disqualified 棘轮挡回；回执里什么都没有，模型只能猜"系统不信任"，
   // 上一轮还向候选人许了"说下真实体重我帮你更新"这种状态机永远兑现不了的话。
+  it('本人主动询问办证后能否重新报名时，保留原判并中性澄清；明确愿意后才重开', async () => {
+    const health = {
+      labelId: 105,
+      labelTitle: '有无本地健康证',
+      fieldType: 'SINGLE_OPTION' as const,
+      required: true,
+      acceptedOptions: [{ optionCode: 'accept', optionLabel: '无本地有效健康证，接受办理' }],
+      rejectedOptions: [{ optionCode: 'decline', optionLabel: '无本地有效健康证，不接受办理' }],
+    };
+    const contract = [...CONTRACT, health];
+    sponge.fetchJobCollectionContract.mockResolvedValue({ jobId: 100, fields: contract });
+    currentForm = createForm({ jobId: 100, contract });
+    currentForm.slots[105] = {
+      labelId: 105,
+      state: 'disqualified',
+      askCount: 1,
+      value: {
+        value: health.rejectedOptions[0].optionLabel,
+        optionCodes: ['decline'],
+        sourceText: '我不办健康证',
+        producer: 'candidate_quote',
+      },
+    };
+    const correction = async (quote: string, followup?: string) => {
+      context.turnInput.messages = [
+        { role: 'assistant', content: '你现在愿意办理吗？' },
+        { role: 'user', content: quote },
+      ];
+      if (followup) context.turnInput.messages.push({ role: 'user', content: followup });
+      return execute({
+        jobId: 100,
+        fieldValueProposals: [
+          {
+            labelTitle: health.labelTitle,
+            value: health.acceptedOptions[0].optionLabel,
+            quote,
+            operation: 'correct',
+          },
+        ],
+      });
+    };
+    const pending = await correction('那接受办理呢可以吗');
+    expect(pending.rejectedAnswers[0].action).toBe('ask_candidate');
+    expect(pending._replyInstruction).toContain('中性询问');
+    expect(pending.rejection.candidateMessage).toContain('按你现在的实际意愿重新核实');
+    expect(currentForm.slots[105].state).toBe('disqualified');
+    const updated = await correction('我愿意办理', '那就这家');
+    expect(updated.nextAction).toBe('collect_fields');
+    expect(currentForm.slots[105].state).toBe('filled');
+  });
+
   it('筛退槽位的改口被挡回：rejectedAnswers 以 action=drop 回显、审计落 proposal_ignored、指令禁止重投与邀请重报', async () => {
     const agedContract = CONTRACT.map((field) =>
       field.labelId === 103
@@ -1498,6 +1603,36 @@ describe('duliday_interview_precheck（collection form 唯一路径）', () => {
     );
   });
 
+  it('接受候选人分条补充的社会身份，继续收集本岗剩余资料', async () => {
+    const field = {
+      labelId: 105,
+      labelTitle: '社会身份',
+      fieldType: 'SINGLE_OPTION',
+      required: true,
+      acceptedOptions: [{ optionCode: 'SOCIAL', optionLabel: '社会人士' }],
+      rejectedOptions: [{ optionCode: 'STUDENT', optionLabel: '学生' }],
+    };
+    sponge.fetchJobCollectionContract.mockResolvedValue({
+      jobId: 100,
+      fields: [...CONTRACT, field],
+    });
+    context.turnInput.messages = [
+      { role: 'assistant', content: '你是学生还是社会人士？' },
+      { role: 'user', content: '嗯' },
+      { role: 'user', content: '社会人士' },
+    ];
+    const result = await execute({
+      jobId: 100,
+      fieldValueProposals: [{ labelTitle: '社会身份', value: '社会人士', quote: '社会人士' }],
+    });
+    expect(result.nextAction).toBe('collect_fields');
+    expect(currentForm?.slots[105]).toMatchObject({
+      state: 'filled',
+      value: { value: '社会人士' },
+    });
+    expect(result.bookingChecklist.requiredFieldsToCollectNow).not.toContain('社会身份');
+  });
+
   it('把拒收字段的审计归到实际发起预检的工具调用', async () => {
     const request = new RequestContextService();
     const tracer = new AgentTracerService(request, observer);
@@ -1777,6 +1912,52 @@ describe('duliday_interview_precheck（collection form 唯一路径）', () => {
       const result = await execute({ jobId: 100, requestedDate: `${tomorrow} 10:30` });
       expect(result.nextAction).toBe('ready_to_book');
       expect(currentForm?.scheduleDraft?.selectedInterviewTime).toBe(`${tomorrow} 10:00:00`);
+    });
+
+    it.each([
+      ['10:00', true],
+      ['10:01', false],
+      ['10:00:59', false],
+    ] as const)('固定时刻请求 %s 与实时槽位逐分核对', async (time, matches) => {
+      const fixedJob = {
+        ...JOB_WITH_TWO_WINDOWS,
+        interviewProcess: {
+          firstInterview: {
+            ...JOB_WITH_TWO_WINDOWS.interviewProcess.firstInterview,
+            periodicInterviewTimes:
+              JOB_WITH_TWO_WINDOWS.interviewProcess.firstInterview.periodicInterviewTimes.map(
+                (day) => ({
+                  ...day,
+                  interviewTimes: [
+                    { interviewStartTime: '10:00', interviewEndTime: '10:00' },
+                    { interviewStartTime: '14:00', interviewEndTime: '14:00' },
+                  ],
+                }),
+              ),
+          },
+        },
+      };
+      sponge.fetchJobs.mockResolvedValue({ jobs: [fixedJob] });
+      currentForm = authorizedForm();
+      context.turnInput.messages = [{ role: 'user', content: '我选明天' + time }];
+      await execute({ jobId: 100, requestedDate: tomorrow + ' ' + time });
+      expect(currentForm?.scheduleDraft?.selectedInterviewTime).toBe(
+        matches ? tomorrow + ' 10:00:00' : undefined,
+      );
+    });
+
+    it('已选时段跨资料核对轮保留，候选人确认资料后直接可预约', async () => {
+      currentForm = filledForm();
+      currentForm.lastRecap = undefined;
+      context.turnInput.messages = [{ role: 'user', content: '选明天14:00' }];
+      const first = await execute({ jobId: 100, requestedDate: `${tomorrow} 14:00` });
+      expect(first.nextAction).toBe('confirm_collection');
+      expect(currentForm?.scheduleDraft?.selectedInterviewTime).toBe(`${tomorrow} 13:00:00`);
+      context.turnInput.messages = recapDialogue('确认');
+      const confirmed = await execute(recapConfirmationInput());
+      expect(confirmed.nextAction).toBe('ready_to_book');
+      expect(currentForm?.scheduleDraft?.selectedInterviewTime).toBe(`${tomorrow} 13:00:00`);
+      expect(context.ledger.jobs.collectionReadyJobId).toBe(100);
     });
 
     it('窗口外时刻不映射，维持 select_interview_time', async () => {

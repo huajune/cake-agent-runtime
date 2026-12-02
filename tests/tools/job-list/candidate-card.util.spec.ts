@@ -1,8 +1,71 @@
+import { formatTrainingPackageMemo } from '@tools/job-list/welfare-facts.util';
+import { formatJobsToMarkdown } from '@tools/job-list/render.util';
 import { scheduledJob } from '../../helpers/job-schedule.fixture';
 import {
   renderCandidateCard,
   renderCandidateCardsBanner,
 } from '@tools/job-list/candidate-card.util';
+
+describe('培训包费用的候选人展示', () => {
+  const display = (memo: string) => {
+    const job = makeJob({ welfare: { memo } });
+    return [
+      renderCandidateCard(job, 0)!.multiLine,
+      formatJobsToMarkdown([job], 1, 1, 1, {
+        includeBasicInfo: true,
+        includeWelfare: true,
+        includeJobSalary: false,
+        includeHiringRequirement: false,
+        includeWorkTime: false,
+        includeInterviewProcess: false,
+      }),
+    ];
+  };
+
+  it.each([
+    [
+      'training 说明：训练以培训包形式下发，服务费60-100元，耗时8-12小时，完成2个课件后发放',
+      ['公司发给你的补贴60-100元', '不用交费', '耗时8-12小时', '完成2个课件后发放'],
+    ],
+    [
+      '培训包：\n1. 课件共2个\n2、耗时8小时\n（3）服务费60元',
+      ['耗时8小时', '公司发给你的补贴60元', '不用交费'],
+    ],
+    [
+      '培训包，课件共2个，耗时8小时，（服务费80元）',
+      ['课件共2个', '公司发给你的补贴80元', '不用交费'],
+    ],
+    ['培训包（服务费：100元）', ['公司发给你的补贴：100元', '不用交费']],
+    ['培训包服务费80元', ['公司发给你的补贴80元', '不用交费']],
+    ['培训包，服务费以订单为准', ['公司发给你的补贴以订单为准', '不用交费']],
+  ] as const)('卡片和详情按同一备注说明发放方向与条件', (memo, expected) => {
+    for (const text of display(memo)) {
+      for (const fact of expected) expect(text).toContain(fact);
+      expect(text).not.toMatch(/training|服务费/i);
+    }
+  });
+  it.each([
+    '每月满100小时，每小时加1.1元服务费',
+    '培训包免费，工服由第三方另收服务费',
+    '培训包，服务费自理50元',
+    '培训包（服务费：候选人自付50元）',
+    '培训包，服务费代扣50元',
+    '培训包，服务费由门店收取',
+    '培训包，服务费从工资扣除',
+    '培训包，服务费由个人承担',
+    '培训包，服务费另收50元',
+    '培训包；服务费50元',
+    '培训包，服务费：\n自理50元',
+    '培训包。服务费50元',
+    '仅提供员工餐',
+  ])('其他福利与费用原样保留：%s', (memo) => {
+    expect(formatTrainingPackageMemo(memo)).toBe(memo);
+    for (const text of display(memo)) {
+      for (const part of memo.split(/[；\n]/u)) expect(text).toContain(part);
+      expect(text).not.toContain('公司发给你的补贴');
+    }
+  });
+});
 
 function makeJob(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -87,7 +150,10 @@ describe('renderCandidateCard', () => {
 
   it('renders 做一休一 as a rotation instead of 每周 1 天', () => {
     const job = makeJob({
-      workTime: { ...scheduledJob(101,'固定排班',[['11:00','15:00']]).workTime, weekAndMonthWorkTime: { perWeekWorkDays: 1, perWeekRestDays: 1 } },
+      workTime: {
+        ...scheduledJob(101, '固定排班', [['11:00', '15:00']]).workTime,
+        weekAndMonthWorkTime: { perWeekWorkDays: 1, perWeekRestDays: 1 },
+      },
     });
     const card = renderCandidateCard(job, 0)!;
     expect(card.oneLine).not.toContain('每周 1 天');

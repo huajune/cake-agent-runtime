@@ -1,5 +1,6 @@
 import type { BrandItem } from '@/sponge/sponge.types';
 import {
+  filterNicknameBrandIntents,
   produceBrandAliasHints,
   produceValidatedBrandIntents,
 } from '@resolution/brand/intent-producer';
@@ -12,6 +13,38 @@ const catalog: BrandItem[] = [
 ];
 
 describe('brand intent producer · produceBrandAliasHints', () => {
+  it('从自介推断的品牌不进入记忆，后续候选人亲自点名时保留', () => {
+    const data = [{ name: '得闲饮茶', aliases: [] }];
+    const { accepted } = produceValidatedBrandIntents(
+      [{ brand: '得闲饮茶', polarity: 'positive' }],
+      data,
+    );
+    expect(filterNicknameBrandIntents(accepted, ['你好，我是得闲饮茶佛山'], data)).toEqual([]);
+    expect(filterNicknameBrandIntents(accepted, ['你好'], data, '得闲饮茶佛山')).toEqual([]);
+    expect(
+      filterNicknameBrandIntents(accepted, ['我想应聘得闲饮茶'], data, '得闲饮茶佛山'),
+    ).toEqual(accepted);
+  });
+  it('昵称同词不抹去排除意向，目录确权的运营备注可保留正向品牌', () => {
+    const data = [...catalog, { name: '得闲饮茶', aliases: [] }, { name: 'M Stand', aliases: [] }];
+    const negative = produceValidatedBrandIntents(
+      [{ brand: '得闲饮茶', polarity: 'negative' }],
+      data,
+    ).accepted;
+    expect(negative).toHaveLength(1);
+    expect(filterNicknameBrandIntents(negative, ['您好'], data, '得闲饮茶佛山')).toEqual(negative);
+    for (const [brand, contact] of [
+      ['肯德基', 'KFC'],
+      ['M Stand', 'M Stand'],
+    ]) {
+      const positive = produceValidatedBrandIntents(
+        [{ brand, polarity: 'positive' }],
+        data,
+      ).accepted;
+      expect(positive).toHaveLength(1);
+      expect(filterNicknameBrandIntents(positive, ['您好'], data, contact)).toEqual(positive);
+    }
+  });
   it('returns catalog-confirmed hints from user text', () => {
     expect(produceBrandAliasHints(['我想去肯德基'], catalog)).toEqual([
       { brandName: '肯德基', matchedAlias: '肯德基', sourceText: '我想去肯德基' },

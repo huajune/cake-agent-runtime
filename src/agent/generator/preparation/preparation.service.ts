@@ -96,6 +96,7 @@ export class PreparationService {
           callerKind: params.callerKind,
           memoryWindow: sources.memory.shortTerm.messageWindow,
           passedMessages: input.truncatedMessages,
+          previousSessionEnd: sources.memory.longTerm.recentSessionSummary?.endTime,
           enableVision: options?.enableVision ?? false,
           imageUrls: params.imageUrls,
           imageMessageIds: params.imageMessageIds,

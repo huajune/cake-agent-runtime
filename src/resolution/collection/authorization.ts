@@ -2,6 +2,7 @@ import type { CandidateFactProducer } from '@resolution/candidate/types';
 import { hasLegacyMediumSlotEvidence } from '@resolution/notary/legacy-collection-snapshot';
 import type { LiveBookableInterviewSlot } from './form-writes';
 import type { BookingCollectionForm } from './form.types';
+import { resolveOngoingDraftWindow, toMinutes } from './interview-period';
 import { verdictOf } from './form.types';
 
 /** 只有候选人本次收集流程之外的来源需要提交前 recap。 */
@@ -70,22 +71,26 @@ function isWithinDraftedFlexibleWindow(
   const [date, hms] = interviewTime.split(' ');
   const minutes = toMinutes(hms);
   if (!date || minutes === null) return false;
+  const ongoing = resolveOngoingDraftWindow(selectedInterviewTime, liveSlots);
 
   return liveSlots.some((slot) => {
     if (!slot.bookingAllowed || !slot.interviewTimeFlexible) return false;
-    if (slot.interviewTime !== selectedInterviewTime || slot.date !== date) return false;
+    if (
+      slot.date !== date ||
+      !slot.interviewTime ||
+      (slot.interviewTime !== selectedInterviewTime && slot !== ongoing)
+    )
+      return false;
     const start = toMinutes(slot.startTime);
     const end = toMinutes(slot.endTime);
-    return start !== null && end !== null && minutes >= start && minutes <= end;
+    const earliest = toMinutes(slot.interviewTime.split(' ')[1]);
+    return (
+      start !== null &&
+      end !== null &&
+      earliest !== null &&
+      minutes >= start &&
+      minutes >= earliest &&
+      minutes <= end
+    );
   });
-}
-
-/** `HH:mm` / `HH:mm:ss` → 当日分钟数；解析不出返回 null（不猜）。 */
-function toMinutes(value?: string): number | null {
-  const match = value?.match(/^(\d{1,2}):(\d{2})/u);
-  if (!match) return null;
-  const hours = Number(match[1]);
-  const mins = Number(match[2]);
-  if (hours > 23 || mins > 59) return null;
-  return hours * 60 + mins;
 }

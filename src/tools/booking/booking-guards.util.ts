@@ -2,7 +2,14 @@
 /** Booking guards that remain outside the live collection-form contract. */
 import type { JobDetail } from '@sponge/sponge.types';
 import { isStrictRealChineseName } from '@resolution/candidate/name';
-import { buildJobPolicyAnalysis, InterviewWindow } from '@tools/job-list/job-policy-parser';
+import { normalizeBrandNameForComparison } from '@resolution/brand/brand-normalize';
+import type { SessionBrandRef } from '@resolution/brand/brand-resolution.types';
+import { selectedInterviewPeriodConflicts } from './interview-time-intent.util';
+import {
+  buildJobPolicyAnalysis,
+  isWaitNoticeInterview,
+  InterviewWindow,
+} from '@tools/job-list/job-policy-parser';
 import {
   compareTime,
   findSameDayCutoffViolation,
@@ -27,11 +34,55 @@ export function runBookingScheduleAndNameGuards(input: {
   job: JobDetail;
   name: string;
   interviewTime?: string;
+  currentCandidateBrand?: SessionBrandRef | string;
+  timeSelection?: string;
+  savedTimeSelection?: string;
+  messages?: readonly unknown[];
 }): ToolErrorReturn | null {
+  const brandInstruction = bookingBrandMismatch(input.job, input.currentCandidateBrand);
+  if (brandInstruction)
+    return buildToolError({
+      errorType: TOOL_ERROR_TYPES.BOOKING_REJECTED,
+      outcome: '预约未提交（目标岗位品牌与候选人选择不符）',
+      replyInstruction: brandInstruction,
+    });
+  if (
+    selectedInterviewPeriodConflicts(
+      input.interviewTime,
+      input.timeSelection,
+      input.savedTimeSelection,
+      input.messages,
+    )
+  )
+    return buildToolError({
+      errorType: TOOL_ERROR_TYPES.BOOKING_INVALID_INTERVIEW_TIME,
+      outcome: '预约未提交（面试时间与候选人所选时段不符）',
+      replyInstruction:
+        '按候选人选择的上午、下午或晚上重新核实可约时段；该时段没有可约场次时如实告知并征询其他时间。',
+    });
   return (
     checkRealName(input.name) ??
     validateInterviewTimeAgainstSchedule(input.interviewTime, input.job)
   );
+}
+
+export function bookingBrandMismatch(
+  job: JobDetail,
+  selected?: SessionBrandRef | string,
+): string | undefined {
+  if (!selected) return undefined;
+  const name = typeof selected === 'string' ? selected : selected.canonicalName;
+  const id = typeof selected === 'string' ? null : selected.brandId;
+  const target = job.basicInfo?.brandName?.trim();
+  const targetId = job.basicInfo?.brandId;
+  const mismatch =
+    id != null && typeof targetId === 'number'
+      ? id !== targetId
+      : target && normalizeBrandNameForComparison(name) !== normalizeBrandNameForComparison(target);
+  if (mismatch) {
+    const targetLabel = target ? '「' + target + '」' : '另一个品牌';
+    return `候选人本轮点名「${name}」，当前岗位属于${targetLabel}。先核实其意向门店，查该品牌对应的在招岗位后按正确的 jobId 预检。`;
+  }
 }
 
 function checkRealName(name: string): ToolErrorReturn | null {
@@ -53,8 +104,14 @@ function validateInterviewTimeAgainstSchedule(
 ): ToolErrorReturn | null {
   const analysis = buildJobPolicyAnalysis(job);
   const windows = analysis.interviewWindows;
-  // 该岗位没配面试窗口（等通知岗位）——无校验源，跳过
-  if (windows.length === 0) return null;
+  if (windows.length === 0) {
+    if (isWaitNoticeInterview(analysis)) return null;
+    return buildToolError({
+      errorType: TOOL_ERROR_TYPES.BOOKING_INVALID_INTERVIEW_TIME,
+      outcome: '预约未提交（到店面试已无可约时段）',
+      replyInstruction: '重新预检核对实时场次，仍无可约时段时转人工协调。',
+    });
+  }
   // interviewTime 缺省：booking 入口已对有窗口岗位强制必填，这里只是类型防御
   if (!interviewTime) return null;
 
@@ -113,6 +170,14 @@ function validateInterviewTimeAgainstSchedule(
   // bookingAllowed=false 在 prompt 层禁止自动提交）。
   const hm = normalizeHm(hms);
   if (hm) {
+    if (date === today && compareTime(hm, nowTime) < 0) {
+      return buildToolError({
+        errorType: TOOL_ERROR_TYPES.BOOKING_INVALID_INTERVIEW_TIME,
+        outcome: '预约失败（时刻已过）',
+        replyInstruction: '候选人所选时刻已经过去。请按本岗实时可约时段核实新的面试时间。',
+        details: { detailedReason: `${date} ${hm} 早于当前时刻 ${nowTime}` },
+      });
+    }
     const timeWithinSomeWindow = openWindows.some((window) => {
       if (isDateOnlyWindow(window)) return true;
       const start = normalizeHm(window.startTime);
@@ -126,7 +191,7 @@ function validateInterviewTimeAgainstSchedule(
         outcome: '预约失败（时刻不在面试窗口内）',
         replyInstruction:
           '当前 interviewTime 的时刻不在该日面试窗口内。窗口制岗位只能提交窗口起止时间之间的时刻：' +
-          '候选人明确约定了窗口内某时刻就用该时刻，否则用 bookableSlots 里 slot 自带的 interviewTime（窗口起点）；不要凭印象拼时间。',
+          '候选人明确约定了窗口内仍可用的时刻就用该时刻，否则用 bookableSlots 里 slot 自带的 interviewTime；不要凭印象拼时间。',
         details: {
           detailedReason: `${hm} 不在 ${date} 的面试窗口内`,
           availableSlots: openWindows.slice(0, 8).map((window) => ({

@@ -13,6 +13,11 @@
  */
 
 import type { BrandItem } from '@/sponge/sponge.types';
+import {
+  fieldValues,
+  visualJobNames,
+  type FinalizedVisualFactSheet,
+} from '@resolution/signal/visual';
 import { resolveBrandAliasInputs } from '@resolution/brand/brand-matcher';
 import { normalizeBrandNameForComparison } from '@resolution/brand/brand-normalize';
 import type {
@@ -44,6 +49,38 @@ export interface BrandQueryPlan {
   disclosure: string | null;
   /** 矛盾组合错误（列表空 + enforce/exclude）。 */
   error: 'empty_list_with_mode' | null;
+}
+
+/** 只在招聘图的品牌、门店、岗位标题字段与本次被拒参数对应时返回原图关键词。 */
+export function picturedJobSearchTerm(
+  plan: BrandQueryPlan,
+  sheets: readonly FinalizedVisualFactSheet[],
+): string | null {
+  if (!allRejectedAsUnmatched(plan)) return null;
+  const name = (value: string) =>
+    value
+      .trim()
+      .replace(/(?:兼职岗位|全职岗位|兼职|全职|小时工)$/u, '')
+      .trim();
+  const terms = new Set<string>();
+  for (const item of plan.rejected) {
+    const term = name(item.input);
+    const needle = normalizeBrandNameForComparison(term);
+    if ([...needle].length < 2) continue;
+    const found = sheets.some(
+      (sheet) =>
+        !sheet.degraded &&
+        sheet.kind === 'job_posting' &&
+        (visualJobNames(sheet).some(
+          (value) => normalizeBrandNameForComparison(name(value)) === needle,
+        ) ||
+          fieldValues(sheet, 'job_title').some((title) =>
+            normalizeBrandNameForComparison(title).includes(needle),
+          )),
+    );
+    if (found) terms.add(term);
+  }
+  return terms.size === 1 ? [...terms][0] : null;
 }
 
 function isSameBrand(a: { canonicalName: string; brandId: number | null }, b: SessionBrandRef) {

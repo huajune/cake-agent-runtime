@@ -1,4 +1,4 @@
-// business-rules: SW-02, SW-08
+// business-rules: SW-01, SW-02, SW-08
 /**
  * 从 raw job.welfare 派生结构化 WelfareFacts。
  *
@@ -24,6 +24,42 @@
  */
 import { type WelfareKind } from '@shared-types/welfare.types';
 export { WELFARE_KINDS, type WelfareKind } from '@shared-types/welfare.types';
+
+/** 培训包费用的字段可跨行或带编号，明确自付、收费或扣款时保留原文。 */
+export function formatTrainingPackageMemo(memo: unknown): string {
+  if (typeof memo !== 'string') return '';
+  const fields = memo.split(/([，,；;。\n]+)/u);
+  let inTrainingPackage = false;
+  let hasTrainingFee = false;
+  const rendered = fields.map((field, index) => {
+    if (index % 2 === 1) {
+      if (/[；;。]/u.test(field)) inTrainingPackage = false;
+      return field;
+    }
+    const feeIndex = field.indexOf('服务费');
+    const prefix = feeIndex < 0 ? field : field.slice(0, feeIndex);
+    if (prefix.includes('培训包') || /\btraining\b/iu.test(prefix)) inTrainingPackage = true;
+    if (!inTrainingPackage || feeIndex < 0) return field;
+
+    const label = prefix.normalize('NFKC').replace(/[\s:()[\]【】\d.、一二三四五六七八九十]/gu, '');
+    if (label && !label.endsWith('培训包')) return field;
+    inTrainingPackage = false;
+    // 分行的「服务费：」与金额或收费条件属于同一字段。
+    const nextLine =
+      /服务费\s*[:：]?\s*$/u.test(field) && !/[；;。]/u.test(fields[index + 1] ?? '')
+        ? (fields[index + 2] ?? '')
+        : '';
+    if (
+      ['自理', '自付', '代扣', '收取', '扣除', '承担', '另收'].some((word) =>
+        (field + nextLine).includes(word),
+      )
+    )
+      return field;
+    hasTrainingFee = true;
+    return field.replace('服务费', '完成培训后公司发给你的补贴') + '（不用交费）';
+  });
+  return hasTrainingFee ? rendered.join('').replace(/\btraining\b/giu, '培训') : memo;
+}
 
 export interface WelfareFacts {
   /** 员工餐：公司直接提供 / 仅给餐补 / 员工自理或明确无 / 未明确 */

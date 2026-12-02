@@ -48,8 +48,8 @@ export const VISUAL_FACT_KIND_PROMPT = VISUAL_FACT_KINDS.map(
  * 字段 key 白名单：
  * - candidate_address：岗位页「我的地址：XX街道」/「距我 X km」锚点——候选人设备
  *   上的真实地址，位置证据强度不低于定位分享；
- * - publisher / store：当前零读者但必须保留为分流槽，保护 brand 不被发布方名、
- *   门店名污染；砍掉会让 vision 模型把无处安放的名称回填到 brand，劫持回归；
+ * - publisher / store：发布方、门店在图片中分别归槽，岗位查询可以核对门店，
+ *   发布方不会成为品牌或岗位搜索词；
  * - 刻意不设身份证号/证件号 key：booking 用不到，纯隐私暴露面。
  *
  * 已移除的旧 key 会在 finalize 白名单过滤时静默丢弃；存量 visual_facts 无需迁移。
@@ -57,9 +57,10 @@ export const VISUAL_FACT_KIND_PROMPT = VISUAL_FACT_KINDS.map(
 export const VISUAL_FACT_FIELD_KEYS = [
   'phone',
   'brand',
+  'job_title', // 岗位海报上可见的标题，可作为岗位名查询词。
   // 零读者分流槽：保护 brand 不被发布方名污染，砍除即劫持回归。
   'publisher',
-  // 零读者分流槽：保护 brand 不被门店名污染，砍除即劫持回归。
+  // 岗位海报上的门店名，可用于核对候选人询问的岗位实体。
   'store',
   'city',
   'address',

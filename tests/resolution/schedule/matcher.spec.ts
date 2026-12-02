@@ -1,6 +1,8 @@
 import { matchDailySchedule } from '@resolution/schedule/matcher';
+import { ScheduleRotationMode } from '@resolution/schedule/types';
 import { WorkTimeContractError } from '@sponge/work-time.types';
 import { getJobSchedule } from '@tools/job-list/schedule-normalizer.util';
+import { formatJobShiftTimeForCandidate } from '@tools/job-list/format-shift-time.util';
 import { scheduledJob, flexibleJob } from '../../helpers/job-schedule.fixture';
 
 const fixed = getJobSchedule(
@@ -16,6 +18,58 @@ const combo = getJobSchedule(
   ]),
 );
 describe('结构化班次匹配', () => {
+  it.each(['必须服从门店排班', '排班方式：早中晚轮班', '早中晚轮班制', '接受早中晚轮班', '早中晚轮班（8小时）', '1、必须服从门店排班！'])('超长固定时段明确标注 %s 时不得选单一早班', (remark) => {
+    const job = scheduledJob(10, '固定排班', [['09:30', '22:30']]);
+    const schedule = getJobSchedule({ ...job, workTime: { ...job.workTime, workTimeRemark: remark } });
+    expect(schedule?.rotationMode).toBe(ScheduleRotationMode.StoreAssigned);
+    expect(matchDailySchedule(schedule, {availableWindow: { start: '09:30', end: '16:30' }}).status).toBe('unmatched');
+  });
+  it.each(['无需服从门店排班', '不需接受轮班', '不用服从排班', '不必服从排班', '非早中晚轮班制', '不要求：早中晚轮班'])('否定备注 %s 不产生门店统筹', (remark) => {
+    const job = flexibleJob(11, '09:30', '22:30', '6');
+    expect(getJobSchedule({ ...job, workTime: { ...job.workTime, workTimeRemark: remark } })?.rotationMode).toBe(ScheduleRotationMode.CandidatePick);
+  });
+  it('区别门店轮班与可自选完整班次，保留门店原始工时', () => {
+    const input = flexibleJob(1, '09:00', '22:00', '4');
+    const rotating = {
+      ...input,
+      workTime: { ...input.workTime, workTimeRemark: '需服从门店排班' },
+    };
+    const morning = { availableWindow: { start: '09:00', end: '13:30' } };
+    expect(matchDailySchedule(getJobSchedule(input), morning).status).toBe('matched');
+    expect(matchDailySchedule(getJobSchedule(rotating), morning).status).toBe('unmatched');
+    expect(
+      matchDailySchedule(getJobSchedule(rotating), { includeAnyTags: ['morning'] }).status,
+    ).toBe('unmatched');
+    expect(
+      matchDailySchedule(getJobSchedule(rotating), {
+        availableWindow: { start: '09:00', end: '22:00' },
+        maxShiftHours: 4,
+      }).status,
+    ).toBe('matched');
+    expect(formatJobShiftTimeForCandidate(rotating)).toContain('门店统筹轮班');
+    expect(formatJobShiftTimeForCandidate(rotating)).not.toContain('按你的时间排');
+    const free = { ...input, workTime: { ...input.workTime, workTimeRemark: '无需服从门店排班' } };
+    expect(matchDailySchedule(getJobSchedule(free), morning).status).toBe('matched');
+  });
+  it('奥乐齐多档固定轮班按每一档核对，哈根达斯超长窗口仍须能上完整一班', () => {
+    const aldi = scheduledJob(529569, '固定排班', [
+      ['05:00', '14:00'],
+      ['14:00', '23:00'],
+      ['22:00', '07:00'],
+    ]);
+    const haagen = scheduledJob(529529, '固定排班', [['09:30', '22:30']]);
+    expect(
+      matchDailySchedule(getJobSchedule(aldi), { availableWindow: { end: '12:00' } }).status,
+    ).toBe('unmatched');
+    expect(
+      matchDailySchedule(getJobSchedule(aldi), { includeAnyTags: ['early', 'morning'] }).status,
+    ).toBe('unmatched');
+    expect(
+      matchDailySchedule(getJobSchedule(haagen), {
+        availableWindow: { start: '09:00', end: '13:30' },
+      }).status,
+    ).toBe('unmatched');
+  });
   it('固定全部满足，组合任一整档满足', () => {
     const constraint = { availableWindow: { start: '15:00', end: '21:00' } };
     expect(matchDailySchedule(fixed, constraint).status).toBe('unmatched');
@@ -737,7 +791,7 @@ describe('超过12小时的班次按灵活排班兜底，在时段内排6-8小�
       matchedSlotIndexes: [0],
     });
   });
-  it('固定排班的每个超长档都要排得出', () => {
+  it('分天统筹的多个固定超长档需要配合各档，不按可自选窗口安排', () => {
     const fixedTwoLong = getJobSchedule(
       scheduledJob(5, '固定排班', [
         ['08:00', '22:00'],
@@ -747,8 +801,11 @@ describe('超过12小时的班次按灵活排班兜底，在时段内排6-8小�
     expect(
       matchDailySchedule(fixedTwoLong, { availableWindow: { start: '09:00', end: '18:00' } })
         .status,
+    ).toBe('unmatched');
+    expect(
+      matchDailySchedule(fixedTwoLong, { availableWindow: { start: '08:00', end: '22:00' } })
+        .status,
     ).toBe('matched');
-    // 第二档 09:00 才开始：08-14:30 只能排 5.5 小时，排不满 6 小时。
     expect(
       matchDailySchedule(fixedTwoLong, { availableWindow: { start: '08:00', end: '14:30' } })
         .status,

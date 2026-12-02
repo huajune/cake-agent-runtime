@@ -65,6 +65,23 @@ function structuredRecommendation(brandTitle: string): string {
 
 // 2026-08-26 数据复核恢复：observe 哨兵，用例取自恢复前原判例，保持口径连续。
 describe('detectRequestedBrandMismatch', () => {
+  it('门店和地标标题不冒充品牌，明确的其他品牌仍命中', () => {
+    const calls = [appliedBrandCall(['必胜客'])];
+    for (const store of [
+      '华堂店',
+      '大兴区',
+      '南京路',
+      '天保街站',
+      '人民广场',
+      '环球大厦',
+      '商业中心',
+    ]) {
+      expect(detectRequestedBrandMismatch(`${store}（安贞门）- 外场`, calls)).toBeNull();
+    }
+    expect(detectRequestedBrandMismatch('麦当劳（安贞门）- 外场', calls)?.ruleId).toBe(
+      'requested_brand_mismatch',
+    );
+  });
   it('工具应用品牌与回复品牌一致时不判违规', () => {
     expect(
       detectRequestedBrandMismatch(structuredRecommendation('成都你六姐'), [

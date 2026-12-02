@@ -12,6 +12,7 @@ import {
   hasDailyScheduleConstraint,
   type CandidateScheduleConstraint,
   SHIFT_TAGS,
+  ScheduleRotationMode,
   type JobSchedule,
   type ScheduleMatchResult,
   type ShiftSlot,
@@ -60,6 +61,47 @@ export function matchDailySchedule(
   const fitsDuration = (hours: number) =>
     (conditions.minShiftHours == null || hours >= conditions.minShiftHours) &&
     (conditions.maxShiftHours == null || hours <= conditions.maxShiftHours);
+  if (schedule.rotationMode === ScheduleRotationMode.StoreAssigned) {
+    const flexible = schedule.arrangementType === '灵活排班';
+    const ranges = flexible ? [schedule.window] : schedule.slots;
+    if (ranges.some((range) => hasAny(buildShiftTags(range), excludeTags))) {
+      return result('unmatched', '岗位包含候选人排除的班次标签');
+    }
+    if (ranges.some((range) => !fitsTime(range))) {
+      return result('unmatched', '门店统筹轮班，需要能配合各班次，不能只上单一时段');
+    }
+    // 每个可能被指派的档都要能接受。营业区间型数据用首班、末班核对标签；
+    // 没有列出档位时不能把落在窗口内的任意一段当成可自选班次。
+    const fitsTags = (range: TimeRange, minutes: number) =>
+      includeTags.length === 0 ||
+      (hasAny(
+        buildShiftTags({ startMinute: range.startMinute, endMinute: range.startMinute + minutes }),
+        includeTags,
+      ) &&
+        hasAny(
+          buildShiftTags({ startMinute: range.endMinute - minutes, endMinute: range.endMinute }),
+          includeTags,
+        ));
+    if (flexible) {
+      return fitsTags(schedule.window, schedule.minimumMinutes) &&
+        fitsDuration(schedule.minimumMinutes / 60)
+        ? result('matched')
+        : result('unmatched', '门店统筹轮班，班次或每班工时不符合候选人要求');
+    }
+    const fitsAll = schedule.slots.every((slot) => {
+      const duration = slot.endMinute - slot.startMinute;
+      const min = slot.arranged?.minMinutes ?? duration;
+      const max = slot.arranged?.maxMinutes ?? duration;
+      return fitsTags(slot, min) && fitsDuration(min / 60) && fitsDuration(max / 60);
+    });
+    return fitsAll
+      ? result(
+          'matched',
+          null,
+          schedule.slots.map((slot) => slot.index),
+        )
+      : result('unmatched', '门店统筹轮班，需要能接受全部班次及相应工时');
+  }
   const nightWanted = conditions.includeAnyTags?.includes('night') ?? false;
   // 在一个时段内试排完整班次：时段、排除标签按排出的整班判定，正向标签仅在要求时判定；
   // 不要求时（固定排班的超长档）仍优先用命中正向标签的整班作示例。

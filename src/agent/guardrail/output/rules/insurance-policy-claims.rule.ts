@@ -1,5 +1,7 @@
 // business-rules: SW-02
 import { createOutputRuleFinding } from '../output-rule-catalog';
+import type { AgentToolCall } from '@shared-types/agent-telemetry.types';
+import { asRecord } from '@infra/utils/object.util';
 
 const INSURANCE_POLICY_TERM_PATTERN = /保险|社保|五险(?:一金)?|公积金|意外险|雇主责任险/;
 const INSURANCE_POLICY_PROMISE_PATTERN =
@@ -59,6 +61,7 @@ export function detectProactiveInsurancePolicyMention(
   text: string,
   userMessage?: string,
   recentUserTexts?: string[],
+  toolCalls: readonly AgentToolCall[] = [],
 ) {
   // reply 没有保险政策词时直接放行。
   if (!INSURANCE_POLICY_TERM_PATTERN.test(text)) return null;
@@ -66,9 +69,27 @@ export function detectProactiveInsurancePolicyMention(
   if (userMessage && INSURANCE_POLICY_TERM_PATTERN.test(userMessage)) return null;
   // 候选人近几轮提过保险/社保：本轮回复视为对候选人问题的作答，放行。
   if (recentUserTexts?.some((m) => INSURANCE_POLICY_TERM_PATTERN.test(m))) return null;
+  const templateLines = new Set<string>();
+  for (const call of toolCalls) {
+    const result = asRecord(call.result);
+    if (
+      call.toolName !== 'duliday_interview_precheck' ||
+      call.status === 'error' ||
+      result?.success !== true
+    )
+      continue;
+    const template = asRecord(result.bookingChecklist)?.templateText;
+    if (typeof template === 'string') {
+      for (const line of template.split('\n')) templateLines.add(line.trim());
+    }
+  }
+  const ownText = text
+    .split('\n')
+    .filter((line) => !templateLines.has(line.trim()))
+    .join('\n');
   // 每一句含保险词的句子都处于任职要求语境（社保证明/劳动合同/第二职业门槛）时放行：
   // 这是资格预筛必须问的问题，不是福利承诺。只要有一句是纯福利性提及仍拦截。
-  const policySentences = splitClaimSentences(text).filter((s) =>
+  const policySentences = splitClaimSentences(ownText).filter((s) =>
     INSURANCE_POLICY_TERM_PATTERN.test(s),
   );
   if (

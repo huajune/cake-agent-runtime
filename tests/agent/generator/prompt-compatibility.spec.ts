@@ -116,8 +116,11 @@ describe('Prompt compiler compatibility contract', () => {
     expect(result.systemPrompt).toContain(
       '候选人要取消或改约时同理：工单号是系统内部编号，严禁向候选人索要工单号；这里查不到工单就调用 request_handoff(reasonCode="modify_appointment") 交人工处理，不要自行调取消/改约工具。',
     );
+    expect(result.systemPrompt).toContain('只给门店简称且城市和品牌都未确认时，先问品牌和城市。');
+    expect(result.systemPrompt).toContain('岗位只给月出勤时按月说明；没有明确每周天数时说明以门店排班为准。');
+    expect(result.systemPrompt).toContain('培训包备注明确费用自理、自付或扣款时，按岗位原文说明');
     expect(createHash('sha256').update(result.systemPrompt).digest('hex')).toBe(
-      'a73d8592a518a1b40228e61170a81c3ed3a3d63c778394a3ee2426e6793bddd6',
+      'fbd0752b960a48b9997be2dcb9c9b5b2e19d5aa5fdeece25c96adddc95a19259',
     );
     expect(result.orderHash).toMatch(/^[a-f0-9]{64}$/);
     // dynamic 的口径是「随回合变化」：身份/红线/阈值/全阶段一览/通道规范只随配置变，

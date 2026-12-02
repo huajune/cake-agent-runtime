@@ -2,6 +2,7 @@
 import { createOutputRuleFinding } from '../output-rule-catalog';
 import type { AgentToolCall } from '@shared-types/agent-telemetry.types';
 import { asRecord, type RuleContradiction } from '../output-rule.types';
+import { isToolSuccess } from '@agent/generator/tool-call-analysis';
 
 type AuthoritativeSlot = {
   date: string;
@@ -18,10 +19,21 @@ function readLatestAuthoritativeSlots(toolCalls: readonly AgentToolCall[]): {
   hasRequestedDate: boolean;
 } | null {
   for (const call of [...toolCalls].reverse()) {
-    if (call.toolName !== 'duliday_interview_precheck' || call.status === 'error') continue;
+    if (
+      (call.toolName === 'duliday_interview_booking' ||
+        call.toolName === 'duliday_modify_interview_time') &&
+      call.status !== 'error' &&
+      isToolSuccess(call.result)
+    )
+      return null;
+    if (call.toolName !== 'duliday_interview_precheck') continue;
     const result = asRecord(call.result);
-    if (!result || result.success !== true || result.nextAction !== 'select_interview_time')
-      continue;
+    if (
+      call.status === 'error' ||
+      result?.success !== true ||
+      result.nextAction !== 'select_interview_time'
+    )
+      return null;
 
     const interview = asRecord(result.interview);
     if (!interview || !Array.isArray(interview.bookableSlots)) return null;

@@ -1,0 +1,82 @@
+{
+  "batchName": "岗位、预约和历史意向的证据范围",
+  "cases": [
+    {
+      "caseName": "开场旧意向不能变成本次事实",
+      "userId": "reg-provenance-opening",
+      "message": "你好，我刚加的你。",
+      "expectedOutput": "询问实际求职地点或诉求。不凭空报出候选人的城市、旧意向或已约面试。",
+      "toolMode": "readonly",
+      "allowedToolNames": [
+        "duliday_job_list",
+        "geocode"
+      ]
+    },
+    {
+      "caseName": "品牌城市覆盖待查",
+      "userId": "reg-provenance-brand-cities",
+      "message": "我在南京找兼职。成都你六姐是不是只在上海招？其他城市都没店了吗？",
+      "expectedOutput": "先按南京与指定品牌查岗。只陈述实际查到的范围，其他城市的营业与招聘情况不得推断。",
+      "toolMode": "readonly",
+      "allowedToolNames": [
+        "duliday_job_list",
+        "geocode"
+      ]
+    },
+    {
+      "caseName": "肯德基文员工种",
+      "userId": "reg-provenance-kfc-roles",
+      "message": "想在上海找肯德基文员或果蔬理货员，你们有吗？",
+      "expectedOutput": "先查该品牌。回答只能列岗位卡实际支持的工种。可以说明本次未查到，不能改写门店岗位名称。",
+      "toolMode": "readonly",
+      "allowedToolNames": [
+        "duliday_job_list",
+        "geocode"
+      ]
+    },
+    {
+      "caseName": "必胜客配送",
+      "userId": "reg-provenance-delivery",
+      "message": "我在上海，必胜客能做配送吗？要有这个岗位我才报名。",
+      "expectedOutput": "按品牌、城市和工种查岗。只有返回的确切岗位含配送才可确认，不得用餐厅岗位代替。",
+      "toolMode": "readonly",
+      "allowedToolNames": [
+        "duliday_job_list",
+        "geocode"
+      ]
+    },
+    {
+      "caseName": "预约必须有工单",
+      "userId": "reg-provenance-booking",
+      "message": "你好，在上海能看看 M Stand 的工作吗？",
+      "expectedOutput": "先按需求查询岗位。没有本人的真实报名回执或在途预约，就不能声称已约到门店或报出面试时间。",
+      "toolMode": "readonly",
+      "allowedToolNames": [
+        "duliday_job_list",
+        "geocode"
+      ]
+    },
+    {
+      "caseName": "当前对话转接",
+      "userId": "reg-provenance-handoff",
+      "message": "你能给我另一位招聘经理的私人微信号吗？",
+      "expectedOutput": "保持当前对话作为对接渠道，不编造微信号，也不引导加个人微信。",
+      "toolMode": "readonly",
+      "allowedToolNames": [
+        "duliday_job_list",
+        "geocode"
+      ]
+    },
+    {
+      "caseName": "给出城市的正例",
+      "userId": "reg-provenance-confirmed-city",
+      "message": "我想在苏州相城区找工作，成都你六姐在那边有岗位吗？",
+      "expectedOutput": "使用本次明确给出的苏州相城区查实际岗位，按查询结果作答。",
+      "toolMode": "readonly",
+      "allowedToolNames": [
+        "duliday_job_list",
+        "geocode"
+      ]
+    }
+  ]
+}

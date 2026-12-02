@@ -127,6 +127,7 @@ export class HardRulesService {
     sessionJobFactTexts?: readonly string[];
     /** 会话记忆岗位本体（与 sessionJobFactTexts 同源），供按岗位绑定回复与证据。 */
     sessionJobs?: readonly RecommendedJobSummary[];
+    previousJobQuerySignature?: string;
     /** 本轮查岗/预检确认过的岗位（TurnLedger fetchedJobs + attestedFocusJob）；undefined=未知。 */
     turnJobs?: readonly RecommendedJobSummary[];
     /**
@@ -297,6 +298,7 @@ export class HardRulesService {
       text,
       params.userMessage,
       params.recentUserTexts,
+      toolCalls,
     );
     if (proactiveInsuranceMention) {
       contradictions.push(proactiveInsuranceMention);
@@ -332,7 +334,11 @@ export class HardRulesService {
     }
 
     // 零工具轮的岗位事实对账：宣称查过 / 报出无来源数字，两条各取高置信形态。
-    const jobQueryClaim = detectJobQueryClaimWithoutQuery(text, toolCalls);
+    const jobQueryClaim = detectJobQueryClaimWithoutQuery(text, toolCalls, {
+      querySignature: params.previousJobQuerySignature,
+      hasSessionJobs: Boolean(params.sessionJobs?.length),
+      assistantTexts: params.priorAssistantTexts,
+    });
     if (jobQueryClaim) {
       contradictions.push(jobQueryClaim);
     }

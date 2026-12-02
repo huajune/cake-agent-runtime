@@ -146,8 +146,8 @@ describe('runPostBookingGroupInvite', () => {
     expect(buildPostBookingGroupInviteGuide(outcome)).toContain('不要向候选人提及群相关内容');
   });
 
-  it('会话没有城市事实时回落本轮 geocode 确权城市', async () => {
-    sessionService.getFacts.mockResolvedValue(null);
+  it('没有门店城市时本轮 geocode 确权优先于旧会话城市', async () => {
+    sessionService.getFacts.mockResolvedValue(highCity('常州'));
     const { outcome } = await run(
       {},
       {
@@ -165,6 +165,22 @@ describe('runPostBookingGroupInvite', () => {
     expect(outcome).toMatchObject({ attempted: true, success: true, city: '苏州' });
     expect(groupInviteService.invite).toHaveBeenCalledWith(
       expect.objectContaining({ city: '苏州' }),
+    );
+  });
+
+  it('已报名南京门店优先于旧会话及本轮定位，并作为 booking_store 来源通过邀群门禁', async () => {
+    sessionService.getFacts.mockResolvedValue(highCity('常州'));
+    const { outcome } = await run(
+      { bookedJobCity: '南京' },
+      {
+        ledger: {
+          geo: { cityAttestation: { city: '苏州', evidence: '定位', source: 'geocode_unique' } },
+        },
+      },
+    );
+    expect(outcome).toMatchObject({ attempted: true, success: true, city: '南京' });
+    expect(groupInviteService.invite).toHaveBeenCalledWith(
+      expect.objectContaining({ city: '南京' }),
     );
   });
 

@@ -12,7 +12,7 @@ import {
   StoredScheduleConstraintSchema,
   type StoredScheduleConstraint,
 } from '@resolution/schedule/types';
-import { verifyCitation } from '@resolution/notary/citation-verifier';
+import { verifyScheduleQuote } from '@resolution/turn-hints/producers/rule-track-preferences';
 import type { TextCitation } from '@resolution/notary/citation.types';
 import { toErrorMessage } from '@infra/utils/error.util';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
@@ -813,7 +813,12 @@ export class SessionFactsService {
       llmOutcome.facts.preferences.schedule_constraint &&
         scheduleCitation &&
         isValidExtractedEvidence(scheduleCitation.quote) &&
-        verifyCitation(scheduleCitation, currentTurnQuotes).verified,
+        verifyScheduleQuote(
+          scheduleCitation.quote,
+          currentTurnQuotes,
+          llmOutcome.facts.preferences.schedule_constraint.onlyWeekends === true &&
+            previousSchedule?.onlyWeekends !== true,
+        ),
     );
     const { ruleHints, toolVerifiedSchedule } = splitToolVerifiedScheduleClaim(turnHints);
     // 抽取正常时是持续条件的唯一裁决者：判定无持续变更（如“有早班吗”这类询问）或只回显旧值时，

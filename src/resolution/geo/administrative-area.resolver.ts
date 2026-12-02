@@ -14,10 +14,16 @@ import {
 } from './administrative-division.data';
 import { NATIONAL_CITY_SUFFIX_TO_CITY } from './explicit-city.data';
 import {
+  AMBIGUOUS_DISTRICT_STEMS,
+  NATIONAL_DISTRICT_NAMES,
   NATIONAL_COUNTY_LEVEL_CITY_TO_PREFECTURE,
   NATIONAL_PREFECTURE_TO_PROVINCE,
 } from './administrative-division.generated';
-import { normalizeCityName, normalizeDistrictForLookup } from './geo-name.normalizer';
+import {
+  nationalDistrictStem,
+  normalizeCityName,
+  normalizeDistrictForLookup,
+} from './geo-name.normalizer';
 import { resolveCityFromLocation } from './place-alias.resolver';
 
 /**
@@ -98,6 +104,15 @@ export function isRecognizedCityName(value: string | null | undefined): boolean 
 export function resolveCityFromDistrict(candidate: string): string | null {
   const normalized = normalizeDistrictForLookup(candidate);
   return UNIQUE_SUBDIVISION_TO_CITY[candidate] ?? UNIQUE_SUBDIVISION_TO_CITY[normalized] ?? null;
+}
+
+const UNIQUE_DISTRICT_STEMS = new Set(NATIONAL_DISTRICT_NAMES.map(nationalDistrictStem));
+for (const stem of AMBIGUOUS_DISTRICT_STEMS) UNIQUE_DISTRICT_STEMS.delete(stem);
+
+/** 仅用于全国搜索：候选人给出的词须与返回的唯一区县本身相符。 */
+export function isUniqueDistrictMatch(query: string, resolvedDistrict: string): boolean {
+  const stem = nationalDistrictStem(query);
+  return UNIQUE_DISTRICT_STEMS.has(stem) && nationalDistrictStem(resolvedDistrict) === stem;
 }
 
 /**
@@ -254,7 +269,13 @@ export function listUniqueDistrictCityEntries(): ReadonlyArray<readonly [string,
  * 避免消费方直接拼接 HIGH_CONFIDENCE_BARE_LOCATION_ALIASES / NATIONAL_CITY_SUFFIX_TO_CITY 数据表。
  */
 export function hasKnownCityPrefix(text: string): boolean {
+  return resolveKnownCityPrefix(text) !== null;
+}
+
+export function resolveKnownCityPrefix(text: string): string | null {
   const trimmed = text.trim();
-  if (!trimmed) return false;
-  return KNOWN_CITY_NAMES.some((city) => trimmed.startsWith(city) && trimmed.length > city.length);
+  return (
+    KNOWN_CITY_NAMES.find((city) => trimmed.startsWith(city) && trimmed.length > city.length) ??
+    null
+  );
 }

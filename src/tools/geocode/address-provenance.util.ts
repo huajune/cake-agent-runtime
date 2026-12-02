@@ -2,9 +2,13 @@ import { normalizeDistrictForLookup, scanGeoSignalsFromText } from '@resolution/
 import { normalizeCitationText, normalizedIncludes } from '@resolution/notary/text-normalization';
 import {
   extractDialogueTurns,
+  hasConfirmationReservation,
+  hasPureAffirmativeTail,
   isAffirmativeAnswer,
   normalizeShortAnswer,
+  stripQuoteBlocks,
 } from '@resolution/signal/dialogue';
+import { stripTimeContext } from '@resolution/signal/markers';
 
 /**
  * geocode.address 的出处判定（纯函数，shadow 观测）。
@@ -54,6 +58,30 @@ const LEADING_ADMIN_PATTERN =
   /^(?:[一-龥]{2,6}?(?:省|自治区|自治州|特别行政区)|[一-龥]{2,6}?市|[一-龥]{1,6}?(?:新区|开发区|区|县|镇|乡|街道))/u;
 const ADMIN_NAME_PATTERN = /(?:区|县|镇|乡|街道)$/u;
 const QUESTION_TONE_PATTERN = /(?:吗|么|吧|呢|对不对|是不是|[？?])/u;
+// 硬解锁只认询问地点本身的句尾。品牌、道路作为其他问题的宾语不能解锁地理坐标。
+const LOCATION_QUESTION_SUFFIX =
+  /^[」”"'）)】]*(?:附近|这边|这里|这个位置|这个地方|这个地址)?[,，]?(?:对吧|对吗|对么|对不对|是吧|是吗|是么|没错吧|吗|么|吧|呢|[?])[?!.。]*$/u;
+const LOCATION_QUESTION_PREFIXES = [
+  '你说的是',
+  '您说的是',
+  '你指的是',
+  '您指的是',
+  '你是指',
+  '您是指',
+  '你是在',
+  '您是在',
+  '你现在在',
+  '您现在在',
+  '你在',
+  '您在',
+  '你的位置是',
+  '你的位置在',
+  '地址是',
+  '地址在',
+  '位置是',
+  '位置在',
+  '地点是',
+];
 const MIN_MATCH_LENGTH = 2;
 
 export function evaluateGeocodeAddressProvenance(
@@ -132,15 +160,72 @@ function textAttestsAddress(text: string, keys: readonly string[], core: string)
   );
 }
 
+function asksForThisPlace(question: string, keys: readonly string[]): boolean {
+  return normalizeCitationText(question)
+    .split(/(?<=[?!。;\n])/u)
+    .some((sentence) =>
+      keys.some((key) => {
+        const name = normalizeCitationText(key);
+        const index = sentence.lastIndexOf(name);
+        if (name.length < MIN_MATCH_LENGTH || index < 0) return false;
+        const before = sentence.slice(0, index).replace(/[「“"']+$/u, '');
+        const clause = before.split(',').at(-1) ?? '';
+        const positionQuestion =
+          !before ||
+          clause === '是' ||
+          LOCATION_QUESTION_PREFIXES.some((prefix) => clause.startsWith(prefix));
+        return (
+          positionQuestion && LOCATION_QUESTION_SUFFIX.test(sentence.slice(index + name.length))
+        );
+      }),
+    );
+}
+
+function messageRole(message: unknown): unknown {
+  return message && typeof message === 'object' && 'role' in message ? message.role : undefined;
+}
+
 /** 「助手带求证语气提到该地点 + 候选人紧接着肯定答复」。 */
-function isConfirmedByCandidate(keys: readonly string[], messages: readonly unknown[]): boolean {
+export function isConfirmedByCandidate(
+  keys: readonly string[],
+  messages: readonly unknown[],
+  latestOnly = false,
+): boolean {
+  const confirmsPlace = (question: string) =>
+    QUESTION_TONE_PATTERN.test(question) &&
+    !question.includes('还是') &&
+    !question.includes('哪') &&
+    keys.some((key) => key.length >= MIN_MATCH_LENGTH && normalizedIncludes(question, key));
+
+  if (latestOnly) {
+    if (messageRole(messages.at(-1)) !== 'user') return false;
+    let firstAnswer = messages.length - 1;
+    while (firstAnswer > 0 && messageRole(messages[firstAnswer - 1]) === 'user') firstAnswer--;
+    if (messageRole(messages[firstAnswer - 1]) !== 'assistant') return false;
+    const [question, ...replies] = extractDialogueTurns(messages.slice(firstAnswer - 1));
+    if (question?.role !== 'assistant') return false;
+    const questionText = stripTimeContext(stripQuoteBlocks(question.text));
+    if (!confirmsPlace(questionText) || !asksForThisPlace(questionText, keys)) return false;
+    const answers = replies.map((turn) => stripQuoteBlocks(stripTimeContext(turn.text)).trim());
+    if (answers.some((answer) => hasConfirmationReservation(answer))) return false;
+    return answers.some((answer) => {
+      const firstClause = answer.split(/[，,。！!；;\n]/u)[0];
+      return (
+        isAffirmativeAnswer(normalizeShortAnswer(firstClause)) || hasPureAffirmativeTail(answer)
+      );
+    });
+  }
   const turns = extractDialogueTurns(messages);
-  for (let i = 0; i < turns.length; i += 1) {
-    const turn = turns[i];
-    if (turn.role !== 'assistant' || !QUESTION_TONE_PATTERN.test(turn.text)) continue;
-    if (!keys.some((key) => normalizedIncludes(turn.text, key))) continue;
-    const answer = turns.slice(i + 1).find((next) => next.role === 'user');
-    if (answer && isAffirmativeAnswer(normalizeShortAnswer(answer.text))) return true;
+  for (let i = turns.length - 2; i >= 0; i -= 1) {
+    const question = turns[i];
+    const answer = turns[i + 1];
+    if (
+      question.role === 'assistant' &&
+      answer.role === 'user' &&
+      confirmsPlace(question.text) &&
+      isAffirmativeAnswer(normalizeShortAnswer(stripQuoteBlocks(stripTimeContext(answer.text))))
+    )
+      return true;
   }
   return false;
 }
