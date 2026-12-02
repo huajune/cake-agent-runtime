@@ -655,6 +655,10 @@ export const ACTIVE_INTERVIEW_WORK_ORDER_STATUSES: ReadonlySet<string> = new Set
   '约面成功',
 ]);
 
+/** 只读面后跟进视图；不参与在途查重或自助改约。 */
+export const POST_INTERVIEW_WORK_ORDER_STATUSES: ReadonlySet<string> =
+  new Set<SignupWorkOrderStatus>(['面试成功', '上岗成功']);
+
 /**
  * 仍未出最终结果的工单状态：约面在途两态 + 面试通过待上岗。
  * 清 booked 终态前的复核只认这三态——候选人名下还有任一张，报名关系就还在，不得回退终态。

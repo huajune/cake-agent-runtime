@@ -2,6 +2,7 @@ import { normalizeHealthCertificateState } from '@resolution/candidate/health-ce
 import { scheduledJob, flexibleJob } from '../../helpers/job-schedule.fixture';
 import { buildJobListTool, shortenSearchJobName } from '@tools/duliday-job-list.tool';
 import { ToolBuildContext } from '@shared-types/tool.types';
+import { verifyScheduleCitation } from '@tools/job-list/schedule-evidence';
 import { TOOL_ERROR_TYPES } from '@tools/shared/tool-error-types';
 import type { TurnLedger } from '@shared-types/turn.types';
 import { createToolContext, mergeToolContext } from '../../helpers/tool-context.fixture';
@@ -460,6 +461,65 @@ describe('buildJobListTool', () => {
 
     expect(result.markdown).toBeDefined();
     expect(result.markdown).toContain('KFC');
+  });
+
+  it.each([
+    ['柳州市', false],
+    ['上海市', true],
+  ] as const)('无岗回执按实际查询城市 %s 提供群库存', async (city, available) => {
+    mockSpongeService.fetchJobs.mockResolvedValue({ jobs: [], total: 0 });
+    const groupCities = new Set(['上海']);
+    const readGroupCity = jest.spyOn(groupCities, 'has');
+    const result = await executeTool(
+      {
+        ...mockContext,
+        turnInput: { ...mockContext.turnInput, availableGroupCities: groupCities },
+      },
+      { ...defaultInput, cityNameList: [city] as never },
+    );
+    expect(result.queryMeta.cityGroupAvailable).toBe(available);
+    expect(result.noMatchScript.cityGroupAvailable).toBe(available);
+    expect(readGroupCity.mock.invocationCallOrder[0]).toBeGreaterThan(
+      mockSpongeService.fetchJobs.mock.invocationCallOrder[0],
+    );
+    expect(result.noMatchScript.forbiddenActions.join(' ').includes('该城市暂无可用兼职群')).toBe(
+      !available,
+    );
+  });
+
+  it.each([
+    [{ longitude: 121.5, latitude: 31.2 }, true],
+    [{ longitude: 116.4, latitude: 39.9 }, undefined],
+    [undefined, undefined],
+  ] as const)('无显式查询城市时只采信与最终查询坐标一致的地理记录', async (location, expected) => {
+    mockSpongeService.fetchJobs.mockResolvedValue({ jobs: [], total: 0 });
+    const result = await executeTool(
+      {
+        ...mockContext,
+        geocodeAnchors: [
+          {
+            longitude: 121.5,
+            latitude: 31.2,
+            city: '上海市',
+            areaName: null,
+            areaLevelQuery: false,
+          },
+        ],
+        turnInput: {
+          ...mockContext.turnInput,
+          availableGroupCities: new Set(['上海']),
+          geocodeLocationAnchor: {
+            city: '上海市',
+            districts: [],
+            source: 'session_memory',
+            evidence: '旧会话城市',
+          },
+        },
+      },
+      { ...defaultInput, location, brandAliasList: ['肯德基'] as never },
+    );
+    expect(result.queryMeta.cityGroupAvailable).toBe(expected);
+    expect(result.noMatchScript.cityGroupAvailable).toBe(expected);
   });
 
   it('should not auto-apply session brand_ids when brandIdList is omitted (model decides)', async () => {
@@ -943,6 +1003,90 @@ describe('buildJobListTool', () => {
 
     expect(result.errorType).toBe('job_list.group_handoff_complete');
     expect(mockSpongeService.fetchJobs).not.toHaveBeenCalled();
+  });
+
+  it('只有龙华店时先问品牌和城市，模型的城市和旧坐标不能产生附近无岗', async () => {
+    const ctx = createToolContext({
+      turnInput: { currentUserMessage: '龙华店\n兼职什么时间可以？' },
+    });
+    const result = await executeTool(ctx, {
+      ...defaultInput,
+      cityNameList: ['上海'],
+      location: { longitude: 121.4, latitude: 31.2, range: 10000 },
+    } as typeof defaultInput);
+    expect(result.errorType).toBe(TOOL_ERROR_TYPES.JOB_LIST_MISSING_CITY_CONTEXT);
+    expect(result._replyInstruction).toContain('品牌和城市');
+    expect(result.noMatchScript).toBeUndefined();
+    expect(mockSpongeService.fetchJobs).not.toHaveBeenCalled();
+  });
+
+  it('已确认城市时按城市和店名查，剔除无关的旧坐标', async () => {
+    mockSpongeService.fetchJobs.mockResolvedValue({ jobs: [makeJobData()], total: 1 });
+    const ctx = createToolContext({
+      archive: { confirmedCity: '深圳' },
+      turnInput: { currentUserMessage: '龙华店' },
+    });
+    await executeTool(ctx, {
+      ...defaultInput,
+      cityNameList: ['上海'],
+      location: { longitude: 121.4, latitude: 31.2 },
+    } as typeof defaultInput);
+    expect(mockSpongeService.fetchJobs.mock.calls[0][0]).toMatchObject({
+      cityNameList: ['深圳'],
+      searchJobName: '龙华',
+    });
+    expect(mockSpongeService.fetchJobs.mock.calls[0][0].location).toBeUndefined();
+  });
+
+  it('本轮截图的岗位标题与品牌目录不符时返回一次保留城市的岗位名查询，发布方不能生成该建议', async () => {
+    for (const key of ['job_title', 'publisher'] as const) {
+      const ctx = createToolContext({
+        archive: { confirmedCity: '南京' },
+        turnInput: { currentUserMessage: '这张图的岗位还招吗？' },
+      });
+      ctx.ledger.recordVisualFacts(
+        {
+          kind: 'job_posting',
+          degraded: false,
+          rawDescription: '三立方兼职',
+          fields: [{ key, value: '三立方兼职', ownership: 'publisher' }],
+        },
+        { messageId: 'fixture-ad' },
+      );
+      const built = buildJobListTool(
+        mockSpongeService as never,
+        { recordEvent: jest.fn() } as never,
+        { geocode: jest.fn() } as never,
+      )(ctx);
+      const run = (input: Record<string, unknown>) =>
+        built.execute!(
+          input as never,
+          { toolCallId: 'picture', messages: [] } as never,
+        ) as ReturnType<typeof executeTool>;
+      const result = await run({ ...defaultInput, brandAliasList: ['三立方'] });
+      if (key === 'publisher') {
+        expect(result.suggestedQuery).toBeUndefined();
+        expect(result.errorType).toBe(TOOL_ERROR_TYPES.JOB_LIST_BRAND_NO_PROVENANCE);
+      } else {
+        expect(result.suggestedQuery).toEqual({
+          brandFilterMode: 'clear',
+          searchJobName: '三立方',
+          cityNameList: ['南京'],
+        });
+        expect(result.noMatchScript).toBeUndefined();
+        expect(result.brandNotPartneredScript).toBeUndefined();
+        mockSpongeService.fetchJobs.mockResolvedValue({
+          jobs: [makeJobData({ basicInfo: { jobName: '三立方兼职', brandName: '三立方' } })],
+          total: 1,
+        });
+        const found = await run({ ...defaultInput, ...result.suggestedQuery });
+        expect(found.resultCount).toBe(1);
+        expect(mockSpongeService.fetchJobs.mock.calls[0][0]).toMatchObject({
+          searchJobName: '三立方',
+          cityNameList: ['南京'],
+        });
+      }
+    }
   });
 
   it('should block region-only queries when city is missing', async () => {
@@ -2912,6 +3056,18 @@ describe('buildJobListTool', () => {
   });
 
   describe('班次条件引用与事实核对', () => {
+    it.each([
+      ['可出勤时间：（只能周末上班）', true],
+      ['可出勤时间：周末也能上', false],
+      ['可出勤时间：不是只能周末', false],
+    ])('表单须用候选人实际勾选的排他原话：%s', (quote, expected) => {
+      const answer = {
+        id: 'availability', jobId: 1, labelId: 10, labelTitle: '可出勤时间',
+        value: '只能周末上班', quote: String(quote),
+      };
+      expect(verifyScheduleCitation({collectionAnswerIds: [answer.id]}, '', [answer], true)).toBe(expected);
+    });
+
     it('引用 precheck 已验证的本人表单答案，免抄原话，并在后续查岗继续保留有效时间条件', async () => {
       const context = createToolContext({ turnInput: { currentUserMessage: '帮我看看其他岗位' } });
       context.ledger.recordCollectionAnswers(529230, [
@@ -2957,6 +3113,22 @@ describe('buildJobListTool', () => {
       const next = await run({ ...defaultInput, cityNameList: ['北京'] });
       expect(next.resultCount).toBe(1);
       expect(next.queryMeta.scheduleFilter.applied).toBe(true);
+    });
+
+    it.each([
+      ['周末也能上', '周末也能上'],
+      ['我不是只能周末上班', '只能周末上班'],
+      ['只有周末班吗？', '只有周末班'],
+    ])('不把 %s 当作只能周末的证据', async (message, quote) => {
+      const context = createToolContext({ turnInput: { currentUserMessage: message } });
+      const result = await executeTool(context, {
+        ...defaultInput,
+        candidateScheduleConstraint: { onlyWeekends: true },
+        candidateScheduleCitation: { quote },
+      } as typeof defaultInput);
+      expect(result.errorType).toBe(TOOL_ERROR_TYPES.JOB_LIST_SCHEDULE_NO_PROVENANCE);
+      expect(context.ledger.jobs.scheduleConstraint).toBeUndefined();
+      expect(mockSpongeService.fetchJobs).not.toHaveBeenCalled();
     });
 
     it('无效表单引用不能更改班次或调用岗位接口，回执提供修复出口', async () => {

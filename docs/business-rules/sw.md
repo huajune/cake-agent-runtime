@@ -4,11 +4,15 @@
 
 ## SW-01 追问福利与薪资细则先重查
 
+培训包备注的服务费是完成培训后公司发给候选人的补贴。卡片和岗位详情保留该备注给出的金额、条件与耗时，其他服务费按各自字段说明。
+
 候选人追问当前岗位的福利、阶梯算法、结算或签约主体时，先查该岗位的最新完整字段；记忆只用于确定岗位，缺字段才转人工。
 
 - 状态：现行基线
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/generator/context/sections/procedural/rules/sw.md#SW-01`
+- 落点：`src/tools/job-list/welfare-facts.util.ts#formatTrainingPackageMemo`
+- 验证：`tests/tools/job-list/candidate-card.util.spec.ts`
 - 落点：`src/tools/duliday-job-list.tool.ts#buildJobListTool`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/job-list/candidate-card.util.spec.ts`
@@ -139,6 +143,10 @@
 - 2026-10-23 测试环境冒烟（批次 `789f0e74-794f-4e44-856a-92f8febcfd94`，执行 `a44ec4cf-3b34-4fd7-b316-c3f3d20f2c04`）：本人银行卡主口径正确，但回复额外承诺“柜台当天能拿到”“办好之后报名入职都不受影响”。已核对实际 instructions/messages、记忆、工具与守卫：这些保证无输入依据，本轮无工具，守卫放行；业务评审记 failed。此次保持模型正文不变，仅记录质量缺口，不把该回复纳入正式口径，也不据此推断重构导致回归。
 
 ## 变更记录
+
+- 2026-12-01（WP1）：SW-02、SW-05、SW-07 的观察规则按真实预检表单、金额所属项目和本轮召回岗位核对。逐行照发表单、解释月度补助、同时推荐日结和月结岗位各有对应的回归用例。
+
+- 2026-12-01：按 rr23sudd、byfc4uay 明确培训包补贴支付方向。
 
 - 2026-11-04：按用户裁定接入五险一金明细，购买设置保留原文并与社保准入分开，修订 SW-02；公积金沿用保险主动提及的观察边界。实现、局部回归与飞书原文同步；发布状态由生产版本核验，代码存在不代表已上线。
 - 2026-10-23：首次按主题建立口径、执行落点与验证关联；机械拆分手册，保持文案与顺序；不新增业务裁定。

@@ -51,7 +51,7 @@ export function matchOptionInText(field: ContractFieldDef, text: string): Option
   if (options.length === 0 || !text.trim()) return null;
 
   const hits = new Map<string, OptionMatch>();
-  for (const segment of declarativeSegments(text)) {
+  for (const segment of declarativeOptionSegments(text)) {
     const normalizedSegment = normalizeForMatch(segment);
     for (const option of options) {
       const label = normalizeForMatch(option.optionLabel);
@@ -75,7 +75,7 @@ export function matchOptionInText(field: ContractFieldDef, text: string): Option
  * 拼接用未 trim 的原始子句，保证结果仍是原文的连续子串——sourceText 要能过公证的
  * 逐字回查。
  */
-function declarativeSegments(text: string): string[] {
+export function declarativeOptionSegments(text: string): string[] {
   const segments: string[] = [];
   let buffer = '';
   const flush = (): void => {

@@ -120,6 +120,27 @@ export function fieldValues(
     .map((f) => f.value);
 }
 
+/** 岗位广告的发布方、地址不证明候选人看中这个品牌。旧图片仍可读取自由描述。 */
+export function visualJobNames(sheet: FinalizedVisualFactSheet): string[] {
+  if (sheet.degraded || sheet.kind !== 'job_posting') {
+    return [sheet.rawDescription, ...sheet.fields.map(({ value }) => value)];
+  }
+  const names = sheet.fields
+    .filter(({ key }) => key === 'brand' || key === 'store' || key === 'job_title')
+    .map(({ value }) => value);
+  if (sheet.fields.some(({ key }) => key === 'job_title')) return names;
+  // 存量招聘图没有 job_title 槽。只读取原描述中明确标作岗位名的字段。
+  const labels = ['岗位标题：', '岗位标题:', '岗位名称：', '岗位名称:'];
+  for (const part of sheet.rawDescription.split(/[\n；;。，,]/u)) {
+    const line = part.trim();
+    const label = labels.find((prefix) => line.startsWith(prefix));
+    if (!label) continue;
+    const value = line.slice(label.length).trim();
+    if (value && !value.includes('：') && !value.includes(':')) names.push(value);
+  }
+  return names;
+}
+
 // ── 视觉消息的域内判定（标记形态本身住 ../markers） ──────────────────────────
 
 /**

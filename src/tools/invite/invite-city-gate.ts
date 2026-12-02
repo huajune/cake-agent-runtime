@@ -101,14 +101,17 @@ export interface InviteCityGateInput {
 /** 工具上下文里⑥–⑧ 三档出处的统一取数，geocode 与 invite 两个消费方共用一份口径。 */
 export function collectCityGateContextInputs(
   context: ToolBuildContext,
+  bookedJobCity?: string | null,
 ): Pick<InviteCityGateInput, 'realtimeGroupCities' | 'bookingStoreCities' | 'dialogueMessages'> {
   return {
     realtimeGroupCities: (context.archive.realtimeGroupCities ?? []).filter(isConcreteCityScope),
-    bookingStoreCities: (context.archive.bookingWorkOrders ?? [])
+    bookingStoreCities: [
+      bookedJobCity,
       // 非本人快照仅供展示；指针路径未显式标记归属，由 active_booking 保证。
-      .filter((workOrder) => workOrder.ownedByCandidate !== false)
-      .map((workOrder) => workOrder.storeCity ?? null)
-      .filter((city): city is string => Boolean(city && city.trim())),
+      ...(context.archive.bookingWorkOrders ?? [])
+        .filter((workOrder) => workOrder.ownedByCandidate !== false)
+        .map((workOrder) => workOrder.storeCity),
+    ].filter((city): city is string => Boolean(city && isConcreteCityScope(city))),
     dialogueMessages: context.turnInput.messages,
   };
 }

@@ -1,4 +1,4 @@
-// business-rules: SW-02, SW-08
+// business-rules: SW-01, SW-02, SW-08
 /**
  * 从 raw job.welfare 派生结构化 WelfareFacts。
  *
@@ -24,6 +24,35 @@
  */
 import { type WelfareKind } from '@shared-types/welfare.types';
 export { WELFARE_KINDS, type WelfareKind } from '@shared-types/welfare.types';
+
+/** 海绵福利备注里的培训包费用字段。只翻译与培训包相邻的服务费，金额和发放条件沿用原文。 */
+export function formatTrainingPackageMemo(memo: unknown): string {
+  if (typeof memo !== 'string') return '';
+  const fields = memo.split(/([，,；;。\n：:]+)/u);
+  let trainingField = false;
+  let hasTrainingFee = false;
+  const rendered = fields.map((field, index) => {
+    if (index % 2 === 1) {
+      if (/[；;。]/u.test(field)) trainingField = false;
+      return field;
+    }
+    const trimmed = field.trim();
+    const feeIndex = trimmed.indexOf('服务费');
+    const feeLabel = feeIndex > 0 ? trimmed.slice(0, feeIndex).trimEnd() : '';
+    if (
+      (trainingField && feeIndex === 0) ||
+      feeLabel.endsWith('培训包') ||
+      feeLabel.endsWith('培训包】')
+    ) {
+      hasTrainingFee = true;
+      trainingField = false;
+      return field.replace('服务费', '完成培训后公司发给你的补贴') + '（不用交费）';
+    }
+    trainingField = trimmed.includes('培训包') || /\btraining\b/iu.test(trimmed);
+    return field;
+  });
+  return hasTrainingFee ? rendered.join('').replace(/\btraining\b/giu, '培训') : memo;
+}
 
 export interface WelfareFacts {
   /** 员工餐：公司直接提供 / 仅给餐补 / 员工自理或明确无 / 未明确 */

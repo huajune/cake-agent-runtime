@@ -207,6 +207,30 @@ describe('mentioned brands accumulated by the ledger', () => {
     expect(ledger.mentionedBrands).toEqual(new Set(['肯德基']));
   });
 
+  it('登记岗位标题的品牌，发布方名称不能为查岗品牌提供出处', () => {
+    const ledger = createTurnLedger({ mentionedBrands: [], brandCatalog: catalog });
+    ledger.recordVisualFacts(
+      finalizeVisualFactSheet({
+        kind: 'job_posting',
+        fields: [
+          { key: 'job_title', value: '肯德基兼职' },
+          { key: 'publisher', value: '麦当劳' },
+        ],
+      }, '发布方麦当劳，招聘标题为肯德基兼职'),
+      { messageId: 'posting-1' },
+    );
+    expect(ledger.mentionedBrands).toEqual(new Set(['肯德基']));
+  });
+
+  it('兼容没有岗位标题槽的旧招聘图，只使用带岗位名称标签的原文', () => {
+    const ledger = createTurnLedger({ mentionedBrands: [], brandCatalog: catalog });
+    ledger.recordVisualFacts(
+      finalizeVisualFactSheet({ kind: 'job_posting', fields: [] }, '发布方：麦当劳；岗位名称：肯德基兼职'),
+      { messageId: 'legacy-posting' },
+    );
+    expect(ledger.mentionedBrands).toEqual(new Set(['肯德基']));
+  });
+
   it('accumulates newly recalled business text through the shared directory matcher', () => {
     const context = createToolContext({
       ledger: { mentionedBrands: new Set(), brandCatalog: catalog },

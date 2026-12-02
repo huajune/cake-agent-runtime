@@ -1,6 +1,8 @@
+// business-rules: GP-03
 import type { ToolActionService } from './actions/tool-action.service';
 import { actionReceiptFields, unresolvedActionReceipt } from './actions/business-action.util';
 import { toErrorMessage } from '@infra/utils/error.util';
+import { publicAiInterviewRemark } from './booking/booking-reply-format.util';
 import { Logger } from '@nestjs/common';
 import { tool } from 'ai';
 import { z } from 'zod';
@@ -251,7 +253,51 @@ export function buildSendStoreLocationTool(
       description: DESCRIPTION,
       inputSchema,
       execute: async ({ jobId, destination, referenceText }) => {
-        const resolvedJobId = jobId ?? context.archive.currentFocusJob?.jobId ?? null;
+        const candidateText = stripMessageDecorations(context.turnInput.currentUserMessage ?? '');
+        const explicitReference = referenceText?.trim() ?? '';
+        const knownJobs = [
+          ...new Map(
+            [
+              ...(context.archive.candidatePool ?? []),
+              ...(context.archive.currentFocusJob ? [context.archive.currentFocusJob] : []),
+              ...context.ledger.jobs.fetchedJobs,
+            ].map((job) => [job.jobId, job]),
+          ).values(),
+        ];
+        const namedJobs = findStoreReferencedJobs(knownJobs, candidateText);
+        const bookings = [
+          ...new Set([
+            ...(context.archive.activeBookingJobIds ?? []),
+            ...(context.ledger.jobs.confirmedBookingJobIds ?? []),
+          ]),
+        ];
+        const defaultJobId =
+          bookings.length === 1 ? bookings[0] : context.archive.currentFocusJob?.jobId;
+        // 已点名的其他店可查回后按海绵实名核验。泛指定位时模型入参不能替换唯一预约或焦点。
+        if (
+          !explicitReference &&
+          !namedJobs.length &&
+          (bookings.length > 1 ||
+            ((bookings.length === 1 || candidateText.length > 0) &&
+              jobId != null &&
+              defaultJobId != null &&
+              jobId !== defaultJobId))
+        ) {
+          return buildToolError({
+            errorType: TOOL_ERROR_TYPES.STORE_LOCATION_JOB_REFERENCE_MISMATCH,
+            outcome: '定位目标与预约或当前焦点未对齐，未发送定位',
+            replyInstruction:
+              bookings.length > 1
+                ? '有多个预约，先请候选人确认具体门店或面试。'
+                : '按已确认的目标岗位改传正确 jobId。候选人点名其他门店时带上对应原话复核。',
+            details: {
+              jobId,
+              expectedJobId: bookings.length > 1 ? null : defaultJobId,
+              activeBookingJobIds: bookings,
+            },
+          });
+        }
+        const resolvedJobId = jobId ?? defaultJobId ?? null;
         if (!resolvedJobId) {
           return buildToolError({
             errorType: TOOL_ERROR_TYPES.STORE_LOCATION_MISSING_JOB_ID,
@@ -262,9 +308,7 @@ export function buildSendStoreLocationTool(
           });
         }
 
-        const isActiveBooking =
-          (context.archive.activeBookingJobIds?.includes(resolvedJobId) ?? false) ||
-          (context.ledger.jobs.confirmedBookingJobIds?.includes(resolvedJobId) ?? false);
+        const isActiveBooking = bookings.includes(resolvedJobId);
 
         if (
           !context.session.token ||
@@ -311,16 +355,12 @@ export function buildSendStoreLocationTool(
           const store = extractStoreLocation(matchedJob);
           const candidatePool = [
             ...new Map(
-              [
-                ...(context.archive.candidatePool ?? []),
-                ...(context.archive.currentFocusJob ? [context.archive.currentFocusJob] : []),
-                ...context.ledger.jobs.fetchedJobs,
-                ...mapJobsToRecommendedSummaries([matchedJob]),
-              ].map((job) => [job.jobId, job]),
+              [...knownJobs, ...mapJobsToRecommendedSummaries([matchedJob])].map((job) => [
+                job.jobId,
+                job,
+              ]),
             ).values(),
           ];
-          const candidateText = stripMessageDecorations(context.turnInput.currentUserMessage ?? '');
-          const explicitReference = referenceText?.trim() ?? '';
           const referencedJob = pickBestReferencedJob(candidatePool, candidateText, 'store');
           const referencedJobs = referencedJob
             ? [referencedJob]
@@ -367,6 +407,11 @@ export function buildSendStoreLocationTool(
           const policy = buildJobPolicyAnalysis(matchedJob);
           const interviewAddress = policy.interviewMeta.address;
           const interviewMethod = policy.interviewMeta.method;
+          const secondMethod = policy.interviewMeta.secondMethod;
+          const nextRound =
+            interviewMethod === 'AI面试' && secondMethod
+              ? `本轮通过后再等通知参加${secondMethod}。`
+              : '';
           const offlineInterview = requiresStoreVisit(interviewMethod);
           const explicitlyAsksForWorkplace = /上班|工作(?:地点|地址)|入职后|工作门店/u.test(
             context.turnInput.currentUserMessage ?? '',
@@ -382,7 +427,25 @@ export function buildSendStoreLocationTool(
 
           if (wantsInterviewDestination && !offlineInterview) {
             if (interviewMethod) {
-              const fixedReply = `${storeLabel}的面试形式是${interviewMethod}，不需要到门店参加面试，请按面试通知里的方式参加。`;
+              const fixedReply = `${storeLabel}本轮是${interviewMethod}，不需要到门店，请按面试通知里的方式参加。${nextRound}`;
+              const processRemark = publicAiInterviewRemark(
+                interviewMethod,
+                policy.normalizedRequirements.interviewRemarkDisplay,
+              );
+              if (processRemark) {
+                return {
+                  success: true,
+                  jobId: resolvedJobId,
+                  destination: 'interview' as const,
+                  interviewMethod,
+                  interviewAddress: null,
+                  locationNotRequired: true,
+                  processRemark,
+                  secondMethod,
+                  _replyRule:
+                    '本轮 AI 面试在线完成，不发送到店定位。按岗位公开流程说明后续阶段：若写明通过后再安排线下或店长、电话复试，需说明下一轮等通知。只转述岗位或通知明确的截止时间和安排。',
+                };
+              }
               return {
                 success: true,
                 jobId: resolvedJobId,
@@ -580,7 +643,7 @@ export function buildSendStoreLocationTool(
           const bookingGuide = isActiveBooking ? '' : '要去门店前得先报名约面，我帮你登记。';
           const interviewModeGuide =
             interviewMethod && !offlineInterview
-              ? `这岗是${interviewMethod}，不用到店面试。`
+              ? `这岗本轮是${interviewMethod}，本轮不用到店面试。${nextRound}`
               : isActiveBooking && offlineInterview
                 ? '别走错。'
                 : '';

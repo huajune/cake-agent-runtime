@@ -189,10 +189,12 @@ export function resolveToolContextModel(input: {
   bookingWorkOrders?: ToolBookingWorkOrderRef[];
   /** 剥时间后缀内容 → 视觉事实 sheet；出处公证据此认简历/证件类自陈材料。 */
   visualSheetsByContent?: ReadonlyMap<string, FinalizedVisualFactSheet>;
+  currentCandidateBrand?: string;
   /** 与 normalizedMessages 同批计算的「真人正在沟通」态；缺省 false（见 ToolTurnInputContext）。 */
   humanTakeoverActive?: boolean;
   /** 候选人当前已在的兼职群城市（实时核验结果；见 ToolArchiveContext.realtimeGroupCities）。 */
   realtimeGroupCities?: string[];
+  availableGroupCities?: ReadonlySet<string>;
 }): ToolContextModel {
   const {
     params,
@@ -220,6 +222,7 @@ export function resolveToolContextModel(input: {
   const trustedSessionFacts = unwrapSessionFacts(memory.shortTerm.sessionState?.facts ?? null, {
     minConfidence: 'high',
   });
+  const city = trustedSessionFacts?.preferences?.city;
   const candidatePrefillHints = buildCandidatePrefillHints(
     memory.shortTerm.sessionState?.facts ?? null,
   );
@@ -256,6 +259,10 @@ export function resolveToolContextModel(input: {
     archive: {
       profile: unwrapUserProfileFacts(memory.longTerm.semantic.profile, { minConfidence: 'high' }),
       sessionFacts,
+      confirmedCity:
+        city?.evidence === 'explicit_city' || city?.evidence === 'municipality_compact'
+          ? city.value
+          : null,
       candidatePrefillHints,
       sessionBrandState,
       currentStage: entryStage,
@@ -278,6 +285,8 @@ export function resolveToolContextModel(input: {
     },
     turnInput: {
       messages: normalizedMessages,
+      availableGroupCities: input.availableGroupCities,
+      currentCandidateBrand: input.currentCandidateBrand,
       humanTakeoverActive: input.humanTakeoverActive ?? false,
       corpusBlocks: conversationCorpusBlocks,
       currentUserMessage,

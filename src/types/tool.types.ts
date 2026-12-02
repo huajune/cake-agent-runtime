@@ -68,6 +68,8 @@ export interface ToolBookingWorkOrderRef {
 export interface ToolArchiveContext {
   profile?: UserProfile | null;
   sessionFacts?: EntityExtractionResult | null;
+  /** 从高置信会话事实读取；供门店简名跨城消歧。 */
+  confirmedCity?: string | null;
   /** medium/system 值的只读确认视图；不得当作已确权事实消费。 */
   candidatePrefillHints?: CandidatePrefillHints;
   sessionBrandState?: SessionBrandState | null;
@@ -96,6 +98,8 @@ export interface ToolArchiveContext {
 
 export interface ToolTurnInputContext {
   messages: unknown[];
+  /** 本轮兼职群资源快照。空集合表示确实无可用群，undefined 表示未核实。 */
+  availableGroupCities?: ReadonlySet<string>;
   /**
    * 候选人当前消息块之前最近一条经理侧消息是否为真人手动发送（见
    * conversation-normalizer.resolveHumanTakeoverActive）。skip_reply(scene=human_takeover)
@@ -105,6 +109,8 @@ export interface ToolTurnInputContext {
   /** 事实相关消费方优先用此结构化旁路；messages 仅保留给对话语义判定与模型 transport。 */
   corpusBlocks?: CorpusBlock[];
   currentUserMessage?: string;
+  /** 本轮候选人本人唯一、无歧义且逐字命中目录的正向品牌。 */
+  currentCandidateBrand?: string;
   currentLaborFormIntent?: LaborFormIntentDecision;
   imageMessageIds?: string[];
   imageUrls?: string[];

@@ -17,6 +17,7 @@ describe('海绵班次归一化', () => {
     const schedule = getJobSchedule(flexibleJob(8, '22:00', '07:00', '8', true));
     expect(schedule).toEqual({
       arrangementType: '灵活排班',
+      rotationMode: 'candidate_pick',
       window: { startMinute: 1320, endMinute: 1860 },
       minimumMinutes: 480,
       tags: ['night'],

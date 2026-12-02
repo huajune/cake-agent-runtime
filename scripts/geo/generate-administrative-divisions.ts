@@ -52,6 +52,7 @@ export interface GeneratedMappingResult {
   prefectureToProvince: Record<string, string>;
   /** 全国区/县全名（含后缀，如「江宁区」「平安县」），供白名单外的 raw district 词典扫描。 */
   districtNames: string[];
+  ambiguousDistrictStems: string[];
   skipped: Array<{ name: string; pseudoParent: string }>;
   citiesSha256: string;
   areasSha256: string;
@@ -134,10 +135,20 @@ export function buildNationalCountyMapping(): GeneratedMappingResult {
     ),
   ).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
+  const seenStems = new Set<string>();
+  const ambiguousStems = new Set<string>();
+  for (const area of areas) {
+    const stem = area.name.replace(/[区县市]$/u, '');
+    if (stem.length < 2 || DISTRICT_NAME_EXCLUSIONS.has(area.name)) continue;
+    if (seenStems.has(stem)) ambiguousStems.add(stem);
+    seenStems.add(stem);
+  }
+
   return {
     mapping,
     prefectureToProvince,
     districtNames,
+    ambiguousDistrictStems: [...ambiguousStems].sort(),
     skipped,
     citiesSha256: createHash('sha256').update(citiesRaw).digest('hex'),
     areasSha256: createHash('sha256').update(areasRaw).digest('hex'),
@@ -195,6 +206,12 @@ ${provinceEntries}
 // prettier-ignore
 export const NATIONAL_DISTRICT_NAMES: readonly string[] = [
 ${districtEntries}
+];
+
+/** 跨行政区同名的县区短名；仅供全国搜索核实地名是否唯一。 */
+// prettier-ignore
+export const AMBIGUOUS_DISTRICT_STEMS: readonly string[] = [
+${result.ambiguousDistrictStems.map((stem) => `  '${stem}',`).join('\n')}
 ];
 `;
 }

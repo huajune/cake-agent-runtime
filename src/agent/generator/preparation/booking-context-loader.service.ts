@@ -6,14 +6,19 @@ import { isUserProfileFactValue } from '@memory/long-term/long-term.types';
 import { LongTermService } from '@memory/long-term/long-term.service';
 import { PhoneSessionIndexService } from '@memory/phone-session-index.service';
 import { SpongeService } from '@sponge/sponge.service';
-import type { SignupWorkOrderItem } from '@sponge/sponge.types';
+import { POST_INTERVIEW_WORK_ORDER_STATUSES, type SignupWorkOrderItem } from '@sponge/sponge.types';
 import type { SpongeTokenResolveContext } from '@sponge/sponge-token.config';
 import { isStorableCandidatePhone } from '@resolution/candidate/phone';
 import { normalizeJobId } from '@resolution/job';
 import { requiresStoreVisit } from '@sponge/interview-method';
 import { buildJobPolicyAnalysis } from '@tools/job-list/job-policy-parser';
+import { publicAiInterviewRemark } from '@tools/booking/booking-reply-format.util';
 import { BookingSnapshotService } from '@tools/booking/booking-snapshot.service';
-import type { BookingSnapshotEntry } from '@tools/booking/booking-snapshot.types';
+import type {
+  BookingSnapshotEntry,
+  RecentPostInterviewEntry,
+} from '@tools/booking/booking-snapshot.types';
+import { selectRecentPostInterviewEntries } from '@tools/booking/booking-snapshot.util';
 import { isRecentBookingPointer } from '@biz/candidate-progress/policies/legacy-progress.policies';
 import type { GeneratorInvokeParams } from '../generator.types';
 import type {
@@ -48,11 +53,12 @@ export class BookingContextLoaderService {
     currentUserMessage: string | undefined,
   ): Promise<BookingPromptSnapshot> {
     const phone = resolveCandidatePhone(memory);
+    const knownNames = resolveKnownCandidateNames(memory);
     // 手机号→会话索引是带外补偿扫描的反查依据，只能由企微生产回合刷新：回归测试/调试链路
     // 也走 prepare，写进去会让扫描把真实工单的提醒排到测试会话上。
     if (phone && params.callerKind === CallerKind.WECOM) this.refreshPhoneIndex(phone, params);
     if (!phone || !this.bookingSnapshot) {
-      return this.loadPointer(params, currentUserMessage);
+      return this.loadPointer(params, currentUserMessage, knownNames);
     }
 
     const result = await (
@@ -64,11 +70,11 @@ export class BookingContextLoaderService {
       botImId: params.botImId,
       corpId: params.corpId,
       userId: params.userId,
-      knownCandidateNames: resolveKnownCandidateNames(memory),
+      knownCandidateNames: knownNames,
       bypassCache: requiresFreshBookingContext(currentUserMessage),
     });
     if (result.status !== 'ok') {
-      return this.loadPointer(params, currentUserMessage);
+      return this.loadPointer(params, currentUserMessage, knownNames);
     }
 
     const tokenContext = buildSpongeTokenContext(params);
@@ -86,12 +92,16 @@ export class BookingContextLoaderService {
     );
     const concurrent = await this.loadConcurrentPointerEntries(
       params,
-      result.entries,
+      [...result.entries, ...(result.recentPostInterviewEntries ?? [])],
       tokenContext,
     );
-    const merged = [...entries, ...concurrent];
-    if (merged.length === 0) return { state: 'none' };
-    return { state: 'active', source: 'snapshot', entries: merged, syncing: false };
+    return buildBookingView(
+      'snapshot',
+      [...entries, ...concurrent],
+      false,
+      knownNames,
+      result.recentPostInterviewEntries,
+    );
   }
 
   /**
@@ -100,6 +110,7 @@ export class BookingContextLoaderService {
   async loadPointer(
     params: GeneratorInvokeParams,
     currentUserMessage: string | undefined,
+    knownNames: readonly string[] = [],
   ): Promise<BookingPromptSnapshot> {
     const tokenContext = buildSpongeTokenContext(params);
     try {
@@ -148,12 +159,12 @@ export class BookingContextLoaderService {
         }
       }
 
-      return {
-        state: 'active',
-        source: 'active_booking',
+      return buildBookingView(
+        'active_booking',
         entries,
-        syncing: requiresFreshLookup && lookups.some((lookup) => lookup.fetchFailed),
-      };
+        requiresFreshLookup && lookups.some((lookup) => lookup.fetchFailed),
+        knownNames,
+      );
     } catch (error) {
       this.logger.warn(`加载预约上下文失败: ${toErrorMessage(error)}`);
       return { state: 'hidden' };
@@ -167,7 +178,7 @@ export class BookingContextLoaderService {
    */
   private async loadConcurrentPointerEntries(
     params: GeneratorInvokeParams,
-    snapshotEntries: readonly BookingSnapshotEntry[],
+    snapshotEntries: readonly Pick<BookingSnapshotEntry, 'workOrderId'>[],
     tokenContext: SpongeTokenResolveContext | undefined,
   ): Promise<BookingPromptEntry[]> {
     const known = new Set(snapshotEntries.map((entry) => entry.workOrderId));
@@ -240,17 +251,58 @@ export class BookingContextLoaderService {
         typeof job.basicInfo?.storeInfo?.storeCityName === 'string'
           ? job.basicInfo.storeInfo.storeCityName.trim() || undefined
           : undefined;
-      const interviewMeta = buildJobPolicyAnalysis(job).interviewMeta;
+      const policy = buildJobPolicyAnalysis(job);
+      const interviewMeta = policy.interviewMeta;
       const interviewMethod = interviewMeta.method ?? undefined;
       const interviewAddress = requiresStoreVisit(interviewMeta.method)
         ? (interviewMeta.address ?? undefined)
         : undefined;
-      return { storeAddress, storeCity, interviewMethod, interviewAddress };
+      const processRemark = publicAiInterviewRemark(
+        interviewMeta.method,
+        policy.normalizedRequirements.interviewRemarkDisplay,
+      );
+      return {
+        storeAddress,
+        storeCity,
+        interviewMethod,
+        interviewAddress,
+        ...(processRemark ? { processRemark } : {}),
+        ...(interviewMeta.method === 'AI面试' && interviewMeta.secondMethod
+          ? { secondInterviewMethod: interviewMeta.secondMethod }
+          : {}),
+      };
     } catch (error) {
       this.logger.warn(`加载预约地址详情失败 workOrderId=${workOrderId}: ${toErrorMessage(error)}`);
       return undefined;
     }
   }
+}
+
+function buildBookingView(
+  source: 'snapshot' | 'active_booking',
+  entries: BookingPromptEntry[],
+  syncing: boolean,
+  knownNames: readonly string[],
+  recent: readonly RecentPostInterviewEntry[] = [],
+): BookingPromptSnapshot {
+  const active = entries.filter(
+    ({ workOrder }) =>
+      !POST_INTERVIEW_WORK_ORDER_STATUSES.has(workOrder.currentStatus?.trim() ?? ''),
+  );
+  const readOnly = [
+    ...recent,
+    ...selectRecentPostInterviewEntries(
+      entries.map(({ workOrder }) => workOrder),
+      null,
+      knownNames,
+      Date.now(),
+    ),
+  ];
+  const postInterview = readOnly.length ? { recentPostInterviewEntries: readOnly } : {};
+  if (active.length === 0 && !syncing && (source === 'snapshot' || readOnly.length > 0)) {
+    return { state: 'none', ...postInterview };
+  }
+  return { state: 'active', source, entries: active, syncing, ...postInterview };
 }
 
 export function requiresFreshBookingContext(currentUserMessage: string | undefined): boolean {

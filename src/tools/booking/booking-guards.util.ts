@@ -2,7 +2,13 @@
 /** Booking guards that remain outside the live collection-form contract. */
 import type { JobDetail } from '@sponge/sponge.types';
 import { isStrictRealChineseName } from '@resolution/candidate/name';
-import { buildJobPolicyAnalysis, InterviewWindow } from '@tools/job-list/job-policy-parser';
+import { normalizeBrandNameForComparison } from '@resolution/brand/brand-normalize';
+import { selectedInterviewPeriodConflicts } from './interview-time-intent.util';
+import {
+  buildJobPolicyAnalysis,
+  isWaitNoticeInterview,
+  InterviewWindow,
+} from '@tools/job-list/job-policy-parser';
 import {
   compareTime,
   findSameDayCutoffViolation,
@@ -27,11 +33,45 @@ export function runBookingScheduleAndNameGuards(input: {
   job: JobDetail;
   name: string;
   interviewTime?: string;
+  currentCandidateBrand?: string;
+  timeSelection?: string;
+  savedTimeSelection?: string;
 }): ToolErrorReturn | null {
+  const brandInstruction = bookingBrandMismatch(input.job, input.currentCandidateBrand);
+  if (brandInstruction)
+    return buildToolError({
+      errorType: TOOL_ERROR_TYPES.BOOKING_REJECTED,
+      outcome: '预约未提交（目标岗位品牌与候选人选择不符）',
+      replyInstruction: brandInstruction,
+    });
+  if (
+    selectedInterviewPeriodConflicts(
+      input.interviewTime,
+      input.timeSelection,
+      input.savedTimeSelection,
+    )
+  )
+    return buildToolError({
+      errorType: TOOL_ERROR_TYPES.BOOKING_INVALID_INTERVIEW_TIME,
+      outcome: '预约未提交（面试时间与候选人所选时段不符）',
+      replyInstruction:
+        '按候选人选择的上午、下午或晚上重新核实可约时段；该时段没有可约场次时如实告知并征询其他时间。',
+    });
   return (
     checkRealName(input.name) ??
     validateInterviewTimeAgainstSchedule(input.interviewTime, input.job)
   );
+}
+
+export function bookingBrandMismatch(job: JobDetail, selected?: string): string | undefined {
+  const target = job.basicInfo?.brandName?.trim();
+  if (
+    selected &&
+    target &&
+    normalizeBrandNameForComparison(selected) !== normalizeBrandNameForComparison(target)
+  ) {
+    return `候选人本轮点名「${selected}」，当前岗位属于「${target}」。先核实其意向门店，查该品牌对应的在招岗位后按正确的 jobId 预检。`;
+  }
 }
 
 function checkRealName(name: string): ToolErrorReturn | null {
@@ -53,8 +93,14 @@ function validateInterviewTimeAgainstSchedule(
 ): ToolErrorReturn | null {
   const analysis = buildJobPolicyAnalysis(job);
   const windows = analysis.interviewWindows;
-  // 该岗位没配面试窗口（等通知岗位）——无校验源，跳过
-  if (windows.length === 0) return null;
+  if (windows.length === 0) {
+    if (isWaitNoticeInterview(analysis)) return null;
+    return buildToolError({
+      errorType: TOOL_ERROR_TYPES.BOOKING_INVALID_INTERVIEW_TIME,
+      outcome: '预约未提交（到店面试已无可约时段）',
+      replyInstruction: '重新预检核对实时场次，仍无可约时段时转人工协调。',
+    });
+  }
   // interviewTime 缺省：booking 入口已对有窗口岗位强制必填，这里只是类型防御
   if (!interviewTime) return null;
 

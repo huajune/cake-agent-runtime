@@ -16,6 +16,26 @@ function makeWindowJob(): JobDetail {
 }
 
 describe('runBookingScheduleAndNameGuards', () => {
+  it.each([
+    ['下午', '11:00:00', true],
+    ['我选明天下午面试 [消息发送时间：12:11 星期三]', '11:00:00', true],
+    ['[引用 小陈：明天下午] 明天上午', '11:00:00', false],
+    ['明天下午', '13:00:00', false],
+    ['上午', '12:00:00', true],
+    ['早上', '11:00:00', false],
+    ['晚上', '17:59:00', true],
+    ['下午面试还有吗？', '11:00:00', false],
+    ['下午没有空', '11:00:00', false],
+    ['上午或下午都可以', '11:00:00', false],
+  ] as const)('只核对明确的半天选择 %s 和 %s', (text, time, conflict) => {
+    const result = runBookingScheduleAndNameGuards({
+      job: makeWindowJob(),
+      name: '兮兮',
+      interviewTime: '2099-12-31 ' + time,
+      timeSelection: text,
+    });
+    expect(Boolean(result)).toBe(conflict);
+  });
   it('rejects a nickname before submission', () => {
     const result = runBookingScheduleAndNameGuards({
       job: makeWindowJob(),

@@ -11,6 +11,23 @@ import type { RecommendedJobSummary } from '@resolution/job/types';
 import { promptModelOf, renderSection } from '../../../../helpers/prompt-model.fixture';
 
 describe('MemorySection', () => {
+  it('面后工单只显示岗位与对接规则，绝不授权动作，也不呈现无工单兜底', () => {
+    const post = {
+      workOrderId: 72990,
+      brandName: '肯德基',
+      projectName: '城南店',
+      jobName: '服务员',
+    };
+    const snapshot = { state: 'none' as const, recentPostInterviewEntries: [post] };
+    const rendered = renderBookingPrompt(snapshot);
+    expect(rendered).toContain('[近期已通过/待入职工单]');
+    expect(rendered).toContain('肯德基 · 城南店 · 服务员');
+    expect(rendered).toContain('request_handoff(reasonCode="onboarding_paperwork")');
+    expect(rendered).not.toMatch(/当前预约信息|72990|没有任何进行中/);
+    expect(visibleBookingWorkOrders(snapshot)).toEqual([]);
+    expect(hasCurrentBookingInformation(snapshot)).toBe(false);
+    expect(renderBookingPrompt({ state: 'none' })).toContain('没有任何进行中');
+  });
   const renderer = new MemorySection();
   const baseCtx: { memory?: MemoryPromptView } = {};
   const section = {
@@ -252,6 +269,23 @@ describe('MemorySection', () => {
 
     expect(rendered).toContain('面试形式: 视频面试');
     expect(rendered).not.toContain('面试地址: ');
+  });
+
+  it('AI 预约只向主聊提供岗位公开流程，不把工单调度钟点或工作门店地址当候选人通知', () => {
+    const snapshot = bookingSnapshotOf(
+      { workOrderId: 1, brandName: '瑞幸', interviewTime: '2026-12-02 14:00' },
+      {
+        interviewMethod: 'AI面试',
+        storeAddress: '上海市某工作门店',
+        processRemark: '请于12月3日15:30前完成AI面试。',
+      },
+    );
+    const rendered = renderBookingPrompt(snapshot);
+    expect(rendered).toContain('登记时段仅用于调度');
+    expect(rendered).toContain('12月3日15:30前完成');
+    expect(rendered).not.toContain('2026-12-02 14:00');
+    expect(rendered).not.toContain('上海市某工作门店');
+    expect(visibleBookingWorkOrders(snapshot)[0].interviewTime).toBe('2026-12-02 14:00');
   });
 
   it('admits a numeric-string jobId into provenance, matching the rendered prompt', () => {

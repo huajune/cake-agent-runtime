@@ -338,7 +338,7 @@ describe('buildSendStoreLocationTool', () => {
       expect(result._fixedReply.includes('别走错')).toBe(booked && method === '线下面试');
       expect(result._fixedReply.includes('先报名约面')).toBe(!booked);
       if (method && method !== '线下面试') {
-        expect(result._fixedReply).toContain('这岗是' + method + '，不用到店面试');
+        expect(result._fixedReply).toContain('这岗本轮是' + method + '，本轮不用到店面试');
       }
       expect(mockMessageSenderService.sendMessage).toHaveBeenCalledTimes(1);
     },
@@ -362,23 +362,42 @@ describe('buildSendStoreLocationTool', () => {
           currentUserMessage: '想看看上班地址',
         },
       );
-      expect(result._fixedReply.includes('先报名约面')).toBe(jobId !== 100);
-      expect(result._fixedReply.includes('别走错')).toBe(jobId === 100);
+      if (jobId === 100) {
+        expect(result._fixedReply).toContain('别走错');
+      } else {
+        expect(result.errorType).toBe(TOOL_ERROR_TYPES.STORE_LOCATION_JOB_REFERENCE_MISMATCH);
+        expect(mockMessageSenderService.sendMessage).not.toHaveBeenCalled();
+        expect(mockSpongeService.fetchJobs).not.toHaveBeenCalled();
+      }
     },
   );
+
+  it('未点名时绑定唯一预约，明确点名其他门店时核验该店而非预约门店', async () => {
+    mockSpongeService.fetchJobs.mockResolvedValue({ jobs: [makeJob()] });
+    const blocked = await executeTool(
+      { jobId: 100, referenceText: '' },
+      { activeBookingJobIds: [200], currentUserMessage: '把定位发一下' },
+    );
+    expect(blocked.expectedJobId).toBe(200);
+    expect(mockMessageSenderService.sendMessage).not.toHaveBeenCalled();
+    const named = await executeTool(
+      { jobId: 100, referenceText: '青塔店' },
+      { activeBookingJobIds: [200], currentUserMessage: '我想先看青塔店的上班地址' },
+    );
+    expect(named).toMatchObject({ success: true, jobId: 100 });
+    expect(mockMessageSenderService.sendMessage).toHaveBeenCalledTimes(1);
+  });
 
   it('unresolved location action does not claim sent or call transport again', async () => {
     mockSpongeService.fetchJobs.mockResolvedValue({ jobs: [makeJob()] });
     const actions = {
-      executeMessage: jest
-        .fn()
-        .mockResolvedValue({
-          status: 'unknown',
-          actionId: 'action',
-          requestId: 'request',
-          localSync: 'complete',
-          dispatched: true,
-        }),
+      executeMessage: jest.fn().mockResolvedValue({
+        status: 'unknown',
+        actionId: 'action',
+        requestId: 'request',
+        localSync: 'complete',
+        dispatched: true,
+      }),
     };
     const tool = buildSendStoreLocationTool(
       mockSpongeService as never,
@@ -914,6 +933,51 @@ describe('buildSendStoreLocationTool', () => {
     expect(result.interviewAddress).toBeNull();
     expect(result._fixedReply).toContain('不需要到门店');
     expect(mockGeocodingService.searchCandidates).not.toHaveBeenCalled();
+    expect(mockMessageSenderService.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('本轮 AI 面试不发定位，公开流程保留条件性的线下复试与实际通知截止', async () => {
+    const remark = '先完成线上AI面试。通过后等通知安排店长线下复试，首轮截止以通知为准。';
+    mockSpongeService.fetchJobs.mockResolvedValue({
+      jobs: [
+        {
+          ...makeJob(),
+          interviewProcess: {
+            firstInterview: { firstInterviewWay: 'AI面试', firstInterviewDesc: remark },
+          },
+        },
+      ],
+    });
+    const result = await executeTool(
+      { jobId: 100, destination: 'interview' },
+      { activeBookingJobIds: [100], currentUserMessage: '我要到店面试吗' },
+    );
+    expect(result).toMatchObject({
+      locationNotRequired: true,
+      interviewAddress: null,
+      processRemark: expect.stringContaining('店长线下复试'),
+    });
+    expect(result._fixedReply).toBeUndefined();
+    expect(mockMessageSenderService.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('岗位结构化第二轮明确为线下时，定位回执须说明通过后才通知，不发面试定位', async () => {
+    mockSpongeService.fetchJobs.mockResolvedValue({
+      jobs: [
+        {
+          ...makeJob(),
+          interviewProcess: {
+            firstInterview: { firstInterviewWay: 'AI面试' },
+            secondInterview: { secondInterviewWay: '线下面试' },
+          },
+        },
+      ],
+    });
+    const result = await executeTool(
+      { jobId: 100, destination: 'interview' },
+      { activeBookingJobIds: [100], currentUserMessage: '面试地址呢' },
+    );
+    expect(result._fixedReply).toContain('本轮通过后再等通知参加线下面试');
     expect(mockMessageSenderService.sendMessage).not.toHaveBeenCalled();
   });
 

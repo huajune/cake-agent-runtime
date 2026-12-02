@@ -726,7 +726,7 @@ describe('排班周期确定性语义（badcase lm28v8e6 / 3osd8so0 / do36addf �
   it('N+M≠7：做一休一按循环班型换算周频，明示不是每周休 1 天', () => {
     const md = withWm({ perWeekWorkDays: 1, perWeekRestDays: 1 });
     expect(md).toContain('上1休1循环班型');
-    expect(md).toContain('平均每周出勤约 3 天');
+    expect(md).toContain('平均每周出勤约 3.5 天');
     expect(md).toContain('不是每周休 1 天');
   });
 
@@ -738,6 +738,25 @@ describe('排班周期确定性语义（badcase lm28v8e6 / 3osd8so0 / do36addf �
   it('周末休语义直出：周中出勤', () => {
     const md = withWm({ perWeekWorkDays: 5, perWeekRestDays: 2, weekMonthRestMode: '周末休' });
     expect(md).toContain('周末休（周末休息，周一至周五出勤）');
+  });
+
+  it('工时或出勤上限不能证明没有每周最低天数', () => {
+    expect(
+      withWm({
+        arrangementCycleType: '每月',
+        onWorkLimitType: '至少上岗',
+        onWorkTime: 80,
+        onWorkTimeUnit: '小时',
+      }),
+    ).toContain('天数未明确，以门店排班为准');
+    expect(
+      withWm({
+        arrangementCycleType: '每周',
+        onWorkLimitType: '至少上岗',
+        onWorkTime: 3,
+        onWorkTimeUnit: '天',
+      }),
+    ).not.toContain('天数未明确');
   });
 
   it('「至少 N 天」大于「每周出勤 M 天」时输出数据冲突提示', () => {

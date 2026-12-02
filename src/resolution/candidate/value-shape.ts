@@ -201,8 +201,10 @@ export function canonicalizeCandidateFieldValue(
   if (value === null || value === undefined) return null;
   const text = String(value).trim();
   if (!text) return null;
-  const compact = text.replace(/\s+/g, '').toLowerCase();
+  const compact = text.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
   switch (field) {
+    case 'phone':
+      return text.normalize('NFKC');
     case 'age': {
       const digits = compact.replace(/周?岁$/u, '');
       if (/^\d{1,2}$/.test(digits)) {

@@ -161,10 +161,9 @@ export function buildSaveImageDescriptionTool(
               !sheet.degraded && sheet.kind === 'job_posting'
                 ? fieldValues(sheet, 'brand')
                 : [description];
-            const brandCorpus = brandInputs.length > 0 ? brandInputs : [description];
             const resolutions = (
               await Promise.all(
-                brandCorpus.map((text) => brandResolution.resolve(text, 'image_description')),
+                brandInputs.map((text) => brandResolution.resolve(text, 'image_description')),
               )
             ).flat();
             if (resolutions.length > 0) {

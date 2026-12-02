@@ -29,6 +29,30 @@ describe('candidate identity attribution', () => {
     expect(evaluateBookingNameGate('兮兮', messages).decision).toBe('reject_collect');
   });
 
+  it.each(['我的名字是王丽', '真名就是王丽', '我真名是王丽'])(
+    '同名昵称后的本人声明 %s 可以确权',
+    (declaration) => {
+      expect(
+        isNameAuthoritative('王丽', [message('user', '我是王丽'), message('user', declaration)]),
+      ).toBe(true);
+    },
+  );
+
+  it('只有紧邻索取本人姓名的直接回答能为裸姓名确权', () => {
+    const greeting = message('user', '我是王丽');
+    const question = message('assistant', '请问你的真实姓名是？');
+    const name = message('user', '王丽\n[消息发送时间：2026-12-01 10:24:32]');
+    expect(evaluateBookingNameGate('王丽', [greeting, question, name]).decision).toBe('allow');
+    for (const messages of [
+      [greeting, message('assistant', '请问你朋友的真实姓名是？'), name],
+      [greeting, question, message('assistant', '还有其他问题吗？'), name],
+      [greeting, question, message('user', '[引用 小陈：王丽] 好的')],
+      [greeting, message('user', '他真名是王丽')],
+    ]) {
+      expect(evaluateBookingNameGate('王丽', messages).decision).toBe('reject_collect');
+    }
+  });
+
   it('候选人原文不存在的手机号被拒绝', () => {
     expect(
       evaluateBookingPhoneGate('18271421690', [message('user', '我还没发手机号')]).decision,
@@ -51,6 +75,32 @@ describe('candidate identity attribution', () => {
     it('模型自报的问句未出现在 assistant 历史时拒绝', () => {
       expect(
         isAssistantQuestionConfirmedInDialogue(question, '确认', [message('user', '确认')]),
+      ).toBe(false);
+    });
+
+    it.each([
+      ['我说了很多遍是的', '是的', true],
+      ['不是的', '是的', false],
+      ['[引用 李经理：是的] 我还要想想', '是的', false],
+      ['我说的确实是', '是', false],
+      ['这次要改，是的', '是的', false],
+      ['没问题', '没问题', true],
+    ] as const)('确认式引文绑定本人回答 %s', (text, answer, expected) => {
+      expect(
+        isAssistantQuestionConfirmedInDialogue(question, answer, [
+          message('assistant', question),
+          message('user', text),
+        ]),
+      ).toBe(expected);
+    });
+
+    it('同题重新核实仍待答复时不能用上一轮肯定过公证', () => {
+      expect(
+        isAssistantQuestionConfirmedInDialogue(question, '确认', [
+          message('assistant', question),
+          message('user', '确认'),
+          message('assistant', question),
+        ]),
       ).toBe(false);
     });
 

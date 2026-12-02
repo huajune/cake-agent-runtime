@@ -22,7 +22,12 @@
 
 import { detectAgeBoundary, type AgeScreeningSignal } from '@resolution/candidate/age';
 import { normalizeGenderValue } from '@resolution/candidate/gender';
+import { normalizeNumericText } from '@resolution/candidate/numeric-text';
 import { isAmbiguousHealthCertificateAnswer } from '@resolution/candidate/health-cert';
+import {
+  HEALTH_CERTIFICATE_LABELS,
+  normalizeHealthCertificateState,
+} from '@resolution/candidate/health-certificate-state';
 import {
   evaluateBookingNameGate,
   evaluateBookingPhoneGate,
@@ -34,6 +39,9 @@ import {
   isValidCandidateFieldShape,
 } from '@resolution/candidate/value-shape';
 import { numericFactFieldForTitle } from './contract-mapping';
+import { declarativeOptionSegments } from './option-matching';
+import { extractCandidateTexts } from '@resolution/signal/self-report';
+import { proposeHealthCertificate } from './adapters/health-certificate.adapter';
 import type { CandidateFactField, CandidateFactProducer } from '@resolution/candidate/types';
 import { verifyCitation } from '@resolution/notary/citation-verifier';
 import { isAssistantQuestionConfirmedInDialogue } from '@resolution/notary/dialogue-confirmation';
@@ -140,6 +148,7 @@ export type FieldValueOutcome =
    * 每一次都必须能单独查出来"谁在什么时候把什么改成了什么"。
    */
   | 'restated'
+  | 'reopened'
   /** 值合法但命中筛选条件，本岗不合格（先筛后收）。 */
   | 'disqualified'
   /** 公证不过，零入账。 */
@@ -148,6 +157,7 @@ export type FieldValueOutcome =
   | 'ignored';
 
 export const PROPOSAL_REJECTION_REASONS = {
+  willingnessNeedsConfirmation: 'willingness_needs_confirmation',
   sourceTextNotFound: 'source_text_not_found',
   valueNotInSourceText: 'value_not_in_source_text',
   invalidValueShape: 'invalid_value_shape',
@@ -236,13 +246,24 @@ export function applyFieldValueProposal(
       detail: `labelId ${field.labelId} 已办结，重写须走复述改格 / applyErrorList 重开 / 候选人显式改口`,
     };
   }
-  if (slot.state === 'disqualified') {
-    return {
-      form,
-      outcome: 'ignored',
-      reason: PROPOSAL_IGNORE_REASONS.slotDisqualified,
-      detail: `labelId ${field.labelId} 已判不合格，不再收资`,
-    };
+  const reopening = slot.state === 'disqualified';
+  if (reopening) {
+    const decision = willingnessCorrection(form, field, slot.value?.value, proposal, notaryContext);
+    if (decision === 'clarify') {
+      return reject(
+        form,
+        PROPOSAL_REJECTION_REASONS.willingnessNeedsConfirmation,
+        '候选人主动询问更改意愿，但尚未确认自己的决定',
+      );
+    }
+    if (decision === 'locked') {
+      return {
+        form,
+        outcome: 'ignored',
+        reason: PROPOSAL_IGNORE_REASONS.slotDisqualified,
+        detail: `labelId ${field.labelId} 已判不合格，不再收资`,
+      };
+    }
   }
 
   const identityKey = field.systemField;
@@ -388,6 +409,13 @@ export function applyFieldValueProposal(
   // ── ⑤ 先筛后收 ──
   const screening = screenValue(field, normalized.value, normalized.optionCodes, genderOf(form));
   if (screening) {
+    if (reopening)
+      return {
+        form,
+        outcome: 'ignored',
+        reason: PROPOSAL_IGNORE_REASONS.slotDisqualified,
+        detail: screening,
+      };
     return {
       form: withSlot(form, {
         labelId: field.labelId,
@@ -409,11 +437,72 @@ export function applyFieldValueProposal(
       // askCount 不清零：改口不是"系统没问到"，重开后仍受同槽熔断约束。
       askCount: slot.askCount,
     }),
-    outcome: wasFilled ? 'restated' : 'accepted',
-    detail: wasFilled
-      ? `labelId ${field.labelId} 候选人显式改口：「${slot.value?.value ?? ''}」→「${normalized.value}」`
-      : undefined,
+    outcome: reopening ? 'reopened' : wasFilled ? 'restated' : 'accepted',
+    detail:
+      wasFilled || reopening
+        ? `labelId ${field.labelId} 候选人显式改口：「${slot.value?.value ?? ''}」→「${normalized.value}」`
+        : undefined,
   };
+}
+
+/** 精确匹配字段契约的意愿标题，未知标题及工作经历等客观字段保持锁定。 */
+const REOPENABLE_WORK_TITLES = new Set([
+  '工作内容接受度',
+  '是否接受工作内容',
+  '通勤接受度',
+  '是否接受通勤',
+  '是否接受排班',
+  '是否接受住宿',
+  '是否接受一定范围内门店调度',
+  '排班接受度',
+  '周末两天是否在岗',
+  '每天可工作时间段',
+  '要求做到年后',
+]);
+
+/** 只开放契约中的意愿选项，旧证件状态、身份四槽及其他客观字段不受更正影响。 */
+function willingnessCorrection(
+  form: BookingCollectionForm,
+  field: ContractFieldDef,
+  previous: string | undefined,
+  proposal: FieldValueProposal,
+  notary: FieldValueNotaryContext,
+): 'locked' | 'clarify' | 'proceed' {
+  if (
+    form.workOrderId ||
+    form.escalatedReason ||
+    !proposal.restatement ||
+    proposal.agentQuestionQuote ||
+    field.systemField ||
+    (field.fieldType !== 'SINGLE_OPTION' && field.fieldType !== 'MULTIPLE_OPTION')
+  )
+    return 'locked';
+  const latest = extractCandidateTexts(notary.messages.slice(-1)).at(-1);
+  if (!latest || !verifyCitation({ quote: proposal.sourceText }, [latest]).verified)
+    return 'locked';
+  const statement = declarativeOptionSegments(latest).find(
+    (segment) => verifyCitation({ quote: proposal.sourceText }, [segment]).verified,
+  );
+  const isHealthWillingness =
+    adapterFor(field) === proposeHealthCertificate &&
+    normalizeHealthCertificateState(previous) ===
+      HEALTH_CERTIFICATE_LABELS.rejects_local_application &&
+    normalizeHealthCertificateState(proposal.value) ===
+      HEALTH_CERTIFICATE_LABELS.accepts_local_application;
+  const accepted = field.acceptedOptions.filter((option) =>
+    proposal.optionCodes?.includes(option.optionCode),
+  );
+  const isWorkWillingness =
+    REOPENABLE_WORK_TITLES.has(field.labelTitle.trim()) &&
+    (field.acceptedOptions.some((option) => option.optionLabel === proposal.value) ||
+      (accepted.length > 1 &&
+        accepted.length === proposal.optionCodes?.length &&
+        accepted.every((option) => latest.includes(option.optionLabel))));
+  if (!isHealthWillingness && !isWorkWillingness) return 'locked';
+  if (!statement) return 'clarify';
+  if (isWorkWillingness && ['不', '没'].some((negation) => statement.includes(negation)))
+    return 'locked';
+  return adapterDerivesProposalValue(field, proposal, statement, null) ? 'proceed' : 'locked';
 }
 
 /**
@@ -1009,8 +1098,10 @@ function parseRecoverableEscalation(
 /** 身份槽位的值本体是否逐字落在原话内（手机号忽略非数字字符）。 */
 function valueContainedInSource(key: IdentitySlotKey, value: string, sourceText: string): boolean {
   if (key === 'phone') {
-    const digits = value.replace(/\D/gu, '');
-    return digits.length > 0 && sourceText.replace(/\D/gu, '').includes(digits);
+    const digits = normalizeNumericText(value).replace(/\D/gu, '');
+    return (
+      digits.length > 0 && normalizeNumericText(sourceText).replace(/\D/gu, '').includes(digits)
+    );
   }
   return normalizedIncludes(sourceText, value);
 }
@@ -1048,6 +1139,13 @@ function findDeterministicConflict(
   if (proposal.producer !== 'model') return null;
   const candidateText = bareAnswerForConflictCheck(field, sourceText);
   if (!candidateText) return null;
+  if (
+    !proposal.agentQuestionQuote &&
+    (REOPENABLE_WORK_TITLES.has(field.labelTitle.trim()) ||
+      adapterFor(field) === proposeHealthCertificate) &&
+    declarativeOptionSegments(candidateText).length === 0
+  )
+    return '候选人仅询问该意愿选项，尚未作答；请只核实这一栏，保留其余已填信息';
   if (field.labelTitle.includes('健康证') && isAmbiguousHealthCertificateAnswer(candidateText)) {
     return '候选人原话缺少“有/无”，无法唯一确定本地健康证状态；不得替候选人补字';
   }

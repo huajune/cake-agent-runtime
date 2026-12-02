@@ -4,7 +4,9 @@ import {
   extractDialogueTurns,
   isAffirmativeAnswer,
   normalizeShortAnswer,
+  stripQuoteBlocks,
 } from '@resolution/signal/dialogue';
+import { stripTimeContext } from '@resolution/signal/markers';
 
 /**
  * geocode.address 的出处判定（纯函数，shadow 观测）。
@@ -133,14 +135,27 @@ function textAttestsAddress(text: string, keys: readonly string[], core: string)
 }
 
 /** 「助手带求证语气提到该地点 + 候选人紧接着肯定答复」。 */
-function isConfirmedByCandidate(keys: readonly string[], messages: readonly unknown[]): boolean {
+export function isConfirmedByCandidate(
+  keys: readonly string[],
+  messages: readonly unknown[],
+  latestOnly = false,
+): boolean {
   const turns = extractDialogueTurns(messages);
-  for (let i = 0; i < turns.length; i += 1) {
-    const turn = turns[i];
-    if (turn.role !== 'assistant' || !QUESTION_TONE_PATTERN.test(turn.text)) continue;
-    if (!keys.some((key) => normalizedIncludes(turn.text, key))) continue;
-    const answer = turns.slice(i + 1).find((next) => next.role === 'user');
-    if (answer && isAffirmativeAnswer(normalizeShortAnswer(answer.text))) return true;
+  for (let i = turns.length - 2; i >= 0; i -= 1) {
+    const question = turns[i];
+    const answer = turns[i + 1];
+    if (
+      question.role === 'assistant' &&
+      answer.role === 'user' &&
+      QUESTION_TONE_PATTERN.test(question.text) &&
+      !question.text.includes('还是') &&
+      keys.some(
+        (key) => key.length >= MIN_MATCH_LENGTH && normalizedIncludes(question.text, key),
+      ) &&
+      isAffirmativeAnswer(normalizeShortAnswer(stripQuoteBlocks(stripTimeContext(answer.text))))
+    )
+      return true;
+    if (latestOnly) break;
   }
   return false;
 }

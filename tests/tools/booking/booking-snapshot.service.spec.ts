@@ -181,6 +181,41 @@ describe('BookingSnapshotService', () => {
     );
   });
 
+  it('近 30 天面试或上岗成功的本人记录从原列表派生，缓存命中重新核验归属和截止边界', async () => {
+    const old = '2026-08-01 10:00';
+    const fresh = '2026-09-21 10:00';
+    const edge = '2026-08-23 10:00';
+    sponge.fetchSignupWorkOrders.mockResolvedValue({
+      candidateName: '张三',
+      workOrders: [
+        supplierOrder,
+        { workOrderId: 1, currentStatus: '面试成功', interviewPassTime: edge, signUpTime: old },
+        { workOrderId: 2, currentStatus: '上岗成功', signUpTime: fresh },
+        { workOrderId: 3, currentStatus: '面试成功', signUpTime: old },
+        { workOrderId: 4, currentStatus: '面试成功', interviewPassTime: '2026-09-25 12:00' },
+        { workOrderId: 5, currentStatus: '面试失败', signUpTime: fresh },
+        { workOrderId: 6, currentStatus: '面试成功', candidateName: '李四', signUpTime: fresh },
+        { workOrderId: 7, currentStatus: '上岗成功' },
+      ],
+    });
+    const svc = service();
+    const initial = await svc.load(baseInput);
+    if (initial.status !== 'ok') throw Error('expected snapshot');
+    expect(initial.entries.map((entry) => entry.workOrderId)).toEqual([supplierOrder.workOrderId]);
+    expect(initial.recentPostInterviewEntries?.map((entry) => entry.workOrderId)).toEqual([1, 2]);
+    redis.get.mockResolvedValue(initial);
+    const next = await svc.load({ ...baseInput, now: NOW + 60000 });
+    expect(next).toMatchObject({
+      fromCache: true,
+      recentPostInterviewEntries: [{ workOrderId: 2 }],
+    });
+    const other = await svc.load({ ...baseInput, knownCandidateNames: ['李四'] });
+    expect(other).toMatchObject({ recentPostInterviewEntries: [{ workOrderId: 6 }] });
+    const unknown = await svc.load({ ...baseInput, knownCandidateNames: [] });
+    expect(unknown).toMatchObject({ recentPostInterviewEntries: [] });
+    expect(sponge.fetchSignupWorkOrders).toHaveBeenCalledTimes(1);
+  });
+
   it('候选人预约快照只读取当前组织的缓存', async () => {
     const cache = new Map<string, unknown>();
     redis.get.mockImplementation(async (key: string) => cache.get(key) ?? null);

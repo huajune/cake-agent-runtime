@@ -19,10 +19,29 @@ describe('business rule manual assembly', () => {
     // Original migration baseline: 12090e6f (55,988 bytes; hash recorded in prompt-rule-ledger).
     // 2026-11-04 user-approved SW-02 change separates insuranceFundList / haveInsurance /
     // socialSecurityList. Behavioral coverage: insurance-fields.render + welfare-facts tests.
-    expect(Buffer.byteLength(text)).toBe(56794);
-    expect(createHash('sha256').update(text).digest('hex')).toBe(
-      'fd8b1e8764e4a6d6e3221192ec748956781cd856f2a58ea4580c0a77d7a81f38',
+    expect(text).toContain('候选人分条补充社会身份时');
+    expect(text).toContain('候选人与真人经理或助手已明确同一家门店时');
+    expect(text).not.toContain('可带这个城市向候选人求证');
+    expect(text).toContain(
+      '只有昵称、运营备注或群名里的地名时，问“你想在哪个城市、哪个区找工作呀？”',
     );
+    expect(text).toContain('不能把原登记时段说成门店线下面试');
+    expect(text).toContain('不能把工作门店或首轮地址当作复试地点');
+    expect(text).toContain('只给门店简称且城市和品牌都未确认时，先问品牌和城市');
+    expect(text).toContain('只转述本岗位流程或真实通知明确给出的 AI 面试截止时间');
+    expect(text).toContain('客观条件筛退后沿用本岗结论');
+    expect(text).toContain('岗位只给月出勤时按月说明；没有明确每周天数时说明以门店排班为准');
+    expect(text).toContain('工具标注门店统筹轮班时，候选人须能配合各班次');
+    expect(text).toContain('招聘图标题未命中品牌目录时，按工具提供的截图关键词');
+    expect(Buffer.byteLength(text)).toBe(58958);
+    expect(createHash('sha256').update(text).digest('hex')).toBe(
+      '203182a5afe15a353882eb4a44d4dec65f175e288b43954f0c67b154af93dd71',
+    );
+    expect(text).toContain('只按实际查到的城市、岗位和工种回答');
+    expect(text).toContain('不得断言品牌只在某城招聘或其他城市未开店');
+    expect(text).toContain('禁止编造微信号或让候选人另加其他个人微信');
+    expect(text).toContain('完成培训后公司会发补贴给他，不用交费');
+    expect(text).toContain('金额、耗时和发放条件以该岗位原文为准');
     expect(text).not.toContain('{{rule:');
     expect(text).not.toContain('<!--');
   });

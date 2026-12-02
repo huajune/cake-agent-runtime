@@ -154,14 +154,51 @@ describe('resolveBrands - 微信昵称（contact_name，§14.1）', () => {
     ]);
   });
 
-  it('标准名词头式短别名在昵称轨仍算品牌信号（盒马→盒马鲜生、瑞幸→瑞幸咖啡）', () => {
+  it('两字独立昵称不锁品牌，同一简称作为候选人求职原话仍走目录显式别名', () => {
     const withPrefixAlias: BrandItem[] = [
       ...catalog,
       { id: 10998, name: '盒马鲜生', aliases: ['盒马'] },
     ];
-    // 2 字别名本就只走整词等值匹配（不做子串包含），昵称恰为该词时是真实品牌信号
-    expect(names(resolveBrands('盒马', 'contact_name', withPrefixAlias))).toEqual(['盒马鲜生']);
-    expect(names(resolveBrands('瑞幸', 'contact_name', withPrefixAlias))).toEqual(['瑞幸咖啡']);
+    expect(resolveBrands('盒马', 'contact_name', withPrefixAlias)).toEqual([]);
+    expect(resolveBrands('瑞幸', 'contact_name', withPrefixAlias)).toEqual([]);
+    expect(names(resolveBrands('想看盒马', 'user_text', withPrefixAlias))).toEqual(['盒马鲜生']);
+    expect(names(resolveBrands('想看瑞幸', 'user_text', withPrefixAlias))).toEqual(['瑞幸咖啡']);
+  });
+
+  it('可可、得闲饮茶佛山及自介只表述昵称，另行求职点名或业务备注可确权', () => {
+    const data = [
+      ...catalog,
+      { name: '可可牛', aliases: ['可可'] },
+      { name: '得闲饮茶', aliases: [] },
+    ];
+    for (const name of ['可可', '得闲饮茶佛山']) {
+      expect(resolveBrands(name, 'contact_name', data)).toEqual([]);
+      expect(resolveBrands(name, 'user_text', data, name)).toEqual([]);
+      expect(resolveBrands('你好，我是' + name, 'user_text', data)).toEqual([]);
+      expect(resolveBrands('我是 ' + name, 'user_text', data)).toEqual([]);
+    }
+    expect(names(resolveBrands('你好，我是得闲饮茶佛山，想看看肯德基', 'user_text', data))).toEqual(
+      ['肯德基'],
+    );
+    expect(names(resolveBrands('我想看得闲饮茶的岗位', 'user_text', data, '得闲饮茶佛山'))).toEqual(
+      ['得闲饮茶'],
+    );
+  });
+
+  it('真实目录简称与明确品牌仍可查询', () => {
+    const data = [
+      { name: '肯德基', aliases: ['KFC'] },
+      { name: 'M Stand', aliases: [] },
+      { name: '成都你六姐', aliases: ['你六姐', '六姐'] },
+      { name: '奥乐齐', aliases: [] },
+      { name: '必胜客', aliases: ['必胜'] },
+      { name: '星巴克', aliases: ['星巴'] },
+    ];
+    for (const item of data) {
+      for (const term of [item.name, ...item.aliases]) {
+        expect(names(resolveBrands(term, 'user_text', data))).toEqual([item.name]);
+      }
+    }
   });
 
   it('"肯德基-上海" 微信昵称产生高置信品牌', () => {

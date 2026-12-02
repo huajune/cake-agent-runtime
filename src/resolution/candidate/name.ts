@@ -170,7 +170,10 @@ export function parseName(text: string): CandidateParseResult<string> | null {
   const cleaned = stripTimeContext(text);
   const structured = STRUCTURED_NAME_REGEX.exec(cleaned);
   const inlineStructured = /(?:姓名|名字)\s*[：:\s]\s*([^\s。，,！!？?\n]+)/u.exec(cleaned);
-  const declared = /我叫\s*([^\s。，,！!？?\n]+)/u.exec(cleaned);
+  const declared =
+    /(?:我叫|(?:^|[\n，,。])\s*(?:我(?:的)?(?:真名|真实姓名|名字|姓名)是|真名(?:就)?是))\s*([^\s。，,！!？?\n]+)/u.exec(
+      cleaned,
+    );
   const match = [structured, inlineStructured, declared].find((item) =>
     isStrictRealChineseName(item?.[1]?.trim()),
   );
