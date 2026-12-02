@@ -97,7 +97,6 @@ export function buildNoMatchScript(ctx: NoMatchQueryContext): NoMatchScript {
   const city = joinWithCommaAndOr(ctx.cityLabels);
 
   // 承接句：候选人提了什么就接什么
-  const subject = store ? `${store}这家` : brand;
   // 距离锚定的查询只覆盖以候选人坐标为圆心的 maxKm 圆，不能口播成"整个城市没有"。
   // badcase 4c94j4f7：10km 圆内 0 结果被说成"必胜客在北京这边没岗"，15 分钟后换个
   // 锚点就查出 8.7km 的门店，候选人当场质疑。半径必须进候选人可见文案。
@@ -109,8 +108,7 @@ export function buildNoMatchScript(ctx: NoMatchQueryContext): NoMatchScript {
         : city
           ? `${city}这边`
           : '附近';
-  const scope =
-    store && ctx.maxKm == null ? subject : subject ? `${subject}在${placePhrase}` : placePhrase;
+  const scope = store ? `${store}这家` : brand ? `${brand}在${placePhrase}` : placePhrase;
   const scheduleExcluded = ctx.scheduleExcludedCount ?? 0;
   const intro =
     scheduleExcluded > 0 && ctx.scheduleConstraintLabel
@@ -119,19 +117,19 @@ export function buildNoMatchScript(ctx: NoMatchQueryContext): NoMatchScript {
       : `${scope}目前暂无合适空缺`;
 
   // 真无岗只做库存等待，不用拉群替代岗位供给。
-  const closing = ctx.maxKm != null ? '。你愿意把距离稍微放宽一点吗？' : '。';
+  const closing = !store && ctx.maxKm != null ? '。你愿意把距离稍微放宽一点吗？' : '。';
 
   return {
     querySummary,
     candidateMessage: `${intro}${closing}`,
     nextAction: 'wait_for_inventory',
     forbiddenActions: [
-      ...(ctx.maxKm != null
+      ...(!store && ctx.maxKm != null
         ? [
             `如果这是候选人明确的距离限制，须先征得同意再扩大半径。本轮只查了候选人坐标附近 ${ctx.maxKm} 公里内，不得把它说成"整个城市/这个区都没有岗位"——范围外可能仍有该品牌门店`,
           ]
         : []),
-      '没有安排通知时，不承诺以后有岗位会主动联系；只在本轮设了查询半径时询问是否愿意放宽距离。',
+      '没有安排通知时，不承诺以后有岗位会主动联系；只在按半径找附近岗位时询问是否愿意放宽距离。点名门店只答该店。',
       '不得反问"换品牌 / 换城市 / 别的区域看看吗"',
       '不得跨品牌推荐（候选人提了 X 品牌，不能默默推 Y 品牌）',
       '不得说"这家可能关了 / 应该是搬了 / 估计招满了"等门店运营状态推测',

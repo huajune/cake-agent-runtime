@@ -56,6 +56,12 @@ describe('buildNoMatchScript', () => {
       expect(s.candidateMessage).not.toContain('汉堡王在');
     });
 
+    it('点名门店即使带默认半径也只说明该店空缺', () => {
+      const result = buildNoMatchScript({ storeLabels: ['徐家汇店'], maxKm: 10 });
+      expect(result.candidateMessage).toBe('徐家汇店这家目前暂无合适空缺。');
+      expect(result.querySummary).toContain('10km');
+    });
+
     it('states the queried place without a redundant subject when no brand/store', () => {
       const s = buildNoMatchScript({ cityLabels: ['上海'] });
       expect(s.candidateMessage).toBe('上海这边目前暂无合适空缺。');
