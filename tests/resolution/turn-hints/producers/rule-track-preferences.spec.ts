@@ -226,6 +226,12 @@ describe('extractScheduleConstraintStructured', () => {
     expect(extractScheduleConstraintStructured('工作日不能上班')).toMatchObject({
       onlyWeekends: true,
     });
+    expect(
+      extractScheduleConstraintStructured('工作日晚上不能上班，白天可以')?.onlyWeekends,
+    ).toBeUndefined();
+    expect(
+      extractScheduleConstraintStructured('工作日下午没空，上午可以')?.onlyWeekends,
+    ).toBeUndefined();
   });
 
   it('returns null when no structured constraint is present（不产出全 null 的空壳）', () => {

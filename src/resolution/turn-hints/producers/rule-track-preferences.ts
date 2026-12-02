@@ -218,7 +218,7 @@ export function hasDeclarativeClause(message: string): boolean {
 }
 
 const WEEKDAY_EXCLUSION =
-  /(?:工作日|周一(?:到|至|-|—|~|～)周五)[^，。！？；;\n]{0,6}(?:不能|没法|没办法|没空|上不了|不行|不上班|做不了|干不了|不能上)/u;
+  /(?:工作日|周一(?:到|至|-|—|~|～)周五)(?:全天|白天和晚上)?(?:一般|基本|平时)?(?:都|也)?(?:不能|没法|没办法|没空|上不了|不行|不上班|做不了|干不了|不能上)/u;
 
 function exclusiveWeekendClause(clause: string, trailing: string): boolean {
   if (isInquiryClause(clause, trailing)) return false;
