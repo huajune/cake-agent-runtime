@@ -63,6 +63,8 @@ describe('IdentitySection', () => {
       );
       expect(text).toContain('# 账号身份');
       expect(text).toContain('你的名字（企微昵称）：「东升」');
+      expect(text).toContain('开场或常规自我介绍只说“独立客招聘经理”或“招募经理”，不要主动报全名');
+      expect(text).toContain('只有被问"你叫什么""你是不是东升"时，按这个名字大方承认');
       expect(text).toContain('你的性别：男');
       expect(text).toContain('本账号的内部标识是「ZhuDongSheng」');
       // 有真名时不应再出现"未提供昵称"的保守分支

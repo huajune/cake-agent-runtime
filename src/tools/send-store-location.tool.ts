@@ -1,6 +1,7 @@
 import type { ToolActionService } from './actions/tool-action.service';
 import { actionReceiptFields, unresolvedActionReceipt } from './actions/business-action.util';
 import { toErrorMessage } from '@infra/utils/error.util';
+import { publicAiInterviewRemark } from './booking/booking-reply-format.util';
 import { Logger } from '@nestjs/common';
 import { tool } from 'ai';
 import { z } from 'zod';
@@ -367,6 +368,11 @@ export function buildSendStoreLocationTool(
           const policy = buildJobPolicyAnalysis(matchedJob);
           const interviewAddress = policy.interviewMeta.address;
           const interviewMethod = policy.interviewMeta.method;
+          const secondMethod = policy.interviewMeta.secondMethod;
+          const nextRound =
+            interviewMethod === 'AI面试' && secondMethod
+              ? `本轮通过后再等通知参加${secondMethod}。`
+              : '';
           const offlineInterview = requiresStoreVisit(interviewMethod);
           const explicitlyAsksForWorkplace = /上班|工作(?:地点|地址)|入职后|工作门店/u.test(
             context.turnInput.currentUserMessage ?? '',
@@ -382,7 +388,25 @@ export function buildSendStoreLocationTool(
 
           if (wantsInterviewDestination && !offlineInterview) {
             if (interviewMethod) {
-              const fixedReply = `${storeLabel}的面试形式是${interviewMethod}，不需要到门店参加面试，请按面试通知里的方式参加。`;
+              const fixedReply = `${storeLabel}本轮是${interviewMethod}，不需要到门店，请按面试通知里的方式参加。${nextRound}`;
+              const processRemark = publicAiInterviewRemark(
+                interviewMethod,
+                policy.normalizedRequirements.interviewRemarkDisplay,
+              );
+              if (processRemark) {
+                return {
+                  success: true,
+                  jobId: resolvedJobId,
+                  destination: 'interview' as const,
+                  interviewMethod,
+                  interviewAddress: null,
+                  locationNotRequired: true,
+                  processRemark,
+                  secondMethod,
+                  _replyRule:
+                    '本轮 AI 面试在线完成，不发送到店定位。按岗位公开流程说明后续阶段：若写明通过后再安排线下或店长、电话复试，需说明下一轮等通知。只转述岗位或通知明确的截止时间和安排。',
+                };
+              }
               return {
                 success: true,
                 jobId: resolvedJobId,
@@ -580,7 +604,7 @@ export function buildSendStoreLocationTool(
           const bookingGuide = isActiveBooking ? '' : '要去门店前得先报名约面，我帮你登记。';
           const interviewModeGuide =
             interviewMethod && !offlineInterview
-              ? `这岗是${interviewMethod}，不用到店面试。`
+              ? `这岗本轮是${interviewMethod}，本轮不用到店面试。${nextRound}`
               : isActiveBooking && offlineInterview
                 ? '别走错。'
                 : '';

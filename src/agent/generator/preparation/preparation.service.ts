@@ -17,6 +17,7 @@ import { resolveTurnContext } from './turn-context-resolver';
 import { ToolRuntimeBuilderService } from './tool-context.builder';
 import { AgentTracerService } from '@observability/agent-tracer.service';
 import { getConfirmationClosureRejection } from '@tools/skip-reply.tool';
+import { getSessionSummaryEnd } from '@resolution/signal/corpus';
 
 /**
  * Working Memory（CoALA 语义）：prepare() 返回的单轮工作台，不是持久化记忆层。
@@ -96,6 +97,10 @@ export class PreparationService {
           callerKind: params.callerKind,
           memoryWindow: sources.memory.shortTerm.messageWindow,
           passedMessages: input.truncatedMessages,
+          previousSessionEnd: getSessionSummaryEnd(
+            params.sessionId,
+            sources.memory.longTerm.recentSessionSummary,
+          ),
           enableVision: options?.enableVision ?? false,
           imageUrls: params.imageUrls,
           imageMessageIds: params.imageMessageIds,

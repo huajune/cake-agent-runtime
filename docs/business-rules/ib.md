@@ -84,6 +84,10 @@
 
 ## IB-06 面试形式与AI完成时限
 
+2026-12-01 WP7（`zhgjj611`、`83awm4fl`、`p9ledrh8`）：AI 首轮与岗位明确的后续复试按阶段说明，已面完则等结果。截止时间只转述岗位或真实通知明确给出的时限，主聊不展示工单登记钟点，也不据此建议最迟完成时间。
+
+通知写“明天”时，按通知发出当日的上海日期换算。岗位原文写“报名次日”时，可依据该工单报名完成时间换算。只有工单登记时段或相对时限缺少参照日期时，提醒按原通知入口完成，省略未经确认的日期和钟点。提前意向确认仍询问是否打算参加。明确说明首轮无需到店、通过后等通知再去门店复试时可直接发送；首轮到店或导航指示仍由输出守卫拦截。
+
 按工具区分AI、电话、视频和线下，线上不可跳过或改到店。AI收到真实通知后可在规定时限内自主完成；线下、电话、视频仍按约定时间。
 
 - 状态：现行基线
@@ -97,6 +101,9 @@
 - 验证：`tests/sponge/interview-method.spec.ts`
 - 验证：`tests/tools/tool/send-store-location.tool.spec.ts`
 - 验证：`tests/agent/guardrail/output/rules/hard-rules.service.spec.ts`
+- 落点：`src/agent/reengagement/ai-interview-deadline.ts#hasAttestedAiDeadline`
+- 验证：`tests/agent/reengagement/ai-interview-deadline.spec.ts`
+- 验证：`tests/agent/reengagement/reengagement.agent.spec.ts`
 - 落点：`src/agent/generator/context/sections/semantic/memory.section.ts#BOOKING_CONTEXT_SHARED_RULES`
 - 验证：`tests/agent/generator/context/sections/memory.section.spec.ts`
 
@@ -213,6 +220,8 @@
 
 ## IB-13 复聊提醒与回访
 
+2026-12-01 WP7（`83awm4fl`、`9glgjegv`）：报名后本人或真人经理明确完成本工单的 AI 面试时停止提醒，运营可在复聊详情查看该原因。群收口和礼貌道别仍可按工单提醒。
+
 复聊使用独立链路：按实际工单、真人来源和候选人诉求判断是否提醒或停止。仅到店面试适用聊天约定时间不一致闸；AI完成截止不当成改约时间。
 
 报名前复聊的带外工单停发仅依据本人名下工单。同手机号下明确不同名的同行人工单不能让本人停发；姓名缺失时保留未知，沿用既有降级与 booked 终态保护，不改变各读者时间窗口。
@@ -225,6 +234,7 @@
 - 落点：`src/tools/booking/booking-snapshot.util.ts#isWorkOrderOwnedByCandidate`
 - 落点：`src/agent/reengagement/follow-up.processor.ts#process`
 - 验证：`tests/agent/reengagement/reengagement.agent.spec.ts`
+- 验证：`tests/web/reengagement-decision-reason-labels.spec.ts`
 - 验证：`tests/agent/reengagement/scenario-registry.spec.ts`
 - 验证：`tests/biz/candidate-progress/candidate-progress.service.spec.ts`
 - 验证：`tests/agent/reengagement/follow-up.processor.spec.ts`
@@ -235,10 +245,11 @@
 
 ## 未决与冲突
 
-- AI 面试提醒目前仍使用工单钟点；是否改用通知截止时间，历史台账 RE8 明确待裁定。本次不改变提醒文案或调度。
 - 换店是否自动取消旧单属于新业务行为；当前按取消工具契约执行，不由重构推导为自动取消。
 
 ## 变更记录
+
+- 2026-12-01 WP7 在 IB-06、IB-13 区分首轮与后续面试，按本工单的真实完成证据停发提醒。
 
 - 2026-11-12：六阶段改造对账的虚构数据复现显示，同手机号下同行人工单会让本人报名前复聊误停。fresh / cached 进度读取复用现有姓名归属校验，并补齐已有会话手机号时的档案姓名读取；只修复身份边界，保留七套窗口。生产影响仍须按停发当时的证据核定，不以复现结果冒充影响人数或已部署结论。
 

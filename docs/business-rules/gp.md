@@ -4,7 +4,7 @@
 
 ## GP-01 在招结论先查询
 
-询问某品牌、城市或用工形式是否有岗时，条件足够就查询，条件不足先补齐；查询前不保证有岗。“成都你六姐”按候选人的求职城市查询，品牌名里的“成都”不能用来确定求职城市。
+询问某品牌、城市或用工形式是否有岗时，条件足够就查询，条件不足先补齐；查询前不保证有岗。“成都你六姐”按候选人的求职城市查询，品牌名里的“成都”不能用来确定求职城市。一次查询只支持其实际覆盖的城市和返回的工种。
 
 - 状态：已裁定
 - 来源：2026-11-10 用户确认南京、苏州也在招，要求取消“成都你六姐”的城市限制。品牌消歧由策略库 R8 提供，查岗沿用 GP-01。
@@ -12,9 +12,15 @@
 - 落点：`src/tools/duliday-job-list.tool.ts#buildJobListTool`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#job_query_claim_without_query`
 - 落点：`src/agent/guardrail/output/rules/job-fact-reconciliation.rule.ts#detectJobQueryClaimWithoutQuery`
+- 落点：`src/resolution/signal/corpus.ts#resolveCurrentSessionDialogue`
+- 验证：`tests/agent/generator/preparation/turn-context-resolver.spec.ts`
+- 验证：`tests/agent/generator/preparation/preparation.service.spec.ts`
+- 验证：`tests/agent/reply-repair/reply-repair-context.provider.spec.ts`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/job-list/candidate-card.util.spec.ts`
 - 验证：`tests/agent/guardrail/output/rules/job-fact-reconciliation.rule.spec.ts`
+
+跨城断言、未查到的文员/配送工种以及有城市证据的正例，收录在 [只读回归用例](../../tests/fixtures/conversation-provenance/batch.json)。按执行时的工具结果评审。
 
 R8 的配置变更见[定向迁移](../../supabase/migrations/20261110080000_remove_liujie_city_limit.sql)。[真实对话回归用例](../../tests/fixtures/liujie-city/batch.json)覆盖南京、苏州和仅提供品牌名的询问，在招结论以当次工具结果为准。
 
@@ -103,11 +109,13 @@ R8 的配置变更见[定向迁移](../../supabase/migrations/20261110080000_rem
 
 ## GP-08 无其他岗位时承接与收口
 
-候选人反复拒绝唯一选项时，了解新的工种、区域或用工形式后查替代；确实无匹配且不愿调整时一次性收口，不反复施压或承诺未安排的通知。
+候选人反复拒绝唯一选项时，了解新的工种、区域或用工形式后查替代；确实无匹配且不愿调整时一次性收口，不反复施压或承诺未安排的通知。按实际查询范围说明目前暂无合适空缺。点名门店时只说明该店空缺。按半径找岗且候选人明确限定通勤距离时，先询问是否愿意稍微放宽，待同意后再扩大范围，岗位在招但排班不合时说明具体差异。
 
 - 状态：现行基线
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/generator/context/sections/procedural/rules/gp.md#GP-08`
+- 落点：`src/tools/job-list/no-match-script.util.ts#buildNoMatchScript`
+- 验证：`tests/tools/job-list/no-match-script.util.spec.ts`
 - 落点：`src/tools/duliday-job-list.tool.ts#buildJobListTool`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/job-list/candidate-card.util.spec.ts`
@@ -161,9 +169,11 @@ R8 的配置变更见[定向迁移](../../supabase/migrations/20261110080000_rem
 
 ## 变更记录
 
+- 2026-12-01：d2s5uscp、3tpvxd4t 对应 GP-08 的无岗收口。按查询范围说明暂无合适空缺，点名门店仅答该店。
 - 2026-12-01 WP4 将 GP-10 自动邀群与本次预约门店城市绑定。
 
 - 2026-11-11：城市规则真实回归发现同店多岗位被误计为多家门店；修正摘要门店计数和最近三家展示，保留完整岗位列表，沿用 GP-02。
 - 2026-11-10：取消 R8 的品牌开城限制，移除默认查上海及外地未开店话术。R8 仅保留品牌名消歧。
 - 2026-11-06：线上脱敏样本 `b11c19663c81648f` 把邀请卡片成功说成已入群。统一工具描述和步骤末尾成功提示，覆盖普通邀群、报名后的复合回执、直接入群及未知结果；保持现有渠道契约，不等待普通回复的自发回调。
+- 2026-12-01：按 1nvsiyn5、83qsmz7h、mhsy1xum 限定招聘范围与工种的证据来源。
 - 2026-10-23：首次按主题建立口径、执行落点与验证关联；机械拆分手册，保持文案与顺序；不新增业务裁定。

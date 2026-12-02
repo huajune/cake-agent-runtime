@@ -5,6 +5,7 @@ import {
   visibleBookingWorkOrders,
 } from '@agent/generator/context/sections/semantic/memory.section';
 import { CallerKind } from '@enums/agent.enum';
+import { formatLocalDateTime } from '@infra/utils/date.util';
 
 describe('BookingContextLoaderService', () => {
   const longTerm = { getActiveBookings: jest.fn() };
@@ -105,6 +106,97 @@ describe('BookingContextLoaderService', () => {
   });
 
   describe('load（快照优先）', () => {
+    it('面后记录为独立只读块：即使与指针重复，也不加载该岗位的面试动作', async () => {
+      const entry = { workOrderId: 88, brandName: '肯德基', projectName: '城南店' };
+      snapshot.load.mockResolvedValue({
+        status: 'ok',
+        entries: [],
+        recentPostInterviewEntries: [entry, entry],
+      });
+      longTerm.getActiveBookings.mockResolvedValue([
+        { work_order_id: 88, linked_at: new Date().toISOString() },
+      ]);
+      const result = await service.load(
+        memoryWithPhone({ name: '张三' }),
+        params,
+        '试工能换一天吗？',
+      );
+      expect(renderBookingPrompt(result)).toContain('肯德基 · 城南店');
+      expect(renderBookingPrompt(result)).not.toContain('[当前预约信息]');
+      expect(visibleBookingWorkOrders(result)).toEqual([]);
+      expect(result).toEqual({ state: 'none', recentPostInterviewEntries: [entry] });
+      expect(sponge.getCachedWorkOrderById).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      'AI流程是怎样的',
+      '什么时候截止',
+      '我已经完成了',
+      '链接从哪里找',
+      '预约成功了吗',
+      '试工要改期',
+    ])('问题「%s」加载本岗位公开流程', async (message) => {
+      snapshot.load.mockResolvedValue({ status: 'ok', entries: [supplierEntry] });
+      await service.load(memoryWithPhone(), params, message);
+      expect(sponge.fetchJobs).toHaveBeenCalledWith(
+        expect.objectContaining({
+          jobIdList: [99],
+          options: expect.objectContaining({ includeInterviewProcess: true }),
+        }),
+        expect.anything(),
+      );
+      if (message.includes('试工'))
+        expect(snapshot.load).toHaveBeenCalledWith(expect.objectContaining({ bypassCache: true }));
+    });
+
+    it.each(['active_booking', 'concurrent'])(
+      '已归属本人的 %s 指针缺少工单姓名时，近期面后记录去重并保持只读',
+      async (source) => {
+        const now = Date.now();
+        const link = { work_order_id: 777, linked_at: new Date(now - 60_000).toISOString() };
+        longTerm.getActiveBookings.mockResolvedValue([link, link]);
+        const workOrder = {
+          workOrderId: 777,
+          brandName: '瑞幸',
+          currentStatus: '面试成功',
+          interviewPassTime: formatLocalDateTime(new Date(now - 86_400_000)),
+        };
+        sponge.getCachedWorkOrderById.mockResolvedValue(workOrder);
+        sponge.getWorkOrderById.mockResolvedValue(workOrder);
+        const result = await service.load(
+          source === 'concurrent' ? memoryWithPhone() : noPhoneMemory,
+          params,
+          '我想换个试工时间',
+        );
+        expect(result).toEqual({
+          state: 'none',
+          recentPostInterviewEntries: [
+            expect.objectContaining({ workOrderId: 777, brandName: '瑞幸' }),
+          ],
+        });
+        expect(visibleBookingWorkOrders(result)).toEqual([]);
+        expect(renderBookingPrompt(result)).toContain('瑞幸');
+      },
+    );
+
+    it.each(['active_booking', 'concurrent'])(
+      '本人 %s 指针也过滤超过 30 天的面后记录',
+      async (source) => {
+        longTerm.getActiveBookings.mockResolvedValue([
+          { work_order_id: 777, linked_at: new Date().toISOString() },
+        ]);
+        const expired = {
+          workOrderId: 777,
+          currentStatus: '上岗成功',
+          interviewPassTime: formatLocalDateTime(new Date(Date.now() - 31 * 86_400_000)),
+        };
+        sponge.getCachedWorkOrderById.mockResolvedValue(expired);
+        sponge.getWorkOrderById.mockResolvedValue(expired);
+        await expect(
+          service.load(source === 'concurrent' ? memoryWithPhone() : noPhoneMemory, params, '试工'),
+        ).resolves.toEqual({ state: 'none' });
+      },
+    );
     it('有本人手机号时按手机号查快照：传本会话账号、已知姓名，关键词穿透缓存；同时刷新手机号→会话索引', async () => {
       snapshot.load.mockResolvedValue({
         status: 'ok',
@@ -287,11 +379,10 @@ describe('BookingContextLoaderService', () => {
 
     const snapshot = await service.loadPointer(params, '面试还算数吗');
 
-    expect(snapshot).toEqual(
-      expect.objectContaining({ state: 'active', entries: [], syncing: false }),
-    );
+    expect(snapshot).toEqual({ state: 'none' });
     // 失效指针若也走「同步中」，每个预约回合都会永久停在「稍等一下」。
-    expect(renderBookingPrompt(snapshot)).toBe('');
+    expect(renderBookingPrompt(snapshot)).toContain('[预约状态]');
+    expect(renderBookingPrompt(snapshot)).not.toContain('同步中');
   });
 
   it('非预约回合走短缓存，不为每轮加一次海绵直查', async () => {
@@ -390,6 +481,35 @@ describe('BookingContextLoaderService', () => {
       }),
     );
   });
+
+  it.each([
+    ['先做线上AI面试。通过后通知店长到店复试。', true],
+    ['仅限本地户籍。通过后安排店长复试。', false],
+  ])(
+    '主聊不调用工具时，预约块也能说明本岗位公开复试流程并排除内部条件',
+    async (remark, isPublic) => {
+      snapshot.load.mockResolvedValue({ status: 'ok', entries: [supplierEntry] });
+      sponge.fetchJobs.mockResolvedValue({
+        jobs: [
+          {
+            interviewProcess: {
+              firstInterview: { firstInterviewWay: 'AI面试', firstInterviewDesc: remark },
+              secondInterview: { secondInterviewWay: '线下面试' },
+            },
+          },
+        ],
+      });
+      const result = await service.load(
+        memoryWithPhone({ name: '张三' }),
+        params,
+        '要直接去面试吗？',
+      );
+      const prompt = renderBookingPrompt(result);
+      expect(prompt).toContain('第一轮通过后的复试形式（时间等通知）: 线下面试');
+      if (isPublic) expect(prompt).toContain(remark);
+      else expect(prompt).not.toContain('仅限本地户籍');
+    },
+  );
 
   it('不询问定位的回合不拉取岗位地址详情', async () => {
     longTerm.getActiveBookings.mockResolvedValue([{ work_order_id: 449822 }]);

@@ -1,4 +1,4 @@
-// business-rules: SW-02, SW-08
+// business-rules: SW-01, SW-02, SW-08
 /**
  * 从 raw job.welfare 派生结构化 WelfareFacts。
  *
@@ -24,6 +24,22 @@
  */
 import { type WelfareKind } from '@shared-types/welfare.types';
 export { WELFARE_KINDS, type WelfareKind } from '@shared-types/welfare.types';
+
+const TRAINING_PACKAGE_SIGNAL = /(?:\btraining\b|培训包)/iu;
+
+export const TRAINING_PACKAGE_GLOSSARY_NOTE =
+  '【术语说明】此处“training/培训包”备注里的“服务费”在行业内通常指完成线上培训后由公司发给候选人的培训补贴（不用交费），并非向候选人收费；请结合整段备注原文核对方向：未写明自付/自理/扣款时向候选人说明为培训补贴且不用交费，严禁直接照搬“training”或“服务费”；若原文写明自付、自理、扣款或由个人承担，则按原文如实说明。';
+
+/**
+ * 仅在备注同时出现培训包/training 与「服务费」时附加非篡改式术语说明，
+ * 绝不直接改写原文，避免将任何自付/扣款条款误改写成补贴。
+ */
+export function buildTrainingPackageGlossaryHint(memo: unknown): string | null {
+  if (typeof memo !== 'string') return null;
+  return TRAINING_PACKAGE_SIGNAL.test(memo) && memo.includes('服务费')
+    ? TRAINING_PACKAGE_GLOSSARY_NOTE
+    : null;
+}
 
 export interface WelfareFacts {
   /** 员工餐：公司直接提供 / 仅给餐补 / 员工自理或明确无 / 未明确 */

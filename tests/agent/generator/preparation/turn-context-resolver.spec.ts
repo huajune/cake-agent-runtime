@@ -3,7 +3,7 @@ import type { BrandItem } from '@sponge/sponge.types';
 import type { CorpusBlock } from '@shared-types/corpus.types';
 import type { RecommendedJobSummary } from '@resolution/job/types';
 import { finalizeVisualFactSheet } from '@resolution/signal/visual';
-import { sessionFactsOf } from '../../../helpers/session-facts.fixture';
+import { cityFixture, sessionFactsOf } from '../../../helpers/session-facts.fixture';
 import { testTurnHint, testTurnHints } from '../../../helpers/turn-hints.fixture';
 import { CallerKind } from '@/enums/agent.enum';
 import { StorageMessageSource, StorageMessageType } from '@enums/storage-message.enum';
@@ -64,6 +64,91 @@ function buildResolverInput(paramsOverride: Record<string, unknown> = {}) {
 }
 
 describe('resolveTurnContext', () => {
+  it('keeps earlier-session preferences and summary out of an opening, and shows them as history on return', () => {
+    const input = buildResolverInput();
+    const memory = (input.sources as TurnSourceSnapshot).memory;
+    memory.longTerm.semantic.jobIntent = {
+      brands: {
+        value: ['肯德基'],
+        confidence: 'medium',
+        source: 'archive',
+        evidence: '曾考虑肯德基',
+        updatedAt: '2026-09-01',
+      },
+    };
+    memory.longTerm.recentSessionSummary = {
+      summary: '曾在南京问肯德基文员和配送',
+      endTime: '2026-09-01',
+    } as typeof memory.longTerm.recentSessionSummary;
+    const opener = resolveTurnContext({
+      ...input,
+      conversationCorpusBlocks: [
+        message('我通过了你的朋友验证请求，现在我们可以开始聊天了'),
+        message('你好', 'assistant'),
+        message('你好'),
+      ],
+    }).promptModel.memory!;
+    expect(opener.isOpening).toBe(true);
+    expect(opener.adjudication.jobIntent).toBeNull();
+    expect(opener.recentSessionSummary).toBeNull();
+    expect(opener.booking).toEqual({ state: 'none' });
+    const followup = resolveTurnContext({
+      ...input,
+      conversationCorpusBlocks: [
+        message('想找兼职'),
+        message('想在哪个城市？', 'assistant'),
+        message('南京'),
+      ],
+    }).promptModel.memory!;
+    expect(followup.isOpening).toBe(false);
+    expect(followup.adjudication.jobIntent?.brands?.value).toEqual(['肯德基']);
+    expect(followup.recentSessionSummary?.summary).toContain('曾在南京');
+  });
+
+  it('按上次会话结束时间隔离滚动窗口，直到本次真实发言得到回应', () => {
+    const input = buildResolverInput({ sessionId: 'session' });
+    const memory = (input.sources as TurnSourceSnapshot).memory;
+    const archived = {
+      value: '天津',
+      confidence: 'high' as const,
+      source: 'archive' as const,
+      evidence: '旧会话',
+      updatedAt: '2026-09-01',
+    };
+    memory.longTerm.semantic.jobIntent = { city: archived };
+    memory.longTerm.recentSessionSummary = {
+      sessionId: 'session',
+      endTime: '2026-09-01T10:00:00+08:00',
+      summary: '天津旧岗位',
+    } as typeof memory.longTerm.recentSessionSummary;
+    memory.shortTerm.sessionState = {
+      facts: sessionFactsOf({ preferences: { city: cityFixture('南京') } }),
+    } as typeof memory.shortTerm.sessionState;
+    const oldWindow = [
+      message('想在天津上班\n[消息发送时间：2026-09-01 09:58]'),
+      message('帮你看看\n[消息发送时间：2026-09-01 10:00]', 'assistant'),
+    ];
+    const greeting = message('你好\n[消息发送时间：2026-09-02 09:00]');
+    const view = (messages: CorpusBlock[]) =>
+      resolveTurnContext({ ...input, conversationCorpusBlocks: messages }).promptModel.memory!;
+    const first = view([...oldWindow, greeting, message('麻烦了')]);
+    expect(first.isOpening).toBe(true);
+    expect(first.recentSessionSummary).toBeNull();
+    expect(first.adjudication.jobIntent).toBeNull();
+    expect(first.adjudication.conflicts).toEqual([]);
+    const second = view([
+      ...oldWindow,
+      greeting,
+      message('想找哪类工作？', 'assistant'),
+      message('餐饮\n[消息发送时间：2026-09-02 09:02]'),
+    ]);
+    expect(second.isOpening).toBe(false);
+    expect(second.recentSessionSummary?.summary).toBe('天津旧岗位');
+    expect(second.adjudication.conflicts).toEqual([
+      expect.objectContaining({ archivedValue: '天津', sessionValue: '南京' }),
+    ]);
+  });
+
   it('passes remembered candidate and presented jobs into the location tool context', () => {
     const input = buildResolverInput();
     const sources = input.sources as TurnSourceSnapshot;
@@ -527,7 +612,7 @@ describe('mentioned brands at turn start', () => {
     expect(collect(snapshot, [], '肯德基-小朱')).toEqual(new Set(['肯德基', '麦当劳', 'mstand']));
   });
 
-  it('ignores retired preference brand IDs and retains archived brand values', () => {
+  it('only reuses archived brand values after an earlier candidate turn', () => {
     const snapshot = sources();
     snapshot.memory.shortTerm.sessionState = {
       facts: sessionFactsOf({ preferences: { brand_ids: [1] } }),
@@ -541,7 +626,17 @@ describe('mentioned brands at turn start', () => {
         updatedAt: '',
       },
     };
-    expect(collect(snapshot)).toEqual(new Set(['麦当劳']));
+    expect(collect(snapshot, [message('你好')])).toEqual(new Set());
+    expect(
+      collect(snapshot, [
+        message('我通过了你的朋友验证请求，现在我们可以开始聊天了'),
+        message('你好！', 'assistant'),
+        message('你好'),
+      ]),
+    ).toEqual(new Set());
+    expect(
+      collect(snapshot, [message('你好'), message('你好', 'assistant'), message('还有吗')]),
+    ).toEqual(new Set(['麦当劳']));
   });
 
   it('includes all three historical job pools used by archive.recentBrandPool', () => {

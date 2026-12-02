@@ -1,8 +1,61 @@
+import {
+  buildTrainingPackageGlossaryHint,
+  TRAINING_PACKAGE_GLOSSARY_NOTE,
+} from '@tools/job-list/welfare-facts.util';
+import { formatJobsToMarkdown } from '@tools/job-list/render.util';
 import { scheduledJob } from '../../helpers/job-schedule.fixture';
 import {
   renderCandidateCard,
   renderCandidateCardsBanner,
 } from '@tools/job-list/candidate-card.util';
+
+describe('培训包费用的候选人展示（非篡改原文 + 术语旁注）', () => {
+  const display = (memo: string) => {
+    const job = makeJob({ welfare: { memo } });
+    return [
+      renderCandidateCard(job, 0)!.multiLine,
+      formatJobsToMarkdown([job], 1, 1, 1, {
+        includeBasicInfo: true,
+        includeWelfare: true,
+        includeJobSalary: false,
+        includeHiringRequirement: false,
+        includeWorkTime: false,
+        includeInterviewProcess: false,
+      }),
+    ];
+  };
+
+  it.each([
+    'training 说明：训练以培训包形式下发，服务费60-100元，耗时8-12小时，完成2个课件后发放',
+    '培训包：\n1. 课件共2个\n2、耗时8小时\n（3）服务费60元',
+    '培训包服务费50元。该费用由候选人自付。',
+    '培训包，服务费自理50元',
+    'TRAINING：服务费60-100元',
+  ])('同时含培训包/training 与服务费时保留原文不改写，并附术语说明：%s', (memo) => {
+    expect(buildTrainingPackageGlossaryHint(memo)).toBe(TRAINING_PACKAGE_GLOSSARY_NOTE);
+    const [card, detail] = display(memo);
+    for (const part of memo.split('\n')) {
+      expect(card).toContain(part);
+      expect(detail).toContain(part);
+    }
+    expect(card).toContain('【术语说明】');
+    expect(detail).toContain('培训包口径提示');
+    expect(detail).toContain('【术语说明】');
+  });
+
+  it.each([
+    '每月满100小时，每小时加1.1元服务费',
+    '培训包免费，耗时8小时',
+    '仅提供员工餐',
+    '工服自理50元',
+  ])('非培训包服务费备注原样展示且不附培训包术语说明：%s', (memo) => {
+    expect(buildTrainingPackageGlossaryHint(memo)).toBeNull();
+    for (const text of display(memo)) {
+      expect(text).toContain(memo);
+      expect(text).not.toContain('【术语说明】');
+    }
+  });
+});
 
 function makeJob(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -87,7 +140,10 @@ describe('renderCandidateCard', () => {
 
   it('renders 做一休一 as a rotation instead of 每周 1 天', () => {
     const job = makeJob({
-      workTime: { ...scheduledJob(101,'固定排班',[['11:00','15:00']]).workTime, weekAndMonthWorkTime: { perWeekWorkDays: 1, perWeekRestDays: 1 } },
+      workTime: {
+        ...scheduledJob(101, '固定排班', [['11:00', '15:00']]).workTime,
+        weekAndMonthWorkTime: { perWeekWorkDays: 1, perWeekRestDays: 1 },
+      },
     });
     const card = renderCandidateCard(job, 0)!;
     expect(card.oneLine).not.toContain('每周 1 天');

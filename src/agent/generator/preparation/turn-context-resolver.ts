@@ -58,7 +58,11 @@ import { resolveToolContextModel, type ToolContextModel } from './tool-context.b
 import type { LoadedGeoAnchor } from './turn-data-loader.service';
 import { resolveBrandMentionKeys } from '@resolution/brand/brand-matcher';
 import { resolveContactCityHint } from './contact-city-hint';
-import { selectEvidenceDialogueMessages } from '@resolution/signal/corpus';
+import {
+  getSessionSummaryEnd,
+  resolveCurrentSessionDialogue,
+  selectEvidenceDialogueMessages,
+} from '@resolution/signal/corpus';
 import {
   stripFriendVerifyGreeting,
   stripLocationShareMarkup,
@@ -102,7 +106,11 @@ export function resolveTurnContext(input: {
     injectionAssessment,
     nowMs,
   } = input;
-  const promptMemoryView = adjudicatePromptMemory(sources.memory);
+  const { dialogue, hasPriorCandidateTurn } = resolveCurrentSessionDialogue(
+    selectEvidenceDialogueMessages(conversationCorpusBlocks),
+    getSessionSummaryEnd(params.sessionId, sources.memory.longTerm.recentSessionSummary),
+  );
+  const promptMemoryView = adjudicatePromptMemory(sources.memory, hasPriorCandidateTurn);
   const activeLaborForm = resolveActiveLaborForm(sources.memory, normalizedInput.laborFormIntent);
 
   const stageGoals = Object.fromEntries(
@@ -139,7 +147,10 @@ export function resolveTurnContext(input: {
     },
   });
   const memoryView: MemoryPromptView = {
-    recentSessionSummary: sources.memory.longTerm.recentSessionSummary,
+    isOpening: !hasPriorCandidateTurn,
+    recentSessionSummary: hasPriorCandidateTurn
+      ? sources.memory.longTerm.recentSessionSummary
+      : null,
     adjudication: promptMemoryView,
     booking: sources.booking,
     realtimeGroups: sources.realtimeGroups,
@@ -176,7 +187,8 @@ export function resolveTurnContext(input: {
     brandCatalog: sources.brandCatalog,
     mentionedBrands: collectMentionedBrands({
       sources,
-      conversationCorpusBlocks,
+      dialogue,
+      hasPriorCandidateTurn,
       contactName: params.contactName,
     }),
     turnHints: sources.memory.turnHints,
@@ -277,7 +289,8 @@ export function resolveTurnContext(input: {
  */
 function collectMentionedBrands(input: {
   sources: TurnSourceSnapshot;
-  conversationCorpusBlocks: readonly CorpusBlock[];
+  dialogue: Readonly<ReturnType<typeof selectEvidenceDialogueMessages>>;
+  hasPriorCandidateTurn: boolean;
   contactName?: string;
 }): ReadonlySet<string> | null {
   const { sources } = input;
@@ -312,7 +325,7 @@ function collectMentionedBrands(input: {
   // 不剥引用块、不只选候选人自陈：本集合只回答“是否提及”，不负责归属或极性。
   // Agent 自产回复不构成出处（chat 6aaf831e）：其合法推荐由下方岗位池/工单/品牌状态承接；
   // 经理侧只认带来源标记的真人手动文本，经理发图走 visualSheetsByContent。
-  for (const message of selectEvidenceDialogueMessages(input.conversationCorpusBlocks)) {
+  for (const message of input.dialogue) {
     const text = extractTextFromContent(message.content);
     if (message.role !== 'assistant') collect(text);
     else if (text.startsWith(HUMAN_AGENT_MESSAGE_MARKER)) {
@@ -328,7 +341,9 @@ function collectMentionedBrands(input: {
     collectIds(state?.currentBrand?.brandId != null ? [state.currentBrand.brandId] : null);
     collect(state?.excludedBrands?.map((brand) => brand.canonicalName));
   }
-  collect(unwrapUserProfileFactValue(sources.memory.longTerm.semantic.jobIntent?.brands));
+  if (input.hasPriorCandidateTurn) {
+    collect(unwrapUserProfileFactValue(sources.memory.longTerm.semantic.jobIntent?.brands));
+  }
 
   // 与工具 archive.recentBrandPool 相同的三个历史岗位来源，额外承接岗位名中的品牌。
   const jobs = [

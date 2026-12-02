@@ -71,6 +71,7 @@ export interface JobPolicyAnalysis {
   interviewMeta: {
     /** 海绵四值单选，归一见 `@sponge/interview-method`；枚举外/缺失为 null。 */
     method: InterviewMethod | null;
+    secondMethod?: InterviewMethod | null;
     address: string | null;
     demand: string | null;
     timeHint: string | null;
@@ -759,6 +760,9 @@ export function buildJobPolicyAnalysis(job: JobDetail): JobPolicyAnalysis {
     },
     interviewMeta: {
       method: parseInterviewMethod(firstInterview?.firstInterviewWay),
+      secondMethod: parseInterviewMethod(
+        asRecord(interviewProcess?.secondInterview)?.secondInterviewWay,
+      ),
       address: normalizePolicyText(asString(firstInterview?.interviewAddress)) || null,
       demand: interviewDemand,
       timeHint: extractInterviewTimeHint(job),

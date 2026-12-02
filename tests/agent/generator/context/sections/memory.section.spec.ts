@@ -12,6 +12,23 @@ import type { RecommendedJobSummary } from '@resolution/job/types';
 import { promptModelOf, renderSection } from '../../../../helpers/prompt-model.fixture';
 
 describe('MemorySection', () => {
+  it('面后工单只显示岗位与对接规则，绝不授权动作，也不呈现无工单兜底', () => {
+    const post = {
+      workOrderId: 72990,
+      brandName: '肯德基',
+      projectName: '城南店',
+      jobName: '服务员',
+    };
+    const snapshot = { state: 'none' as const, recentPostInterviewEntries: [post] };
+    const rendered = renderBookingPrompt(snapshot);
+    expect(rendered).toContain('[近期已通过/待入职工单]');
+    expect(rendered).toContain('肯德基 · 城南店 · 服务员');
+    expect(rendered).toContain('request_handoff(reasonCode="onboarding_paperwork")');
+    expect(rendered).not.toMatch(/当前预约信息|72990|没有任何进行中/);
+    expect(visibleBookingWorkOrders(snapshot)).toEqual([]);
+    expect(hasCurrentBookingInformation(snapshot)).toBe(false);
+    expect(renderBookingPrompt({ state: 'none' })).toContain('没有任何进行中');
+  });
   const renderer = new MemorySection();
   const baseCtx: { memory?: MemoryPromptView } = {};
   const section = {
@@ -53,6 +70,56 @@ describe('MemorySection', () => {
       'realtime-group-status',
       'booking-context',
     ]);
+  });
+
+  it('首轮渲染当前对话提示，后续轮将历史意向和摘要标明为待本次确认', () => {
+    const memory = {
+      booking: { state: 'none' },
+      realtimeGroups: [],
+      contactBrandAliases: [],
+      currentLaborFormIntent: { kind: 'ignore' },
+      activeLaborForm: null,
+      adjudication: {
+        profile: null,
+        jobIntent: null,
+        sessionState: null,
+        conflicts: [],
+        displayTurnHints: null,
+        pendingTurnHintFields: [],
+      },
+    } as unknown as MemoryPromptView;
+    const first = section.build({ memory: { ...memory, isOpening: true } });
+    expect(first).toContain('[本次对话开场]');
+    expect(first).not.toContain('[历史求职意向]');
+    expect(first).not.toContain('[最近一次咨询摘要]');
+    const followup = section.build({
+      memory: {
+        ...memory,
+        isOpening: false,
+        recentSessionSummary: {
+          endTime: '2026-09-01',
+          summary: '此前问过岗位',
+        } as MemoryPromptView['recentSessionSummary'],
+        adjudication: {
+          ...memory.adjudication,
+          jobIntent: {
+            city: {
+              value: '天津',
+              confidence: 'high',
+              source: 'archive',
+              evidence: '旧会话',
+              updatedAt: '2026-09-01',
+            },
+          },
+        },
+      },
+    });
+    expect(followup).not.toContain('[本次对话开场]');
+    expect(followup).toContain('[历史求职意向]');
+    expect(followup).toContain('天津');
+    expect(followup).toContain('未经候选人在本次对话确认');
+    expect(followup).toContain('只有候选人本次确认后');
+    expect(followup).toContain('此前问过岗位');
   });
 
   it('联系人名称城市线索：有值时只渲染事实，不带行为教学；无值不渲染', () => {
@@ -256,6 +323,23 @@ describe('MemorySection', () => {
 
     expect(rendered).toContain('面试形式: 视频面试');
     expect(rendered).not.toContain('面试地址: ');
+  });
+
+  it('AI 预约只向主聊提供岗位公开流程，不把工单调度钟点或工作门店地址当候选人通知', () => {
+    const snapshot = bookingSnapshotOf(
+      { workOrderId: 1, brandName: '瑞幸', interviewTime: '2026-12-02 14:00' },
+      {
+        interviewMethod: 'AI面试',
+        storeAddress: '上海市某工作门店',
+        processRemark: '请于12月3日15:30前完成AI面试。',
+      },
+    );
+    const rendered = renderBookingPrompt(snapshot);
+    expect(rendered).toContain('登记时段仅用于调度');
+    expect(rendered).toContain('12月3日15:30前完成');
+    expect(rendered).not.toContain('2026-12-02 14:00');
+    expect(rendered).not.toContain('上海市某工作门店');
+    expect(visibleBookingWorkOrders(snapshot)[0].interviewTime).toBe('2026-12-02 14:00');
   });
 
   it('admits a numeric-string jobId into provenance, matching the rendered prompt', () => {
