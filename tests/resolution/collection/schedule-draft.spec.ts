@@ -325,4 +325,28 @@ describe('reconcileScheduleDraft', () => {
     });
     expect(advanced.scheduleDraft?.selectedInterviewTime).toBe('2026-09-01 11:15');
   });
+
+  it('同日明确钟点改约（如改成明天15:00）覆盖旧半天偏好，不再沿用旧 morning 导致合法新选时被清空', () => {
+    const form = createForm({ jobId: 100, contract: [FIELD] });
+    form.scheduleDraft = {
+      requestedDate: '2026-09-01',
+      requestedPeriod: 'morning',
+      selectedInterviewTime: SLOT_A,
+      sourceText: '9月1日上午',
+    };
+    const updated = reconcileScheduleDraft(form, {
+      waitNotice: false,
+      liveSlots,
+      candidateTexts: ['改成明天15:00'],
+      requestedDate: '2026-09-01',
+      selectedInterviewTime: SLOT_B,
+      hasExplicitClockRequest: true,
+      sourceText: '改成明天15:00',
+    });
+    expect(updated.scheduleDraft).toEqual({
+      requestedDate: '2026-09-01',
+      selectedInterviewTime: SLOT_B,
+      sourceText: '改成明天15:00',
+    });
+  });
 });

@@ -967,9 +967,16 @@ export function reconcileScheduleDraft(
     return replaceScheduleDraft(form, previous);
   }
 
+  const explicitSelected = input.selectedInterviewTime?.trim();
+  const hasExplicitValidSelection = Boolean(
+    explicitSelected && liveSelectedTimes.has(explicitSelected),
+  );
   const effectivePeriod =
     input.requestedPeriod ??
-    (input.requestedDate && input.requestedDate === previous?.requestedDate
+    (!input.hasExplicitClockRequest &&
+    !hasExplicitValidSelection &&
+    input.requestedDate &&
+    input.requestedDate === previous?.requestedDate
       ? previous.requestedPeriod
       : undefined);
 
@@ -988,9 +995,7 @@ export function reconcileScheduleDraft(
     previous = dateOnly;
   }
   const requestedDate = input.requestedDate?.trim() || previous?.requestedDate || undefined;
-  const explicitSelected = input.selectedInterviewTime?.trim();
-  let selectedInterviewTime =
-    explicitSelected && liveSelectedTimes.has(explicitSelected) ? explicitSelected : undefined;
+  let selectedInterviewTime = hasExplicitValidSelection ? explicitSelected : undefined;
 
   if (
     !explicitSelected &&
