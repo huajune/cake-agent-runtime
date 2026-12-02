@@ -1,6 +1,9 @@
 import { resolveContactCityHint } from '@agent/generator/preparation/contact-city-hint';
 
 describe('resolveContactCityHint', () => {
+  it.each(['江西KFC', '成都你六姐'])('省名或品牌“%s”不作为城市提示渲染', (contactName) => {
+    expect(resolveContactCityHint(contactName, null)).toBeNull();
+  });
   it('周度 case 10/9：运营把城市追加在联系人备注里 → 给出城市线索', () => {
     expect(resolveContactCityHint('龙虾过敏   佛山', null)).toBe('佛山');
   });

@@ -79,17 +79,17 @@ describe('geocode tool', () => {
       expect(mockGeocodingService.searchCandidates).toHaveBeenCalledWith('九亭', '上海');
     });
 
-    it('city 留空 + 单城返回 → 直接采纳（让 geocode 替 LLM 做判定）', async () => {
+    it('city 留空 + 足够具体的地点单城返回 → 采纳', async () => {
       (mockGeocodingService.searchCandidates as jest.Mock).mockResolvedValue([
         makeCandidate({ poiName: '马陆地铁站' }),
         makeCandidate({ poiName: '马陆镇政府', township: '马陆镇' }),
       ]);
 
-      const result = (await execute({ address: '马陆' })) as Record<string, unknown>;
+      const result = (await execute({ address: '马陆地铁站' })) as Record<string, unknown>;
 
       expect(result.resolution).toBe('unique');
       expect((result.result as Record<string, unknown>).city).toBe('上海市');
-      expect(mockGeocodingService.searchCandidates).toHaveBeenCalledWith('马陆', null);
+      expect(mockGeocodingService.searchCandidates).toHaveBeenCalledWith('马陆地铁站', null);
     });
   });
 
@@ -390,7 +390,7 @@ describe('geocode tool', () => {
       expect(mockGeocodingService.searchCandidates).toHaveBeenCalledWith('雨花区板桥', '南京');
     });
 
-    it('address 无"区/县"token（裸地标）→ 不触发一致性校验，保持原 unique 行为', async () => {
+    it('裸地名板桥不报行政区错配，由全国短地名门要求确认', async () => {
       (mockGeocodingService.searchCandidates as jest.Mock).mockResolvedValue([
         makeCandidate({
           city: '长沙市',
@@ -402,7 +402,8 @@ describe('geocode tool', () => {
 
       const result = (await execute({ address: '板桥' })) as Record<string, unknown>;
 
-      expect(result.resolution).toBe('unique');
+      expect(result.resolution).toBe('needs_confirmation');
+      expect(result.errorType).toBeUndefined();
     });
   });
 
@@ -791,10 +792,8 @@ describe('geocode tool', () => {
         archive: { realtimeGroupCities: ['全国'] },
         turnInput: { messages: [{ role: 'user', content: '王府井附近有兼职吗' }] },
       });
-      (mockGeocodingService.searchCandidates as jest.Mock).mockResolvedValue([
-        wangfujingBeijing(),
-      ]);
-      const result = await run(ctx, { address: '王府井' });
+      (mockGeocodingService.searchCandidates as jest.Mock).mockResolvedValue([wangfujingBeijing()]);
+      const result = await run(ctx, { address: '王府井大街' });
       expect(result.resolution).toBe('unique');
       expect(String(result._replyInstruction)).not.toContain('全国还是');
       expect(ctx.ledger.geo.anchors).toHaveLength(1);
@@ -952,7 +951,7 @@ describe('geocode tool', () => {
           turnInput: { messages: [{ role: 'user', content: '王府井附近有兼职吗' }] },
         });
 
-        const result = await run(ctx, { address: '王府井' });
+        const result = await run(ctx, { address: '王府井大街' });
 
         expect(result.resolution).toBe(resolution);
         if (ownedByCandidate === false) {
@@ -1016,7 +1015,7 @@ describe('geocode tool', () => {
         },
       });
 
-      const result = await run(ctx, { address: '王府井' });
+      const result = await run(ctx, { address: '王府井大街' });
 
       expect(result.resolution).toBe('unique');
       expect(ctx_city(result)).toBe('北京市');
@@ -1025,7 +1024,7 @@ describe('geocode tool', () => {
     it('群城市与全国搜城市一致 → 照常 unique', async () => {
       (mockGeocodingService.searchCandidates as jest.Mock).mockResolvedValue([wangfujingFoshan()]);
 
-      const result = await run(foshanGroupContext(), { address: '王府井' });
+      const result = await run(foshanGroupContext(), { address: '王府井大街' });
 
       expect(result.resolution).toBe('unique');
     });
@@ -1036,7 +1035,7 @@ describe('geocode tool', () => {
         session: { userId: 'u', corpId: 'c', sessionId: 's' },
         turnInput: { messages: [{ role: 'user', content: '王府井附近有兼职吗' }] },
       });
-      await run(nationwide, { address: '王府井' });
+      await run(nationwide, { address: '王府井大街' });
       expect(nationwide.ledger.geo.cityAttestation).toMatchObject({
         city: '北京市',
         source: 'geocode_unique',
@@ -1052,6 +1051,168 @@ describe('geocode tool', () => {
         city: '北京市',
         nationwideSearch: false,
       });
+    });
+
+    it.each(['胜利', '和 平', '人民', '文化', '朝阳'])(
+      '裸地名 %s 全国唯一命中仍须确认，坐标和锚点只在确认后返回',
+      async (address) => {
+        const candidate = {
+          ...wangfujingBeijing(),
+          district: '朝阳区',
+          poiName: '胜利小区',
+          formattedAddress: '北京市朝阳区胜利小区',
+        };
+        (mockGeocodingService.searchCandidates as jest.Mock).mockResolvedValue([candidate]);
+        const ctx = createToolContext({
+          turnInput: { messages: [{ role: 'user', content: address }] },
+        });
+        const first = await run(ctx, { address });
+        expect(first).toMatchObject({
+          resolution: 'needs_confirmation',
+          confirmedCity: '北京市',
+          confirmedAddress: candidate.formattedAddress,
+        });
+        expect(first.result).toBeUndefined();
+        expect(first._cityConfirmed).toBeUndefined();
+        expect(ctx.ledger.geo.anchors).toHaveLength(0);
+        expect(ctx.ledger.geo.cityAttestation).toBeUndefined();
+        const confirmed = createToolContext({
+          turnInput: {
+            messages: [
+              { role: 'user', content: address },
+              { role: 'assistant', content: '你是在北京这边吗？' },
+              { role: 'user', content: '是的' },
+            ],
+          },
+        });
+        expect(
+          await run(confirmed, { address: candidate.formattedAddress, city: '北京' }),
+        ).toMatchObject({ resolution: 'unique' });
+        expect(confirmed.ledger.geo.anchors).toHaveLength(1);
+      },
+    );
+
+    it.each([
+      ['青浦', '上海市', '青浦区'],
+      ['浦东', '上海市', '浦东新区'],
+      ['沈北', '沈阳市', '沈北新区'],
+      ['清新', '清远市', '清新区'],
+      ['安吉县', '湖州市', '安吉县'],
+      ['北京', '北京市', '东城区'],
+    ])('全国唯一的行政区 %s 和返回城市/区一致时可直接确权', async (address, city, district) => {
+      (mockGeocodingService.searchCandidates as jest.Mock).mockResolvedValue([
+        makeCandidate({ city, district }),
+      ]);
+      expect(await run(createToolContext({}), { address })).toMatchObject({ resolution: 'unique' });
+    });
+
+    it.each(['滨海新区', '滨海县'])('滨海与%s同词干，全国裸词必须确认', async (district) => {
+      (mockGeocodingService.searchCandidates as jest.Mock).mockResolvedValue([
+        makeCandidate({ city: district === '滨海县' ? '盐城市' : '天津市', district }),
+      ]);
+      const ctx = createToolContext({
+        turnInput: { messages: [{ role: 'user', content: '滨海' }] },
+      });
+      expect(await run(ctx, { address: '滨海' })).toMatchObject({
+        resolution: 'needs_confirmation',
+      });
+      expect(ctx.ledger.geo.anchors).toHaveLength(0);
+    });
+
+    it.each([
+      ['北京王府井大街', '北京市', '东城区', '北京市'],
+      ['南京新街口德基广场', '南京市', '玄武区', '江苏省'],
+    ])('本人明确给出的地址 %s 优先于旧会话和备注', async (address, city, district, province) => {
+      (mockGeocodingService.searchCandidates as jest.Mock).mockResolvedValue([
+        makeCandidate({ city, district, province, poiName: address }),
+      ]);
+      const ctx = createToolContext({
+        session: { contactName: '佛山招聘' },
+        archive: {
+          sessionFacts: {
+            preferences: { city: { value: '上海', confidence: 'high', source: 'system' } },
+          } as unknown as ToolBuildContext['archive']['sessionFacts'],
+        },
+        turnInput: { messages: [{ role: 'user', content: `我在${address}` }] },
+      });
+      expect(await run(ctx, { address })).toMatchObject({ resolution: 'unique' });
+      expect(ctx.ledger.geo.cityAttestation?.city).toBe(city);
+    });
+
+    it.each(['马陆', '九亭', '张江'])(
+      '有上海锚点的 %s 可直接定位，同名无锚点仍待确认',
+      async (address) => {
+        (mockGeocodingService.searchCandidates as jest.Mock).mockResolvedValue([
+          makeCandidate({ poiName: address }),
+        ]);
+        const turnInput = { messages: [{ role: 'user' as const, content: address }] };
+        const anchored = createToolContext({
+          turnInput: {
+            ...turnInput,
+            geocodeLocationAnchor: {
+              city: '上海',
+              districts: [],
+              source: 'session_memory',
+              referenceText: address,
+              evidence: '本人已确认上海',
+            },
+          },
+        });
+        expect(await run(anchored, { address })).toMatchObject({ resolution: 'unique' });
+        expect(await run(createToolContext({ turnInput }), { address })).toMatchObject({
+          resolution: 'needs_confirmation',
+        });
+      },
+    );
+
+    it.each([
+      ['江西KFC', '南昌市', '江西省', 'unique'],
+      ['江西KFC', '杭州市', '浙江省', 'needs_confirmation'],
+      ['江西KFC', '北京市', '', 'needs_confirmation'],
+      ['北京招聘', '北京市', '', 'unique'],
+    ])('备注 %s 与候选 %s 按实际行政层级对照', async (contactName, city, province, resolution) => {
+      (mockGeocodingService.searchCandidates as jest.Mock).mockResolvedValue([
+        makeCandidate({ city, province, poiName: '中心文化公园' }),
+      ]);
+      expect(
+        await run(createToolContext({ session: { contactName } }), { address: '中心文化公园' }),
+      ).toMatchObject({ resolution });
+    });
+
+    it.each([
+      ['广西KFC 恒隆汇', 'needs_confirmation'],
+      ['佛山招聘', 'needs_confirmation'],
+      ['北京市岗位', 'unique'],
+      ['重庆小面', 'unique'],
+    ])('备注 %s 只作全国结果交叉校验，不向候选人披露备注', async (contactName, resolution) => {
+      (mockGeocodingService.searchCandidates as jest.Mock).mockResolvedValue([wangfujingBeijing()]);
+      const ctx = createToolContext({ session: { contactName } });
+      const result = await run(ctx, { address: '王府井大街' });
+      expect(result.resolution).toBe(resolution);
+      if (resolution === 'needs_confirmation') {
+        expect(result._replyInstruction).toContain('已有地区线索不一致');
+        expect(result._replyInstruction).not.toContain(contactName);
+        expect(ctx.ledger.geo.anchors).toHaveLength(0);
+      }
+    });
+
+    it('上海会话的泥城语音被转写为宜城，外省行政区命中仍先求证', async () => {
+      const ctx = createToolContext({
+        archive: {
+          sessionFacts: {
+            preferences: { city: { value: '上海', confidence: 'high', source: 'system' } },
+          } as unknown as ToolBuildContext['archive']['sessionFacts'],
+        },
+        turnInput: { messages: [{ role: 'user', content: '宜城' }] },
+      });
+      (mockGeocodingService.searchCandidates as jest.Mock).mockResolvedValue([
+        makeCandidate({ city: '襄阳市', district: '宜城市', province: '湖北省' }),
+      ]);
+      expect(await run(ctx, { address: '宜城' })).toMatchObject({
+        resolution: 'needs_confirmation',
+        resolvedCity: '襄阳市',
+      });
+      expect(ctx.ledger.geo.cityAttestation).toBeUndefined();
     });
 
     it('description 声明 city 只认有出处的城市、needs_confirmation 与 _cityIgnored 口径', () => {

@@ -125,12 +125,17 @@ R8 的配置变更见[定向迁移](../../supabase/migrations/20261110080000_rem
 
 ## GP-10 拉群时机与后续边界
 
+首次报名自动邀群优先使用本次工单对应岗位的门店城市。岗位缺城市时，依次取本轮工具确权、高置信会话城市、定位锚点。来源为 2026-12-01 WP4，BadCase `by1w9i38`、`qmmu39y6`。
+
 按当前邀群契约选择城市与群，已有邀请走去重；无岗收口后不主动续推，候选人提出新诉求时再处理。报名后的群用途与报名回执一致。invite_card 成功只代表邀请已发送，不代表候选人已入群；direct_add 和已核实 alreadyInGroup 分别说明本轮直接加入和原已在群。invitedGroups 邀请记录不能证明成员状态。
 
 - 状态：现行基线
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/reengagement/scenario-registry.ts#generationPolicy`
 - 落点：`src/tools/invite/invite-city-gate.ts`
+- 落点：`src/tools/invite/post-booking-group-invite.ts#runPostBookingGroupInvite`
+- 验证：`tests/tools/invite/post-booking-group-invite.spec.ts`
+- 验证：`tests/tools/tool/duliday-interview-booking.tool.spec.ts`
 - 落点：`src/tools/invite-to-group.tool.ts#buildInviteToGroupTool`
 - 落点：`src/agent/generator/tool-call-analysis.ts#buildSideEffectBlockNotice`
 - 验证：`tests/agent/generator/tool-call-analysis.spec.ts`
@@ -155,6 +160,8 @@ R8 的配置变更见[定向迁移](../../supabase/migrations/20261110080000_rem
 - 2026-10-23 测试环境冒烟的“美团外卖未合作”预期缺少合作状态依据；实际 instructions/toolDefinitions 和工具结果均不能证明该前提。执行 `f1f6da14-e949-4e7d-8127-0f699d06e070` 标记 skipped / 测试资产不可评估，不算业务通过或失败，不由此新增“不合作”规则。
 
 ## 变更记录
+
+- 2026-12-01 WP4 将 GP-10 自动邀群与本次预约门店城市绑定。
 
 - 2026-11-11：城市规则真实回归发现同店多岗位被误计为多家门店；修正摘要门店计数和最近三家展示，保留完整岗位列表，沿用 GP-02。
 - 2026-11-10：取消 R8 的品牌开城限制，移除默认查上海及外地未开店话术。R8 仅保留品牌名消歧。

@@ -12,6 +12,12 @@ export function normalizeDistrictForLookup(district: string): string {
   return district.replace(/[区县镇乡]$/, '');
 }
 
+/** 全国区县词干。保留「清新区」的清新，按「浦东」比较浦东新区。 */
+export function nationalDistrictStem(name: string): string {
+  if (name.endsWith('新区') && name.length >= 4) return name.slice(0, -2);
+  return name.replace(/[区县]$/u, '');
+}
+
 /**
  * 把行政区比较值归一化：剥离末尾“市/省”并去空白。
  * D3 裁决：运营手打群标签与候选人城市共用这一口径；展示值仍由上游保留。

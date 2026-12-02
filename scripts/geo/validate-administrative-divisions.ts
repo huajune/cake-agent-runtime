@@ -28,6 +28,7 @@ import {
 import {
   NATIONAL_COUNTY_LEVEL_CITY_TO_PREFECTURE,
   NATIONAL_DISTRICT_NAMES,
+  AMBIGUOUS_DISTRICT_STEMS,
   NATIONAL_PREFECTURE_TO_PROVINCE,
 } from '../../src/resolution/geo/administrative-division.generated';
 import {
@@ -134,6 +135,11 @@ check(
 );
 
 // 5. 策展表 × 生成表父级一致（供应商差异须登记）
+check(
+  JSON.stringify(AMBIGUOUS_DISTRICT_STEMS) === JSON.stringify(rebuilt.ambiguousDistrictStems),
+  '全国重名区县词典与数据源不一致，请运行 pnpm run geo:generate',
+);
+
 for (const [county, prefecture] of Object.entries(COUNTY_LEVEL_CITY_TO_PREFECTURE)) {
   const national = NATIONAL_COUNTY_LEVEL_CITY_TO_PREFECTURE[county];
   if (!national) continue;

@@ -26,6 +26,7 @@ export {
   hasKnownCityPrefix,
   isKnownCanonicalAdministrativeAreaName,
   isRecognizedCityName,
+  isUniqueDistrictMatch,
   listUniqueDistrictCityEntries,
   resolveCityFromDistrict,
   resolveCityFromGeoSignals,
@@ -39,6 +40,7 @@ export {
   mentionsPlaceNameStandalone,
 } from './whitelist-scanner';
 export { scanGeoSignalsFromText } from './geo-text-scan';
+export { maskCityPrefixedBusinessNames } from './city-prefixed-business-names';
 export { pruneGeoPreferencesForCity } from './preference-prune';
 export { hasGenericAmbiguousSuffix, GENERIC_AMBIGUOUS_SUFFIXES } from './ambiguous-place.policy';
 export { NATIONAL_CITY_BARE_NAMES } from './explicit-city.data';

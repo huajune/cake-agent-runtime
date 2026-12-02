@@ -17,6 +17,7 @@ import { NATIONAL_DISTRICT_NAMES } from './administrative-division.generated';
 import { NATIONAL_CITY_SUFFIX_TO_CITY } from './explicit-city.data';
 import { UNIQUE_PLACE_ALIAS_TO_CITY } from './place-alias.data';
 import { normalizeDistrictForLookup } from './geo-name.normalizer';
+import { maskCityPrefixedBusinessNames } from './city-prefixed-business-names';
 import { matchInUncoveredSegments, scanWhitelistKeysByLongest } from './whitelist-scanner';
 
 /**
@@ -103,7 +104,7 @@ function maskSelfIntroductionLine(line: string): string {
  * 位置分享 / "XX附近" 等消息形态相关的抽取不在本函数职责内，由 memory 侧补充。
  */
 export function scanGeoSignalsFromText(message: string): GeoTextScanResult {
-  const scannableMessage = maskSelfIntroductionValue(message);
+  const scannableMessage = maskCityPrefixedBusinessNames(maskSelfIntroductionValue(message));
   // 三轮串联扫描，covered 区间逐轮累积，避免后轮再去消费前轮已认领的字符
   // city / district 轮开启通名后缀拒绝："宝安公路"不再命中深圳宝安区、"上海路"不再
   // 命中上海（shadow 6/6 冲突样本的共同根因）。location 轮**不开**——
