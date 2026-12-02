@@ -37,6 +37,7 @@ export function runBookingScheduleAndNameGuards(input: {
   currentCandidateBrand?: SessionBrandRef | string;
   timeSelection?: string;
   savedTimeSelection?: string;
+  messages?: readonly unknown[];
 }): ToolErrorReturn | null {
   const brandInstruction = bookingBrandMismatch(input.job, input.currentCandidateBrand);
   if (brandInstruction)
@@ -50,6 +51,7 @@ export function runBookingScheduleAndNameGuards(input: {
       input.interviewTime,
       input.timeSelection,
       input.savedTimeSelection,
+      input.messages,
     )
   )
     return buildToolError({

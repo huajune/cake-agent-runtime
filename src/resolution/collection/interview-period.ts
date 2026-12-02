@@ -1,11 +1,14 @@
+import { parseChineseNumberUnder100 } from '@resolution/candidate/value-shape';
+import { isAssistantQuestionConfirmedInDialogue } from '@resolution/notary/dialogue-confirmation';
+import { extractDialogueTurns } from '@resolution/signal/dialogue';
 import { stripMessageDecorations } from '@resolution/signal/markers';
 import type { LiveBookableInterviewSlot } from './form-writes';
 
 // 仅解析由可选日期、半天和钟点组成的完整选时子句；未覆盖的表述交给主聊模型。
 const SELECTION =
-  /^(?:我)?(?:确认|确定|选|想约|约|那就|就|改(?:约|到|成)?|换(?:到|成)?)?(?:(?:今天|明天|后天|(?:下?周|星期)[一二三四五六日天]|\d{4}-\d{2}-\d{2})\s*)?(上午|早上|下午|晚上)?\s*(?:(\d{1,2}):([0-5]\d)|(?:\d{1,2}|[一二三四五六七八九十两]+)点(?:半|\d{1,2}分?)?)?(?:面试|有空|可以的?|的)?(?:吧)?$/u;
+  /^(?:我)?(?:确认|确定|选|想约|约|那就|就|改(?:约|到|成)?|换(?:到|成)?)?(?:(?:今天|明天|后天|(?:下?周|星期)[一二三四五六日天]|\d{4}-\d{2}-\d{2})\s*)?(上午|早上|下午|晚上)?\s*(?:(\d{1,2}):([0-5]\d)|(\d{1,2}|[一二三四五六七八九十两]+)点(?:半|\d{1,2}分?)?)?(?:面试|有空|可以的?|的)?(?:吧)?$/u;
 
-function selectedPeriod(text?: string): 'morning' | 'afternoon' | 'evening' | undefined {
+function selectedPeriod(text?: string): 'morning' | 'afternoon' | 'evening' | number | undefined {
   const clauses = stripMessageDecorations(text ?? '')
     .normalize('NFKC')
     .split(/(?<=[,。;!！?？\n])/u);
@@ -19,6 +22,10 @@ function selectedPeriod(text?: string): 'morning' | 'afternoon' | 'evening' | un
     if (match[1])
       return match[1] === '晚上' ? 'evening' : match[1] === '下午' ? 'afternoon' : 'morning';
     if (match[2] && Number(match[2]) < 24) return periodForHour(Number(match[2]));
+    if (match[4]) {
+      const hour = parseChineseNumberUnder100(match[4]);
+      if (hour !== null && hour < 24) return hour;
+    }
   }
   return undefined;
 }
@@ -27,15 +34,40 @@ function periodForHour(hour: number): 'morning' | 'afternoon' | 'evening' {
   return hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening';
 }
 
+/** 单个具体时段的封闭确认问句，只有紧邻的本人肯定答复才能替换旧草稿的选时依据。 */
+function confirmedSelection(messages: readonly unknown[]): string | undefined {
+  const pair = extractDialogueTurns(messages.slice(-2));
+  const [question, answer] = pair;
+  if (question?.role !== 'assistant' || answer?.role !== 'user') return undefined;
+  const text = stripMessageDecorations(question.text).normalize('NFKC').trim();
+  const selection = text.replace(/[,，]?(?:对吗|对吧|是吗|可以吗|行吗|确认吗|吗)\?*$/u, '').trim();
+  if (selection === text || !SELECTION.test(selection)) return undefined;
+  return isAssistantQuestionConfirmedInDialogue(
+    text,
+    stripMessageDecorations(answer.text),
+    messages.slice(-2),
+  )
+    ? selection
+    : undefined;
+}
+
 /** 本轮明确的新选择优先。仅在本轮没有选时时比对草稿中候选人自己的原话。 */
 export function selectedInterviewPeriodConflicts(
   time?: string,
   current?: string,
   saved?: string,
+  messages: readonly unknown[] = [],
 ): boolean {
   const hour = time?.match(/\s(\d{2}):\d{2}/u)?.[1];
   if (!hour) return false;
-  const selected = selectedPeriod(current) ?? selectedPeriod(saved);
+  const selected =
+    selectedPeriod(current) ??
+    selectedPeriod(confirmedSelection(messages)) ??
+    selectedPeriod(saved);
+  if (typeof selected === 'number')
+    return selected > 0 && selected < 12
+      ? selected !== Number(hour) % 12
+      : selected !== Number(hour);
   return Boolean(selected && selected !== periodForHour(Number(hour)));
 }
 

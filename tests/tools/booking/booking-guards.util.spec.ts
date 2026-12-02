@@ -23,6 +23,7 @@ describe('runBookingScheduleAndNameGuards', () => {
     ['改上午十点', '10:00'],
     ['我确认明天上午', '10:00'],
     ['我选11:00', '11:00'],
+    ['我确认十点', '10:00'],
   ])('本轮改选 %s 优先于旧的下午偏好', (choice, clock) => {
     expect(
       runBookingScheduleAndNameGuards({
@@ -34,6 +35,26 @@ describe('runBookingScheduleAndNameGuards', () => {
       }),
     ).toBeNull();
   });
+  it.each([
+    ['改到明天上午十点面试，对吗？', '确认', false],
+    ['改到明天上午十点面试，对吗？', '我再想想', true],
+    ['明天上午十点面试。你的姓名是王丽，对吗？', '确认', true],
+    ['明天上午十点还是下午两点面试？', '确认', true],
+  ] as const)('仅对单个新时段的真实肯定答复替换旧偏好：%s / %s', (q, a, blocked) => {
+    const result = runBookingScheduleAndNameGuards({
+      job: makeWindowJob(),
+      name: '王丽',
+      interviewTime: '2099-12-31 10:00:00',
+      timeSelection: a,
+      savedTimeSelection: '明天下午',
+      messages: [
+        { role: 'assistant', content: q },
+        { role: 'user', content: a },
+      ],
+    });
+    expect(Boolean(result)).toBe(blocked);
+  });
+
   it('双方有品牌 ID 时优先比 ID，旧来源缺 ID 时比较规范名', () => {
     const job = { basicInfo: { jobId: 1, brandId: 42, brandName: '测试品牌' } };
     expect(bookingBrandMismatch(job, { brandId: 42, canonicalName: '旧品牌名' })).toBeUndefined();
