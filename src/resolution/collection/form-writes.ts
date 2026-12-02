@@ -848,6 +848,15 @@ export function reconcileScheduleDraft(
   let selectedInterviewTime =
     explicitSelected && liveSelectedTimes.has(explicitSelected) ? explicitSelected : undefined;
 
+  if (
+    !explicitSelected &&
+    requestedDate &&
+    requestedDate === previous?.requestedDate &&
+    previous.selectedInterviewTime
+  ) {
+    return replaceScheduleDraft(form, previous);
+  }
+
   if (!selectedInterviewTime && requestedDate) {
     const onDate = input.liveSlots
       .filter(

@@ -77,6 +77,28 @@ describe('reconcileScheduleDraft', () => {
     expect(persisted.scheduleDraft).toEqual(initial.scheduleDraft);
   });
 
+  it('重复给同一天承接已选 slot 和出处，改了日期重新选时', () => {
+    const form = createForm({ jobId: 100, contract: [FIELD] });
+    form.scheduleDraft = {
+      requestedDate: '2026-09-01',
+      selectedInterviewTime: SLOT_B,
+      sourceText: '一号下午两点',
+    };
+    const input = {
+      waitNotice: false,
+      liveSlots,
+      candidateTexts: ['日期确认'],
+      sourceText: '日期确认',
+    };
+    expect(
+      reconcileScheduleDraft(form, { ...input, requestedDate: '2026-09-01' }).scheduleDraft,
+    ).toEqual(form.scheduleDraft);
+    expect(
+      reconcileScheduleDraft(form, { ...input, requestedDate: '2026-09-02' }).scheduleDraft
+        ?.selectedInterviewTime,
+    ).toBe(SLOT_C);
+  });
+
   it('已选 slot 失效时只清 selectedInterviewTime，保留日期与已收资料', () => {
     const form = createForm({ jobId: 100, contract: [FIELD] });
     form.slots[1] = {

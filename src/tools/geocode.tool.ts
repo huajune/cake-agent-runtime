@@ -28,6 +28,7 @@ import {
   isRecognizedCityName,
   normalizeCityName,
   normalizeDistrictForLookup,
+  scanGeoSignalsFromText,
 } from '@resolution/geo';
 import type { ToolBuildContext, ToolBuilder } from '@shared-types/tool.types';
 import type { GeocodeLocationAnchor } from '@shared-types/turn.types';
@@ -329,6 +330,7 @@ function resolveNationwideCityConfirmation(params: {
   candidate: GeocodeCandidate;
   queryAddress: string;
   ignored: IgnoredCityInput | null;
+  anchoredByCity?: boolean;
 }) {
   const { context, candidate, queryAddress, ignored } = params;
   const resolvedCity = normalizeCityName(candidate.city);
@@ -386,6 +388,8 @@ function buildUniqueResult(params: {
   /** 本次是 city=null 的全国搜索（无锚点/无地址行政回显印证）；城市确权只记 medium。 */
   nationwideSearch?: boolean;
   ignoredCity?: IgnoredCityInput | null;
+  /** 返回候选同时符合适用锚点的城市与区县。 */
+  anchoredByCity?: boolean;
 }) {
   const { context, candidate, queryAddress, extra, requireEchoOf, nationwideSearch, ignoredCity } =
     params;
@@ -403,11 +407,13 @@ function buildUniqueResult(params: {
       Boolean(key) && normalizeCityName(key) !== normalizeCityName(candidate.city),
   );
   const placeConfirmed = isConfirmedByCandidate(placeKeys, messages, true);
-  const cityConfirmed = isConfirmedByCandidate(
-    [normalizeCityName(candidate.city) ?? ''],
-    messages,
-    true,
-  );
+  const cityProof = evaluateCityProvenance(context, candidate.city, true);
+  const cityConfirmed =
+    cityProof.decision === 'allow' && cityProof.matchedBy === 'confirmed_question';
+  const confirmedPlaceMatchesCity =
+    placeConfirmed &&
+    (!ignoredCity ||
+      normalizeCityName(ignoredCity.requestedCity) === normalizeCityName(candidate.city));
   const confirmationArgs = {
     confirmedAddress: candidate.formattedAddress,
     confirmedCity: candidate.city,
@@ -418,8 +424,9 @@ function buildUniqueResult(params: {
       candidate,
       queryAddress,
       ignored: ignoredCity ?? null,
+      anchoredByCity: params.anchoredByCity,
     });
-    if (confirmation && !cityConfirmed) {
+    if (confirmation && !cityConfirmed && !confirmedPlaceMatchesCity) {
       return {
         ...confirmation,
         ...confirmationArgs,
@@ -431,7 +438,7 @@ function buildUniqueResult(params: {
   }
   const echoTarget = requireEchoOf ?? queryAddress;
   const mustEcho = requireEchoOf !== undefined || candidate.confidence !== 'high';
-  if (mustEcho && !candidateEchoesQuery(candidate, echoTarget) && !placeConfirmed) {
+  if (mustEcho && !candidateEchoesQuery(candidate, echoTarget) && !confirmedPlaceMatchesCity) {
     return {
       resolution: 'needs_confirmation' as const,
       candidateLabel: candidate.poiName?.trim() || candidate.formattedAddress,
@@ -646,7 +653,15 @@ export function buildGeocodeTool(geocodingService: GeocodingService): ToolBuilde
       }
 
       // 真歧义兜底：未传 city + 命中通用后缀黑名单 → 不打高德，直接让 Agent 反问
-      if (!normalizedCity && hasGenericAmbiguousSuffix(trimmedAddress)) {
+      // 标准地址重调可能带有「吾悦广场」等通名。显式市名只允许发起搜索，落账仍需核对本轮具体地点。
+      const retryWithFullAddress =
+        cityProvenance.ignored &&
+        scanGeoSignalsFromText(trimmedAddress).cityHits.some(
+          (hit) =>
+            trimmedAddress.startsWith('市', hit.end) ||
+            trimmedAddress.slice(hit.start, hit.end).endsWith('市'),
+        );
+      if (!normalizedCity && !retryWithFullAddress && hasGenericAmbiguousSuffix(trimmedAddress)) {
         return buildToolError({
           errorType: TOOL_ERROR_TYPES.GEOCODE_AMBIGUOUS_SUFFIX,
           replyInstruction:
@@ -678,6 +693,7 @@ export function buildGeocodeTool(geocodingService: GeocodingService): ToolBuilde
               queryAddress: trimmedAddress,
               ignoredCity: cityProvenance.ignored,
               nationwideSearch: !normalizedCity,
+              anchoredByCity: Boolean(applicableAnchor.city),
             });
           }
 
@@ -733,6 +749,7 @@ export function buildGeocodeTool(geocodingService: GeocodingService): ToolBuilde
               queryAddress: contextualAddress,
               ignoredCity: cityProvenance.ignored,
               nationwideSearch: !contextualCity,
+              anchoredByCity: Boolean(applicableAnchor.city),
               ...(crossCityCorrection ? { requireEchoOf: trimmedAddress } : {}),
               extra: {
                 contextCorrection: {

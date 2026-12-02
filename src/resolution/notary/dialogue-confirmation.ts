@@ -1,5 +1,6 @@
 import {
   extractDialogueTurns,
+  hasPureAffirmativeTail,
   isAffirmativeAnswer,
   normalizeShortAnswer,
   stripQuoteBlocks,
@@ -30,13 +31,7 @@ export function isAssistantQuestionConfirmedInDialogue(
     if (!normalizedIncludes(ownText, answer)) return false;
     if (isAffirmativeAnswer(normalizeShortAnswer(ownText))) return true;
     // 只核验模型引出的完整肯定词，不从长句中自行寻找「是」给任何字段作证。
-    const token = normalizeShortAnswer(answer);
-    return (
-      token.length > 1 &&
-      isAffirmativeAnswer(token) &&
-      normalizeShortAnswer(ownText).endsWith(token) &&
-      !['不', '没', '错', '改', '？', '?'].some((part) => ownText.includes(part))
-    );
+    return hasPureAffirmativeTail(ownText, normalizeShortAnswer(answer));
   }
   return false;
 }

@@ -1475,11 +1475,16 @@ function selectRequestedInterviewTime(
 ): string | undefined {
   const requested = requestedDate?.normalize('NFKC').trim();
   if (!requested) return undefined;
+  const fixedTime = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/u.test(requested)
+    ? requested + ':00'
+    : requested;
   const matched = slots.filter(
     (slot) =>
       slot.bookingAllowed &&
       slot.interviewTime &&
-      (requested === slot.interviewTime || requested === slot.label),
+      (requested === slot.interviewTime ||
+        fixedTime === slot.interviewTime ||
+        requested === slot.label),
   );
   if (matched.length > 0) {
     return matched.length === 1 ? matched[0].interviewTime : undefined;

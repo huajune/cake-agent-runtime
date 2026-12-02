@@ -1809,6 +1809,38 @@ describe('duliday_interview_precheck（collection form 唯一路径）', () => {
       expect(currentForm?.scheduleDraft?.selectedInterviewTime).toBe(`${tomorrow} 10:00:00`);
     });
 
+    it.each([
+      ['10:00', true],
+      ['10:01', false],
+      ['10:00:59', false],
+    ] as const)('固定时刻请求 %s 与实时槽位逐分核对', async (time, matches) => {
+      const fixedJob = {
+        ...JOB_WITH_TWO_WINDOWS,
+        interviewProcess: {
+          firstInterview: {
+            ...JOB_WITH_TWO_WINDOWS.interviewProcess.firstInterview,
+            periodicInterviewTimes:
+              JOB_WITH_TWO_WINDOWS.interviewProcess.firstInterview.periodicInterviewTimes.map(
+                (day) => ({
+                  ...day,
+                  interviewTimes: [
+                    { interviewStartTime: '10:00', interviewEndTime: '10:00' },
+                    { interviewStartTime: '14:00', interviewEndTime: '14:00' },
+                  ],
+                }),
+              ),
+          },
+        },
+      };
+      sponge.fetchJobs.mockResolvedValue({ jobs: [fixedJob] });
+      currentForm = authorizedForm();
+      context.turnInput.messages = [{ role: 'user', content: '我选明天' + time }];
+      await execute({ jobId: 100, requestedDate: tomorrow + ' ' + time });
+      expect(currentForm?.scheduleDraft?.selectedInterviewTime).toBe(
+        matches ? tomorrow + ' 10:00:00' : undefined,
+      );
+    });
+
     it('已选时段跨资料核对轮保留，候选人确认资料后直接可预约', async () => {
       currentForm = filledForm();
       currentForm.lastRecap = undefined;

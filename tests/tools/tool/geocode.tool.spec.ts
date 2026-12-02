@@ -638,6 +638,21 @@ describe('geocode tool', () => {
         return { ctx, execute: (instance as unknown as { execute: ExecuteFn }).execute };
       };
 
+      it.each(['马陆', '九亭', '张江'])('短地名 %s 与会话城市锚点一致时直接采用', async (place) => {
+        const { ctx, execute } = buildAnchoredTool();
+        (mockGeocodingService.searchCandidates as jest.Mock).mockResolvedValue([
+          makeCandidate({
+            city: '上海市',
+            district: '',
+            poiName: place,
+            formattedAddress: '上海市' + place,
+            confidence: 'high',
+          }),
+        ]);
+        expect(await execute({ address: place })).toMatchObject({ resolution: 'unique' });
+        expect(ctx.ledger.geo.anchors).toHaveLength(1);
+      });
+
       it('地址写明另一城市的区/街镇时按地址采纳，不纠偏到锚点城市', async () => {
         (mockGeocodingService.searchCandidates as jest.Mock).mockResolvedValueOnce([foshanVillage]);
         const { ctx, execute: anchoredExecute } = buildAnchoredTool();
@@ -800,13 +815,30 @@ describe('geocode tool', () => {
         ).toMatchObject({ resolution: 'needs_confirmation' });
         expect(ctx.ledger.geo.anchors).toHaveLength(0);
       }
+      const question = { role: 'assistant', content: '你说的是沈北新区吾悦广场，对吗？' } as const;
+      const retry = {
+        address: String(result.confirmedAddress),
+        city: String(result.confirmedCity),
+      };
       ctx.turnInput.messages = [
-        { role: 'assistant', content: '你说的是沈北新区吾悦广场，对吗？' },
+        question,
         { role: 'user', content: '是的' },
+        { role: 'user', content: '不对，是另一个' },
+      ];
+      expect(await (instance as unknown as { execute: ExecuteFn }).execute(retry)).toMatchObject({
+        resolution: 'needs_confirmation',
+      });
+      ctx.turnInput.messages = [
+        question,
+        { role: 'user', content: '是的' },
+        { role: 'user', content: '帮我看看附近岗位' },
       ];
       expect(
-        await (instance as unknown as { execute: ExecuteFn }).execute({ address: '沈北吾月' }),
-      ).toMatchObject({ resolution: 'unique' });
+        await (instance as unknown as { execute: ExecuteFn }).execute({ ...retry, city: '南京' }),
+      ).toMatchObject({ resolution: 'needs_confirmation' });
+      expect(await (instance as unknown as { execute: ExecuteFn }).execute(retry)).toMatchObject({
+        resolution: 'unique',
+      });
       expect(ctx.ledger.geo.anchors).toHaveLength(1);
     });
   });
@@ -887,6 +919,32 @@ describe('geocode tool', () => {
       expect(instruction).toContain('你是在佛山这边对吧');
       expect(ctx.ledger.geo.anchors).toHaveLength(0);
       expect(ctx.ledger.geo.cityAttestation).toBeUndefined();
+    });
+
+    it.each([
+      ['成都', '你是想了解成都你六姐的兼职吗？'],
+      ['南京', '你在南京路附近上班方便吗？'],
+    ])('提到城市的品牌或路名不能确权 %s', async (city, question) => {
+      const ctx = createToolContext({
+        turnInput: {
+          messages: [
+            { role: 'assistant', content: question },
+            { role: 'user', content: '是的' },
+          ],
+        },
+      });
+      (mockGeocodingService.searchCandidates as jest.Mock).mockResolvedValue([
+        makeCandidate({
+          city: city + '市',
+          district: '',
+          poiName: '文化中心',
+          formattedAddress: city + '市文化中心',
+        }),
+      ]);
+      expect(await run(ctx, { address: '文化中心', city })).toMatchObject({
+        resolution: 'needs_confirmation',
+      });
+      expect(ctx.ledger.geo.anchors).toHaveLength(0);
     });
 
     it('city 无出处被忽略但全国搜落在同一城市 → 仍需确认，不让搜索结果为模型猜测作证', async () => {

@@ -65,8 +65,48 @@ export function normalizeShortAnswer(text: string): string {
  * 并经 recap notary 绑定。
  * 加词前先问：这个词单独成句时，还有别的读法吗？答得上来就别加。
  */
-const AFFIRMATIVE_TOKEN_SOURCE =
-  '是|是的|是滴|是啊|是呀|对|对的|对啊|对呀|嗯|嗯嗯|没错|确认|确定|正确|好的|没问题|(?:就?是)?我?的?(?:本名|真名|真实姓名)';
+const PURE_AFFIRMATIVE_TAILS = [
+  '是的',
+  '是滴',
+  '是啊',
+  '是呀',
+  '对的',
+  '对啊',
+  '对呀',
+  '没错',
+  '本名',
+  '真名',
+  '真实姓名',
+];
+const AFFIRMATIVE_TOKEN_SOURCE = [
+  ...PURE_AFFIRMATIVE_TAILS,
+  '是',
+  '对',
+  '嗯',
+  '嗯嗯',
+  '确认',
+  '确定',
+  '正确',
+  '好的',
+  '没问题',
+  '(?:就?是)?我?的?(?:本名|真名|真实姓名)',
+].join('|');
+
+export function hasConfirmationReservation(text: string): boolean {
+  const remainder = text.replaceAll('没错', '');
+  return ['不', '没', '未', '非', '无', '否', '别', '待', '错', '改', '换', '？', '?'].some(
+    (part) => remainder.includes(part),
+  );
+}
+
+/** 长句只允许非动词性肯定尾词；确认/确定/好的等只在完整短答中作证。 */
+export function hasPureAffirmativeTail(text: string, citedToken?: string): boolean {
+  if (hasConfirmationReservation(text)) return false;
+  const normalized = normalizeShortAnswer(text);
+  return PURE_AFFIRMATIVE_TAILS.some(
+    (token) => (citedToken === undefined || citedToken === token) && normalized.endsWith(token),
+  );
+}
 
 const AFFIRMATIVE_ANSWER_RE = new RegExp(`^(?:${AFFIRMATIVE_TOKEN_SOURCE})$`, 'u');
 

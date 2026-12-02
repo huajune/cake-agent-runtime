@@ -2,6 +2,8 @@ import { normalizeDistrictForLookup, scanGeoSignalsFromText } from '@resolution/
 import { normalizeCitationText, normalizedIncludes } from '@resolution/notary/text-normalization';
 import {
   extractDialogueTurns,
+  hasConfirmationReservation,
+  hasPureAffirmativeTail,
   isAffirmativeAnswer,
   normalizeShortAnswer,
   stripQuoteBlocks,
@@ -141,21 +143,40 @@ export function isConfirmedByCandidate(
   latestOnly = false,
 ): boolean {
   const turns = extractDialogueTurns(messages);
+  const confirmsPlace = (question: string) =>
+    QUESTION_TONE_PATTERN.test(question) &&
+    !question.includes('还是') &&
+    !question.includes('哪') &&
+    keys.some((key) => key.length >= MIN_MATCH_LENGTH && normalizedIncludes(question, key));
+
+  if (latestOnly) {
+    if (turns.at(-1)?.role !== 'user') return false;
+    let firstAnswer = turns.length - 1;
+    while (firstAnswer > 0 && turns[firstAnswer - 1].role === 'user') firstAnswer--;
+    const question = turns[firstAnswer - 1];
+    if (!question || !confirmsPlace(stripTimeContext(stripQuoteBlocks(question.text))))
+      return false;
+    const answers = turns
+      .slice(firstAnswer)
+      .map((turn) => stripQuoteBlocks(stripTimeContext(turn.text)).trim());
+    if (answers.some((answer) => hasConfirmationReservation(answer))) return false;
+    return answers.some((answer) => {
+      const firstClause = answer.split(/[，,。！!；;\n]/u)[0];
+      return (
+        isAffirmativeAnswer(normalizeShortAnswer(firstClause)) || hasPureAffirmativeTail(answer)
+      );
+    });
+  }
   for (let i = turns.length - 2; i >= 0; i -= 1) {
     const question = turns[i];
     const answer = turns[i + 1];
     if (
       question.role === 'assistant' &&
       answer.role === 'user' &&
-      QUESTION_TONE_PATTERN.test(question.text) &&
-      !question.text.includes('还是') &&
-      keys.some(
-        (key) => key.length >= MIN_MATCH_LENGTH && normalizedIncludes(question.text, key),
-      ) &&
+      confirmsPlace(question.text) &&
       isAffirmativeAnswer(normalizeShortAnswer(stripQuoteBlocks(stripTimeContext(answer.text))))
     )
       return true;
-    if (latestOnly) break;
   }
   return false;
 }

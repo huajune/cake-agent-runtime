@@ -44,12 +44,16 @@ export function isNameAuthoritative(name: string, messages: readonly unknown[]):
     if (turn.role !== 'assistant' || answer?.role !== 'user') return false;
     const question = stripTimeContext(turn.text).trim();
     if (
-      !/(?:^|[，,。！!\n])\s*(?:请问|请提供|麻烦提供)?(?:一下)?(?:你|您)(?:的)?(?:真实姓名|姓名|真名|身份证上的姓名|怎么称呼)(?:是(?:什么)?|叫什么)?[？?呢吗。！!\s]*$/u.test(
+      !/(?:^|[，,。！!；;\n])\s*(?:请问|请提供|麻烦提供|方便发)?(?:一下)?(?:你|您)(?:的)?(?:真实姓名|姓名|真名|身份证上的(?:姓名|名字)|怎么称呼)(?:是(?:什么)?|叫什么)?(?:[，,]\s*方便登记)?[？?呀呢吗。！!\s]*$/u.test(
         question,
       )
     )
       return false;
-    return stripTimeContext(stripQuoteBlocks(answer.text)).trim() === target;
+    return (
+      stripQuoteBlocks(stripTimeContext(answer.text))
+        .trim()
+        .replace(/[。.!！]+$/u, '') === target
+    );
   });
 }
 
