@@ -68,8 +68,11 @@ const PRECEDING_NEGATION_TAIL = /(?:不要|不想去|不去|不做|不干|不报
 const PRECEDING_INTERROGATIVE_TAIL = /(?:要不要|去不去|想不想|做不做|干不干|报不报)$/;
 
 /** 品牌后置否定头（作用于品牌片段之后的窗口）。 */
-const FOLLOWING_NEGATION_HEAD =
-  /^(?:就|也|都|我)?(?:不要了?|不去了?|不做|不干|不报|不考虑|不行|算了|就算了)/;
+const FOLLOWING_NEGATION_HEAD = /^(?:就|也|都|我)?(?:不要了?|不去了?|不考虑|不行|算了|就算了)/;
+
+/** “不做/不干/不报”后接政策或班次词（如“不报销健康证”“不做夜班”）并非排斥品牌，仅在独立收尾或带“了”时判否定。 */
+const FOLLOWING_ACTION_NEGATION_HEAD =
+  /^(?:就|也|都|我)?(?:不做|不干|不报名?)(?:(?:了|啦|吧|啊|呀|哦)?(?:$|[，。！？；;,!?\n\r、])|了)/;
 
 /** “品牌不要人嘛 / 不招人吗”是在问招聘状态，不是表达品牌排斥。 */
 const FOLLOWING_HIRING_QUESTION_HEAD =
@@ -93,12 +96,10 @@ export function isBrandSpanNegated(
   if (PRECEDING_NEGATION_TAIL.test(before) && !PRECEDING_INTERROGATIVE_TAIL.test(before)) {
     return true;
   }
-  const after = normalizedClause.slice(
-    spanStart + spanLength,
-    spanStart + spanLength + NEGATION_WINDOW,
-  );
+  const fullAfter = normalizedClause.slice(spanStart + spanLength);
+  const after = fullAfter.slice(0, NEGATION_WINDOW);
   if (FOLLOWING_HIRING_QUESTION_HEAD.test(after)) return false;
-  return FOLLOWING_NEGATION_HEAD.test(after);
+  return FOLLOWING_NEGATION_HEAD.test(after) || FOLLOWING_ACTION_NEGATION_HEAD.test(fullAfter);
 }
 
 // ==================== 履历语境判定 ====================
@@ -157,7 +158,7 @@ export function isBrandSpanHistoryContext(
  * （"不要全家" → "全家"）。只服务匹配通道，极性判定仍在原子句上进行。
  */
 const POLARITY_CONTROL_STRIP_REGEX =
-  /不要|不想去|不去|不做|不干|不报|别推|排除|除了|不考虑|不行|就算了|算了|都可以|都行|都能/g;
+  /不要|不想去|不去|不做|不干|不报名?(?!销)|别推|排除|除了|不考虑|不行|就算了|算了|都可以|都行|都能/g;
 
 export function stripPolarityControlWords(normalizedText: string): string {
   return normalizedText.replace(POLARITY_CONTROL_STRIP_REGEX, '');
