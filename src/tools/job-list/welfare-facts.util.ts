@@ -26,6 +26,54 @@ import { type WelfareKind } from '@shared-types/welfare.types';
 export { WELFARE_KINDS, type WelfareKind } from '@shared-types/welfare.types';
 
 const TRAINING_WORD = /\btraining\b/giu;
+const CANDIDATE_PAYMENT_WORDS = [
+  '自理',
+  '自付',
+  '代扣',
+  '收取',
+  '扣除',
+  '承担',
+  '另收',
+  '自费',
+  '扣款',
+  '缴纳',
+] as const;
+const CANDIDATE_PAYMENT_PATTERN =
+  /(?:候选人|员工|本人|个人|自行|工资|薪资)[^。；;\n]{0,8}(?:支付|承担|交|付|扣)/u;
+const TRAINING_FEE_REFERENCE =
+  /(?:(?:该|此|上述|这项|本项)费用|服务费|培训包(?:费用|服务费)?|培训费)/u;
+const OTHER_EXPENSE_SUBJECT =
+  /(?:工服|制服|健康证|体检|餐饮|员工餐|餐费|住宿|宿舍|交通|押金|社保|保险)/u;
+
+function hasCandidatePaymentClause(text: string): boolean {
+  return (
+    CANDIDATE_PAYMENT_WORDS.some((word) => text.includes(word)) ||
+    CANDIDATE_PAYMENT_PATTERN.test(text)
+  );
+}
+
+/** 后续整句明确指向同一培训费用（或紧邻后句无其他费用主语）且含付费/扣款条款时，不得改写为补贴。 */
+function hasFollowUpTrainingFeePayment(fields: readonly string[], startIndex: number): boolean {
+  const sentences: string[] = [];
+  let current = '';
+  for (let cursor = startIndex; cursor < fields.length; cursor += 1) {
+    const token = fields[cursor] ?? '';
+    if (cursor % 2 === 1 && /[；;。\n]/u.test(token)) {
+      if (current.trim()) sentences.push(current.trim());
+      current = '';
+    } else {
+      current += token;
+    }
+  }
+  if (current.trim()) sentences.push(current.trim());
+  return sentences.some((sentence, sentenceIndex) => {
+    if (!hasCandidatePaymentClause(sentence)) return false;
+    return (
+      TRAINING_FEE_REFERENCE.test(sentence) ||
+      (sentenceIndex === 0 && !OTHER_EXPENSE_SUBJECT.test(sentence))
+    );
+  });
+}
 
 /** 培训包费用的字段可跨行或带编号，明确自付、收费或扣款时保留原文。 */
 export function formatTrainingPackageMemo(memo: unknown): string {
@@ -51,22 +99,25 @@ export function formatTrainingPackageMemo(memo: unknown): string {
     inTrainingPackage = false;
     // 同句逗号或紧邻换行常补充付费方与扣款条件（如「服务费50元，候选人自付」「服务费50元\n从工资扣除」）。
     let trailing = '';
+    let nextSentenceIndex = -1;
     for (let cursor = index + 1; cursor < fields.length; cursor += 2) {
       const sep = fields[cursor] ?? '';
       const nextPart = fields[cursor + 1] ?? '';
-      if (/[；;。]/u.test(sep)) break;
+      if (/[；;。]/u.test(sep)) {
+        nextSentenceIndex = cursor + 1;
+        break;
+      }
       if (!nextPart.trim()) continue;
       trailing += sep + nextPart;
-      if (cursor >= index + 3) break;
+      if (cursor >= index + 3) {
+        nextSentenceIndex = cursor + 2;
+        break;
+      }
     }
     const paymentClause = field + trailing;
     if (
-      ['自理', '自付', '代扣', '收取', '扣除', '承担', '另收', '自费', '扣款', '缴纳'].some(
-        (word) => paymentClause.includes(word),
-      ) ||
-      /(?:候选人|员工|本人|个人|自行|工资|薪资)[^。；;\n]{0,8}(?:支付|承担|交|付|扣)/u.test(
-        paymentClause,
-      )
+      hasCandidatePaymentClause(paymentClause) ||
+      (nextSentenceIndex >= 0 && hasFollowUpTrainingFeePayment(fields, nextSentenceIndex))
     )
       return field;
     hasTrainingFee = true;
