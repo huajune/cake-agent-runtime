@@ -1051,9 +1051,21 @@ function revalidateExistingScheduleDraft(
     return draft;
   }
   const ongoing = resolveOngoingDraftWindow(draft.selectedInterviewTime, liveSlots);
-  if (ongoing?.interviewTime) return { ...draft, selectedInterviewTime: ongoing.interviewTime };
+  if (
+    ongoing?.interviewTime &&
+    !selectedInterviewPeriodConflicts(
+      ongoing.interviewTime,
+      undefined,
+      draft.sourceText,
+      [],
+      undefined,
+      draft.requestedPeriod,
+    )
+  ) {
+    return { ...draft, selectedInterviewTime: ongoing.interviewTime };
+  }
   const { selectedInterviewTime: _expired, ...remaining } = draft;
-  return remaining.requestedDate ? remaining : undefined;
+  return remaining.requestedDate || remaining.requestedPeriod ? remaining : undefined;
 }
 
 function replaceScheduleDraft(

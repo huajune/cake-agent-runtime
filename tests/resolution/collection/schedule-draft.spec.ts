@@ -1,4 +1,7 @@
-import { reconcileScheduleDraft } from '@resolution/collection/form-writes';
+import {
+  reconcileScheduleDraft,
+  type LiveBookableInterviewSlot,
+} from '@resolution/collection/form-writes';
 import { createForm, type ContractFieldDef } from '@resolution/collection/form.types';
 
 const FIELD: ContractFieldDef = {
@@ -268,5 +271,58 @@ describe('reconcileScheduleDraft', () => {
         sourceText: '改到14:01',
       }).scheduleDraft?.selectedInterviewTime,
     ).toBeUndefined();
+  });
+
+  it('进行中窗口跨中午推进后与已保存 requestedPeriod 冲突时，清除 selectedInterviewTime 要求重新选时', () => {
+    const crossedNoonSlots: LiveBookableInterviewSlot[] = [
+      {
+        date: '2026-09-01',
+        interviewTime: '2026-09-01 12:01',
+        bookingAllowed: true,
+        interviewTimeFlexible: true,
+        startTime: '10:00',
+        endTime: '18:00',
+      },
+    ];
+    const form = createForm({ jobId: 100, contract: [FIELD] });
+    form.scheduleDraft = {
+      requestedDate: '2026-09-01',
+      requestedPeriod: 'morning',
+      selectedInterviewTime: '2026-09-01 11:59',
+      sourceText: '今天上午',
+    };
+    const refreshed = reconcileScheduleDraft(form, {
+      waitNotice: false,
+      liveSlots: crossedNoonSlots,
+      candidateTexts: ['我叫张三'],
+    });
+    expect(refreshed.scheduleDraft).toEqual({
+      requestedDate: '2026-09-01',
+      requestedPeriod: 'morning',
+      sourceText: '今天上午',
+    });
+
+    const stillMorningSlots: LiveBookableInterviewSlot[] = [
+      {
+        date: '2026-09-01',
+        interviewTime: '2026-09-01 11:15',
+        bookingAllowed: true,
+        interviewTimeFlexible: true,
+        startTime: '10:00',
+        endTime: '18:00',
+      },
+    ];
+    form.scheduleDraft = {
+      requestedDate: '2026-09-01',
+      requestedPeriod: 'morning',
+      selectedInterviewTime: '2026-09-01 10:30',
+      sourceText: '今天上午',
+    };
+    const advanced = reconcileScheduleDraft(form, {
+      waitNotice: false,
+      liveSlots: stillMorningSlots,
+      candidateTexts: ['我叫张三'],
+    });
+    expect(advanced.scheduleDraft?.selectedInterviewTime).toBe('2026-09-01 11:15');
   });
 });
