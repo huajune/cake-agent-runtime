@@ -53,29 +53,39 @@ function calendarDay(text: string, at: number | null): string | null {
   return formatLocalDate(new Date(at + offset * DAY_MS));
 }
 
+const DEADLINE_SENTENCE_CUE =
+  /(?:截止|截至|最晚|最迟|必须|为止|之前|之内|以内|完成|(?<!提)前|内(?:完成|做)|\d{2}:\d{2})/u;
+
 function deadlineFacts(text: string, at: number | null, now: number, signupAt?: number) {
-  return Array.from(text.matchAll(DEADLINE_FACT)).flatMap((match) => {
-    const { day, clock, dateOnly } = match.groups!;
-    const date = day ?? dateOnly;
-    const prefix = text.slice(0, match.index);
-    const suffix = text.slice((match.index ?? 0) + match[0].length);
-    if (dateOnly && /^[今明后当次]/u.test(dateOnly)) {
-      const explicitCutoff =
-        ['截止', '截至', '截止日期是', '截止时间为', '最晚', '最迟', '必须在'].some((label) =>
-          prefix.endsWith(label),
-        ) || ['前', '之前', '为止', '截止'].some((label) => suffix.startsWith(label));
-      if (!explicitCutoff) return [];
+  const facts: Array<{ day?: string | null; clock?: string }> = [];
+  for (const sentence of text.split(/[。！？；;\n]+/u)) {
+    if (!sentence) continue;
+    const hasCue = DEADLINE_SENTENCE_CUE.test(sentence);
+    const sentenceFacts: Array<{ day?: string | null; clock?: string }> = [];
+    for (const match of sentence.matchAll(DEADLINE_FACT)) {
+      const { day, clock, dateOnly } = match.groups!;
+      const date = day ?? dateOnly;
+      const prefix = sentence.slice(0, match.index);
+      if (dateOnly && /^[今明后当次]/u.test(dateOnly) && !hasCue) continue;
+      const relativeToSignup =
+        (date === '次日' || date === '当日' || date === '当天') &&
+        (prefix.endsWith('报名') || prefix.endsWith('报名后'));
+      // “报名次日”只按报名事件换算；无时间戳岗位的纯月日可使用当前日历年。
+      let referenceAt = at;
+      if (relativeToSignup)
+        referenceAt = signupAt !== undefined && Number.isFinite(signupAt) ? signupAt : null;
+      else if (date && /^\d/u.test(date) && referenceAt === null) referenceAt = now;
+      const resolvedDay = date ? calendarDay(date, referenceAt) : undefined;
+      const previous = sentenceFacts.at(-1);
+      if (!date && clock && previous && previous.day !== undefined && !previous.clock) {
+        previous.clock = clock;
+      } else {
+        sentenceFacts.push({ day: resolvedDay, clock });
+      }
     }
-    const relativeToSignup =
-      (date === '次日' || date === '当日' || date === '当天') &&
-      (prefix.endsWith('报名') || prefix.endsWith('报名后'));
-    // “报名次日”只按报名事件换算；无时间戳岗位的纯月日可使用当前日历年。
-    let referenceAt = at;
-    if (relativeToSignup)
-      referenceAt = signupAt !== undefined && Number.isFinite(signupAt) ? signupAt : null;
-    else if (date && /^\d/u.test(date) && referenceAt === null) referenceAt = now;
-    return [{ day: date ? calendarDay(date, referenceAt) : undefined, clock }];
-  });
+    facts.push(...sentenceFacts);
+  }
+  return facts;
 }
 
 /** 引文选取由现有复聊模型负责；只核实引文及其中可换算的日历日、钟点。 */

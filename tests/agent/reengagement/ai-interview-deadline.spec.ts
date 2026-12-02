@@ -19,6 +19,9 @@ describe('AI 面试回复的具体日期、钟点与引文', () => {
     ['请在15:30前完成', '2026年6月25日15点半前完成', null, false],
     ['最晚今天完成', '最晚明天完成', yesterday, true],
     ['截止日期是明天', '最晚明天完成', yesterday, false],
+    ['明天必须在15:30前完成AI面试。', '今天15:30前完成AI面试', now, false],
+    ['明天必须在15:30前完成AI面试。', '明天15:30前完成AI面试', now, true],
+    ['请在明天之内完成AI面试。', '', null, false],
     ['今天方便可做，早点或晚一点都行', '', null, true],
   ] as const)('%s / %s', (message, quote, sentAt, allowed) => {
     expect(hasAttestedAiDeadline(message, quote, [{ text: quote, sentAt }], now, yesterday)).toBe(
