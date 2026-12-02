@@ -113,7 +113,6 @@ const DISTRICT_SUFFIXES_BY_CITY = listUniqueDistrictCityEntries().reduce(
 /** "品牌ID：10239" 行的格式契约（两侧 prompt 已约定，§8.1）。 */
 const BRAND_ID_CONTRACT_REGEX = /品牌\s*ID\s*[：:]\s*(\d{1,10})/gi;
 
-
 interface ClauseMatch {
   entries: BrandCatalogCandidate[];
   matchType: Extract<BrandMatchType, 'canonical_exact' | 'alias_exact' | 'alias_containment'>;

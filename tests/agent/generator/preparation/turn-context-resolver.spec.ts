@@ -2,6 +2,7 @@ import type { TurnSourceSnapshot } from '@agent/generator/preparation/turn-data-
 import type { BrandItem } from '@sponge/sponge.types';
 import type { CorpusBlock } from '@shared-types/corpus.types';
 import type { RecommendedJobSummary } from '@resolution/job/types';
+import { bookingBrandMismatch } from '@tools/booking/booking-guards.util';
 import { finalizeVisualFactSheet } from '@resolution/signal/visual';
 import { sessionFactsOf } from '../../../helpers/session-facts.fixture';
 import { testTurnHint, testTurnHints } from '../../../helpers/turn-hints.fixture';
@@ -102,6 +103,26 @@ describe('resolveTurnContext', () => {
     const brand = resolveTurnContext(input).toolModel.turnInput.currentCandidateBrand;
     expect(typeof brand === 'object' ? brand.brandId : undefined).toBe(expected);
   });
+
+  it.each([
+    ['得闲饮茶佛山', 82, '其他品牌', false],
+    ['我是得闲饮茶佛山', 82, '其他品牌', false],
+    ['我就想应聘得闲饮茶', 82, '得闲饮茶', true],
+    ['我就想应聘得闲饮茶', 21, '更新后的展示名', false],
+    ['姓名：王丽，得闲饮茶还招人吗？', 82, '其他品牌', false],
+  ] as const)(
+    '报名品牌从候选人原话经 resolver 到预检守卫：%s / %s',
+    (text, jobBrandId, jobBrandName, blocked) => {
+      const input = buildResolverInput({ contactName: '得闲饮茶佛山' });
+      (input.sources as TurnSourceSnapshot).brandCatalog = [
+        { id: 21, name: '得闲饮茶', aliases: [] },
+      ];
+      input.normalizedInput.currentTurnTexts = [text];
+      const selected = resolveTurnContext(input).toolModel.turnInput.currentCandidateBrand;
+      const job = { basicInfo: { jobId: 1, brandId: jobBrandId, brandName: jobBrandName } };
+      expect(Boolean(bookingBrandMismatch(job, selected))).toBe(blocked);
+    },
+  );
 
   it('passes remembered candidate and presented jobs into the location tool context', () => {
     const input = buildResolverInput();
