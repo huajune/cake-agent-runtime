@@ -1128,8 +1128,12 @@ describe('duliday_interview_precheck（collection form 唯一路径）', () => {
         producer: 'candidate_quote',
       },
     };
-    const correction = async (quote: string) => {
-      context.turnInput.messages = [{ role: 'user', content: quote }];
+    const correction = async (quote: string, followup?: string) => {
+      context.turnInput.messages = [
+        { role: 'assistant', content: '你现在愿意办理吗？' },
+        { role: 'user', content: quote },
+      ];
+      if (followup) context.turnInput.messages.push({ role: 'user', content: followup });
       return execute({
         jobId: 100,
         fieldValueProposals: [
@@ -1147,7 +1151,7 @@ describe('duliday_interview_precheck（collection form 唯一路径）', () => {
     expect(pending._replyInstruction).toContain('中性询问');
     expect(pending.rejection.candidateMessage).toContain('按你现在的实际意愿重新核实');
     expect(currentForm.slots[105].state).toBe('disqualified');
-    const updated = await correction('没有健康证，我愿意办理');
+    const updated = await correction('我愿意办理', '那就这家');
     expect(updated.nextAction).toBe('collect_fields');
     expect(currentForm.slots[105].state).toBe('filled');
   });

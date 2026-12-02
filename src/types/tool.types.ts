@@ -9,7 +9,7 @@ import type { RecommendedJobSummary } from '@resolution/job/types';
 import type { UserProfile } from '@memory/long-term/long-term.types';
 import type { MessageType } from '@enums/message-callback.enum';
 import type { LaborFormIntentDecision } from '@resolution/labor-form';
-import type { SessionBrandState } from '@resolution/brand/brand-resolution.types';
+import type { SessionBrandRef, SessionBrandState } from '@resolution/brand/brand-resolution.types';
 import type { GeocodeLocationAnchor, TurnLedger } from './turn.types';
 import type { CorpusBlock } from './corpus.types';
 import type { FinalizedVisualFactSheet } from '@resolution/signal/visual';
@@ -106,7 +106,7 @@ export interface ToolTurnInputContext {
   corpusBlocks?: CorpusBlock[];
   currentUserMessage?: string;
   /** 本轮候选人本人唯一、无歧义且逐字命中目录的正向品牌。 */
-  currentCandidateBrand?: string;
+  currentCandidateBrand?: SessionBrandRef | string;
   currentLaborFormIntent?: LaborFormIntentDecision;
   imageMessageIds?: string[];
   imageUrls?: string[];

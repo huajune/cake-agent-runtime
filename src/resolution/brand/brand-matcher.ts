@@ -13,7 +13,8 @@
  */
 
 import type { BrandItem } from '@/sponge/sponge.types';
-import { stripLocationShareMarkup } from '@resolution/signal/markers';
+import { stripLocationShareMarkup, stripTimeContext } from '@resolution/signal/markers';
+import { maskSelfIntroductionValue } from '@resolution/signal/self-introduction';
 import { listUniqueDistrictCityEntries } from '@resolution/geo';
 import {
   BRAND_CONFIDENCE,
@@ -112,6 +113,13 @@ const DISTRICT_SUFFIXES_BY_CITY = listUniqueDistrictCityEntries().reduce(
 /** "品牌ID：10239" 行的格式契约（两侧 prompt 已约定，§8.1）。 */
 const BRAND_ID_CONTRACT_REGEX = /品牌\s*ID\s*[：:]\s*(\d{1,10})/gi;
 
+export function candidateBrandText(text: string, contactName?: string): string {
+  const content = stripTimeContext(text).trim();
+  if (contactName && normalizeForBrandMatch(content) === normalizeForBrandMatch(contactName))
+    return '';
+  return maskSelfIntroductionValue(content, (value) => SELF_INTRO_JOB_HINT_PATTERN.test(value));
+}
+
 interface ClauseMatch {
   entries: BrandCatalogCandidate[];
   matchType: Extract<BrandMatchType, 'canonical_exact' | 'alias_exact' | 'alias_containment'>;
@@ -143,12 +151,15 @@ export function resolveBrands(
   text: string | null | undefined,
   source: BrandResolutionSource,
   catalog: ReadonlyArray<BrandItem>,
+  contactName?: string,
 ): BrandResolution[] {
   const trimmed = text?.trim();
   if (!trimmed || catalog.length === 0) return [];
 
   // 位置分享段先整体剥除再解析（含品类展开轨——场所名里的品类词同样不是意向）。
-  const content = stripLocationShareSegments(trimmed);
+  const content = stripLocationShareSegments(
+    source === 'user_text' ? candidateBrandText(trimmed, contactName) : trimmed,
+  );
   if (!content.trim()) return [];
 
   const index = buildBrandCatalogIndex(catalog);

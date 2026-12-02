@@ -1,5 +1,8 @@
 import type { JobDetail } from '@sponge/sponge.types';
-import { runBookingScheduleAndNameGuards } from '@tools/booking/booking-guards.util';
+import {
+  bookingBrandMismatch,
+  runBookingScheduleAndNameGuards,
+} from '@tools/booking/booking-guards.util';
 
 function makeWindowJob(): JobDetail {
   return {
@@ -17,7 +20,70 @@ function makeWindowJob(): JobDetail {
 
 describe('runBookingScheduleAndNameGuards', () => {
   it.each([
+    ['改上午十点', '10:00'],
+    ['我确认明天上午', '10:00'],
+    ['我选11:00', '11:00'],
+  ])('本轮改选 %s 优先于旧的下午偏好', (choice, clock) => {
+    expect(
+      runBookingScheduleAndNameGuards({
+        job: makeWindowJob(),
+        name: '王丽',
+        interviewTime: '2099-12-31 ' + clock + ':00',
+        timeSelection: choice,
+        savedTimeSelection: '明天下午',
+      }),
+    ).toBeNull();
+  });
+  it('双方有品牌 ID 时优先比 ID，旧来源缺 ID 时比较规范名', () => {
+    const job = { basicInfo: { jobId: 1, brandId: 42, brandName: '测试品牌' } };
+    expect(bookingBrandMismatch(job, { brandId: 42, canonicalName: '旧品牌名' })).toBeUndefined();
+    expect(bookingBrandMismatch(job, { brandId: 17, canonicalName: '测试品牌' })).toContain(
+      '测试品牌',
+    );
+    expect(bookingBrandMismatch(job, '测试品牌')).toBeUndefined();
+    expect(bookingBrandMismatch(job, { brandId: null, canonicalName: '其他品牌' })).toContain(
+      '其他品牌',
+    );
+  });
+  it('当前13:00，已开始的窗口仅允许从本分钟到结束前提交', () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-05-19T13:00:00+08:00'));
+    try {
+      const job = {
+        basicInfo: { jobId: 1 },
+        interviewProcess: {
+          firstInterview: {
+            fixedInterviewTimes: [
+              {
+                interviewDate: '2026-05-19',
+                interviewTimes: [{ interviewStartTime: '10:00', interviewEndTime: '17:00' }],
+              },
+            ],
+          },
+        },
+      };
+      for (const [clock, past] of [
+        ['10:00', true],
+        ['12:59', true],
+        ['13:00', false],
+        ['16:00', false],
+      ] as const) {
+        const error = runBookingScheduleAndNameGuards({
+          job,
+          name: '王丽',
+          interviewTime: '2026-05-19 ' + clock + ':00',
+        });
+        expect(Boolean(error)).toBe(past);
+      }
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+  it.each([
     ['下午', '11:00:00', true],
+    ['星期三下午', '11:00:00', true],
+    ['明天下午有空', '11:00:00', true],
+    ['好的，明天下午', '11:00:00', true],
+    ['上午不行，改下午', '11:00:00', true],
     ['我选明天下午面试 [消息发送时间：12:11 星期三]', '11:00:00', true],
     ['[引用 小陈：明天下午] 明天上午', '11:00:00', false],
     ['明天下午', '13:00:00', false],

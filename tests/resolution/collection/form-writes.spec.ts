@@ -573,6 +573,43 @@ describe('防线 3 · 先筛后收：命中 rejectedOptions 当轮即 disqualifi
       state: 'filled',
       value: { sourceText: accepts, optionCodes: ['2'] },
     });
+    for (const answer of ['我愿意办理', '那我接受办理', '好的，接受办理']) {
+      const patch = {
+        ...correction,
+        sourceText: answer,
+        candidateTexts: [answer, '就这家'],
+        messages: [
+          assistantMessage('现在接受办理吗？'),
+          userMessage(answer),
+          userMessage('就这家'),
+        ],
+      };
+      expect(applyFieldValueProposal(rejected, HEALTH_CERT_FIELD, proposal(patch)).outcome).toBe(
+        'reopened',
+      );
+      for (const contrary of ['我不想办', '我有健康证']) {
+        const result = applyFieldValueProposal(
+          rejected,
+          HEALTH_CERT_FIELD,
+          proposal({
+            ...patch,
+            candidateTexts: [answer, contrary],
+            messages: [assistantMessage('我核验一下'), userMessage(answer), userMessage(contrary)],
+          }),
+        );
+        expect(result.form).toBe(rejected);
+      }
+      expect(
+        applyFieldValueProposal(
+          rejected,
+          HEALTH_CERT_FIELD,
+          proposal({
+            ...patch,
+            messages: [userMessage(answer), assistantMessage('这家吗？'), userMessage('就这家')],
+          }),
+        ).form,
+      ).toBe(rejected);
+    }
     const question = '那接受办理呢可以吗';
     const pending = applyFieldValueProposal(
       rejected,
@@ -621,6 +658,34 @@ describe('防线 3 · 先筛后收：命中 rejectedOptions 当轮即 disqualifi
     };
     const correction = { value: '接受', optionCodes: ['Y'], sourceText: '接受', restatement: true };
     expect(applyFieldValueProposal(rejected, work, proposal(correction)).outcome).toBe('reopened');
+    for (const answer of ['没问题，我接受', '不好意思看错了，接受']) {
+      expect(
+        applyFieldValueProposal(rejected, work, proposal({ ...correction, sourceText: answer }))
+          .outcome,
+      ).toBe('reopened');
+    }
+    const multi = {
+      ...work,
+      fieldType: 'MULTIPLE_OPTION' as const,
+      acceptedOptions: [
+        { optionCode: 'A', optionLabel: '早班' },
+        { optionCode: 'P', optionLabel: '晚班' },
+      ],
+    };
+    const selection = { value: '早班、晚班', optionCodes: ['A', 'P'], restatement: true };
+    expect(
+      applyFieldValueProposal(
+        rejected,
+        multi,
+        proposal({ ...selection, sourceText: '可以早班、晚班' }),
+      ).outcome,
+    ).toBe('reopened');
+    for (const answer of ['只上早班', '早班，不晚班', '早班，不能上晚班', '早班、晚班可以吗？']) {
+      expect(
+        applyFieldValueProposal(rejected, multi, proposal({ ...selection, sourceText: answer }))
+          .form,
+      ).toBe(rejected);
+    }
     expect(
       applyFieldValueProposal(
         rejected,

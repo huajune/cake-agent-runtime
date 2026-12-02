@@ -77,9 +77,6 @@
 
 候选人主动明确更正办证或工作条件意愿时，复用本岗契约、核验本轮引文并重新筛选。年龄、学历、户籍、身高体重和已持证状态等客观条件继续锁定。
 
-- 落点：`src/resolution/collection/form-writes.ts#applyFieldValueProposal`
-- 验证：`tests/resolution/collection/form-writes.spec.ts`
-
 已知身份、年龄或性别不符时不推荐或收资；身份未知时先确认身份再发其余资料。年龄边界依预检结论处理，内部筛选数值不对外披露。
 
 - 状态：现行基线
@@ -87,6 +84,8 @@
 - 落点：`src/agent/generator/context/sections/procedural/rules/id.md#ID-06`
 - 落点：`src/tools/collection/collection-form.service.ts#CollectionFormService`
 - 落点：`src/tools/duliday-interview-precheck.tool.ts#buildInterviewPrecheckTool`
+- 落点：`src/resolution/collection/form-writes.ts#applyFieldValueProposal`
+- 验证：`tests/resolution/collection/form-writes.spec.ts`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#student_acceptance_contradiction`
 - 落点：`src/agent/guardrail/output/rules/student-acceptance.rule.ts#detectStudentAcceptanceContradiction`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
@@ -151,7 +150,7 @@
 
 ## 变更记录
 
-- 2026-12-01：根据 gpfb0ri5 与用户裁定，筛退后只接受候选人主动明确更正的本轮意愿。若本人先询问「那接受办理呢可以吗」，可说明能够重新核验并询问其当前意愿，待明确答复再登记。工作项与筛退原因继续按原有披露范围承接。
+- 2026-12-01，gpfb0ri5 出现候选人询问办证后重新报名。2026-12-02 复核本轮连续答复与契约选项，候选人亲口接受办证或工作条件后才重开该意愿字段；询问或回复持证状态时保持原判。
 
 - 2026-11-04：按用户裁定补齐公开工期/班次的披露分类；敏感拒因与投诉回应保持既有行为。来源同 SH 主题 audit 459023。
 

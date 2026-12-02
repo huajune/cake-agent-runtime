@@ -94,7 +94,10 @@ const BARE_ANSWER_MATCHERS: ReadonlyArray<{ test: RegExp; status: DeterminateSta
 ];
 
 function matchBareAnswer(text: string): DeterminateStatus | null {
-  const compact = text.normalize('NFKC').trim();
+  const compact = text
+    .normalize('NFKC')
+    .trim()
+    .replace(/^(?:好的[,、]\s*|那我|我)/u, '');
   if (!compact) return null;
   return BARE_ANSWER_MATCHERS.find(({ test }) => test.test(compact))?.status ?? null;
 }

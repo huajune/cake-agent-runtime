@@ -19,8 +19,10 @@ import type {
 import { unwrapSessionFacts, unwrapSessionFactValue } from '@memory/short-term/short-term.types';
 import type { RecommendedJobSummary } from '@resolution/job/types';
 import { classifyStudentEligibility } from '@resolution/job';
+import { declarativeOptionSegments } from '@resolution/collection/option-matching';
 import type {
   BrandResolutionSource,
+  SessionBrandRef,
   SessionBrandState,
 } from '@resolution/brand/brand-resolution.types';
 import {
@@ -244,7 +246,11 @@ export function resolveTurnContext(input: {
       }
     : null;
   const toolModel = resolveToolContextModel({
-    currentCandidateBrand: currentBookingBrand(normalizedInput.currentTurnTexts, sources),
+    currentCandidateBrand: currentBookingBrand(
+      normalizedInput.currentTurnTexts,
+      sources,
+      params.contactName,
+    ),
     params,
     memory: sources.memory,
     normalizedMessages,
@@ -280,18 +286,17 @@ export function resolveTurnContext(input: {
 function currentBookingBrand(
   messages: readonly string[],
   sources: TurnSourceSnapshot,
-): string | undefined {
-  const text = extractCandidateTexts(messages.map((content) => ({ role: 'user', content }))).join(
-    '\n',
+  contactName?: string,
+): SessionBrandRef | undefined {
+  const texts = extractCandidateTexts(messages.map((content) => ({ role: 'user', content })));
+  const signals = texts.flatMap((text) =>
+    declarativeOptionSegments(text).flatMap((statement) =>
+      resolveBrands(statement, 'user_text', sources.brandCatalog ?? [], contactName),
+    ),
   );
-  const signals = resolveBrands(text, 'user_text', sources.brandCatalog ?? []);
   if (signals.some((signal) => signal.ambiguous)) return undefined;
-  const grounded = signals.filter(
-    (signal) =>
-      signal.intentPolarity !== 'positive' ||
-      (!signal.historyContext && !signal.sourceText?.includes('不')),
-  );
-  return adjudicateBrandState(initBrandState({}), grounded).currentBrand?.canonicalName;
+  const grounded = signals.filter((signal) => !signal.historyContext);
+  return adjudicateBrandState(initBrandState({}), grounded).currentBrand ?? undefined;
 }
 
 /**

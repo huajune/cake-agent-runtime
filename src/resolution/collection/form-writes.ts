@@ -39,8 +39,9 @@ import {
   isValidCandidateFieldShape,
 } from '@resolution/candidate/value-shape';
 import { numericFactFieldForTitle } from './contract-mapping';
-import { declarativeOptionSegments } from './option-matching';
+import { declarativeOptionSegments, matchDeclaredOptions } from './option-matching';
 import { extractCandidateTexts } from '@resolution/signal/self-report';
+import { resolveOngoingDraftWindow, selectedInterviewPeriodConflicts } from './interview-period';
 import { proposeHealthCertificate } from './adapters/health-certificate.adapter';
 import type { CandidateFactField, CandidateFactProducer } from '@resolution/candidate/types';
 import { verifyCitation } from '@resolution/notary/citation-verifier';
@@ -477,32 +478,55 @@ function willingnessCorrection(
     (field.fieldType !== 'SINGLE_OPTION' && field.fieldType !== 'MULTIPLE_OPTION')
   )
     return 'locked';
-  const latest = extractCandidateTexts(notary.messages.slice(-1)).at(-1);
-  if (!latest || !verifyCitation({ quote: proposal.sourceText }, [latest]).verified)
-    return 'locked';
-  const statement = declarativeOptionSegments(latest).find(
-    (segment) => verifyCitation({ quote: proposal.sourceText }, [segment]).verified,
-  );
   const isHealthWillingness =
     adapterFor(field) === proposeHealthCertificate &&
     normalizeHealthCertificateState(previous) ===
       HEALTH_CERTIFICATE_LABELS.rejects_local_application &&
     normalizeHealthCertificateState(proposal.value) ===
       HEALTH_CERTIFICATE_LABELS.accepts_local_application;
-  const accepted = field.acceptedOptions.filter((option) =>
-    proposal.optionCodes?.includes(option.optionCode),
-  );
-  const isWorkWillingness =
-    REOPENABLE_WORK_TITLES.has(field.labelTitle.trim()) &&
-    (field.acceptedOptions.some((option) => option.optionLabel === proposal.value) ||
-      (accepted.length > 1 &&
-        accepted.length === proposal.optionCodes?.length &&
-        accepted.every((option) => latest.includes(option.optionLabel))));
-  if (!isHealthWillingness && !isWorkWillingness) return 'locked';
-  if (!statement) return 'clarify';
-  if (isWorkWillingness && ['不', '没'].some((negation) => statement.includes(negation)))
+  if (!isHealthWillingness && !REOPENABLE_WORK_TITLES.has(field.labelTitle.trim())) return 'locked';
+  const selected = new Set(proposal.optionCodes);
+  if (
+    !selected.size ||
+    [...selected].some(
+      (code) => !field.acceptedOptions.some((option) => option.optionCode === code),
+    )
+  )
     return 'locked';
-  return adapterDerivesProposalValue(field, proposal, statement, null) ? 'proceed' : 'locked';
+
+  let start = notary.messages.length;
+  while (start > 0 && (notary.messages[start - 1] as { role?: string } | null)?.role === 'user')
+    start--;
+  const currentAnswers = extractCandidateTexts(notary.messages.slice(start));
+  // 从末条往前：后一个同字段答复优先，地点或其他字段的续句不丢掉已经提交的原话。
+  for (const answer of currentAnswers.reverse()) {
+    const cited = verifyCitation({ quote: proposal.sourceText }, [answer]).verified;
+    const statement = declarativeOptionSegments(answer).find(
+      (segment) => verifyCitation({ quote: proposal.sourceText }, [segment]).verified,
+    );
+    if (cited && !statement) return 'clarify';
+    if (isHealthWillingness) {
+      const derived = proposeHealthCertificate({ field, candidateText: answer, answerBound: true });
+      if (derived && !deterministicValuesAgree(derived, proposal, null)) return 'locked';
+      if (statement)
+        return adapterDerivesProposalValue(field, proposal, statement, null) ? 'proceed' : 'locked';
+    } else {
+      const options = matchDeclaredOptions(field, answer);
+      if (options.some(({ option }) => !selected.has(option.optionCode))) return 'locked';
+      if (statement) {
+        const evidence = matchDeclaredOptions(field, statement);
+        return evidence.length === selected.size &&
+          evidence.every(
+            ({ option }) =>
+              selected.has(option.optionCode) &&
+              verifyCitation({ quote: option.optionLabel }, [proposal.sourceText]).verified,
+          )
+          ? 'proceed'
+          : 'locked';
+      }
+    }
+  }
+  return 'locked';
 }
 
 /**
@@ -922,7 +946,11 @@ export function reconcileScheduleDraft(
       .filter((slot) => slot.bookingAllowed && slot.interviewTime)
       .map((slot) => slot.interviewTime as string),
   );
-  const previous = revalidateExistingScheduleDraft(form.scheduleDraft, liveSelectedTimes);
+  let previous = revalidateExistingScheduleDraft(
+    form.scheduleDraft,
+    liveSelectedTimes,
+    input.liveSlots,
+  );
   const sourceText = input.sourceText?.trim();
   const hasTrustedNewSelection = Boolean(
     sourceText && verifyCitation({ quote: sourceText }, input.candidateTexts).verified,
@@ -932,6 +960,13 @@ export function reconcileScheduleDraft(
     return replaceScheduleDraft(form, previous);
   }
 
+  if (
+    previous?.selectedInterviewTime &&
+    selectedInterviewPeriodConflicts(previous.selectedInterviewTime, sourceText)
+  ) {
+    const { selectedInterviewTime: _superseded, ...dateOnly } = previous;
+    previous = dateOnly;
+  }
   const requestedDate = input.requestedDate?.trim() || undefined;
   const explicitSelected = input.selectedInterviewTime?.trim();
   let selectedInterviewTime =
@@ -951,6 +986,9 @@ export function reconcileScheduleDraft(
     if (onDate.length === 1) selectedInterviewTime = onDate[0];
   }
 
+  if (selectedInterviewPeriodConflicts(selectedInterviewTime, sourceText))
+    selectedInterviewTime = undefined;
+
   const next: BookingScheduleDraft | undefined =
     requestedDate || selectedInterviewTime
       ? {
@@ -965,11 +1003,14 @@ export function reconcileScheduleDraft(
 function revalidateExistingScheduleDraft(
   draft: BookingScheduleDraft | undefined,
   liveSelectedTimes: ReadonlySet<string>,
+  liveSlots: readonly LiveBookableInterviewSlot[],
 ): BookingScheduleDraft | undefined {
   if (!draft) return undefined;
   if (!draft.selectedInterviewTime || liveSelectedTimes.has(draft.selectedInterviewTime)) {
     return draft;
   }
+  const ongoing = resolveOngoingDraftWindow(draft.selectedInterviewTime, liveSlots);
+  if (ongoing?.interviewTime) return { ...draft, selectedInterviewTime: ongoing.interviewTime };
   const { selectedInterviewTime: _expired, ...remaining } = draft;
   return remaining.requestedDate ? remaining : undefined;
 }

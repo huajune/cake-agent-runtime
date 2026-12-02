@@ -68,6 +68,10 @@ describe('resolveTurnContext', () => {
     ['我要报奥乐齐', '奥乐齐'],
     ['不要KFC，要奥乐齐', '奥乐齐'],
     ['我不做奥乐齐', undefined],
+    ['不干奥乐齐', undefined],
+    ['不报奥乐齐', undefined],
+    ['我不是学生，要奥乐齐', '奥乐齐'],
+    ['姓名：王丽，另外肯德基薪资多少？', undefined],
     ['奥乐齐和肯德基都想看看', undefined],
     ['[引用 小陈：奥乐齐] 帮我登记', undefined],
     ['换成肯德基', '肯德基'],
@@ -79,8 +83,26 @@ describe('resolveTurnContext', () => {
       { name: '肯德基', aliases: ['KFC'] },
     ];
     input.normalizedInput.currentTurnTexts = [text!];
-    expect(resolveTurnContext(input).toolModel.turnInput.currentCandidateBrand).toBe(expected);
+    expect(resolveTurnContext(input).toolModel.turnInput.currentCandidateBrand).toEqual(
+      expected ? { canonicalName: expected, brandId: null } : undefined,
+    );
   });
+  it.each([
+    ['得闲饮茶佛山', undefined],
+    ['我是得闲饮茶佛山', undefined],
+    ['我就想应聘得闲饮茶', 21],
+    ['我是想看肯德基', 22],
+  ])('当前报名品牌绕开昵称、保留候选人指名的品牌 ID %s', (text, expected) => {
+    const input = buildResolverInput({ contactName: '得闲饮茶佛山' });
+    (input.sources as TurnSourceSnapshot).brandCatalog = [
+      { id: 21, name: '得闲饮茶', aliases: [] },
+      { id: 22, name: '肯德基', aliases: [] },
+    ];
+    input.normalizedInput.currentTurnTexts = [String(text)];
+    const brand = resolveTurnContext(input).toolModel.turnInput.currentCandidateBrand;
+    expect(typeof brand === 'object' ? brand.brandId : undefined).toBe(expected);
+  });
+
   it('passes remembered candidate and presented jobs into the location tool context', () => {
     const input = buildResolverInput();
     const sources = input.sources as TurnSourceSnapshot;

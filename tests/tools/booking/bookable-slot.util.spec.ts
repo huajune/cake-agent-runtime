@@ -155,6 +155,20 @@ describe('bookable-slot.util', () => {
   });
 
   describe('buildBookableSlots', () => {
+    it('13:00 列出当日10:00至17:00窗口时，默认提交值从13:00开始', () => {
+      const slots = buildBookableSlots({
+        windows: [{ date: '2026-05-19', startTime: '10:00', endTime: '17:00' }],
+        now: new Date('2026-05-19T13:00:00+08:00'),
+      });
+      expect(slots).toEqual([
+        expect.objectContaining({
+          startTime: '10:00',
+          endTime: '17:00',
+          interviewTime: '2026-05-19 13:00:00',
+          interviewTimeFlexible: true,
+        }),
+      ]);
+    });
     it('uses the full future deadline date instead of comparing only the clock time', () => {
       const decisionNow = new Date('2026-09-03T19:47:00+08:00');
       const windows: InterviewWindow[] = [

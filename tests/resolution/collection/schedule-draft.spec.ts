@@ -20,6 +20,64 @@ const liveSlots = [
 ];
 
 describe('reconcileScheduleDraft', () => {
+  it.each([
+    ['明天下午', undefined],
+    ['好的，明天下午有空', undefined],
+    ['明天上午', SLOT_C],
+  ])('唯一上午的场次核对候选人声明 %s', (sourceText, expected) => {
+    const input = {
+      waitNotice: false,
+      liveSlots,
+      candidateTexts: [sourceText!],
+      requestedDate: '2026-09-02',
+      sourceText,
+    };
+    expect(
+      reconcileScheduleDraft(createForm({ jobId: 100, contract: [FIELD] }), input).scheduleDraft
+        ?.selectedInterviewTime,
+    ).toBe(expected);
+  });
+  it('重提同一日期并改半天时清除旧上午预约，等可用下午场次', () => {
+    const form = createForm({ jobId: 100, contract: [FIELD] });
+    form.scheduleDraft = {
+      requestedDate: '2026-09-02',
+      selectedInterviewTime: SLOT_C,
+      sourceText: '明天上午',
+    };
+    const sourceText = '改下午';
+    const draft = reconcileScheduleDraft(form, {
+      waitNotice: false,
+      liveSlots,
+      requestedDate: '2026-09-02',
+      sourceText,
+      candidateTexts: [sourceText],
+    }).scheduleDraft;
+    expect(draft).toEqual({ requestedDate: '2026-09-02', sourceText });
+  });
+
+  it('同一在途窗口跨分钟时刷新默认时刻，保留候选人选窗的真实出处', () => {
+    const form = createForm({ jobId: 100, contract: [FIELD] });
+    form.scheduleDraft = {
+      requestedDate: '2026-09-02',
+      selectedInterviewTime: '2026-09-02 13:00:00',
+      sourceText: '两号可以',
+    };
+    const liveSlots = [
+      {
+        date: '2026-09-02',
+        startTime: '10:00',
+        endTime: '17:00',
+        interviewTime: '2026-09-02 13:01:00',
+        interviewTimeFlexible: true,
+        bookingAllowed: true,
+      },
+    ];
+    expect(
+      reconcileScheduleDraft(form, { waitNotice: false, liveSlots, candidateTexts: [] })
+        .scheduleDraft,
+    ).toEqual({ ...form.scheduleDraft, selectedInterviewTime: '2026-09-02 13:01:00' });
+  });
+
   it('只从可回查的候选人原话建立草稿，精确 slot 必须实时可约', () => {
     const form = reconcileScheduleDraft(createForm({ jobId: 100, contract: [FIELD] }), {
       waitNotice: false,

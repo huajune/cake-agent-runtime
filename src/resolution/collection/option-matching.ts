@@ -18,7 +18,20 @@
 import type { ContractFieldDef, ContractOption } from './form.types';
 
 /** 否定前缀：紧邻选项标签之前出现即判该标签不成立（「我**没**有本地有效健康证」）。 */
-const NEGATION_PREFIXES = ['不', '没', '无', '非', '未', '别'];
+const NEGATION_PREFIXES = [
+  '不',
+  '没',
+  '无',
+  '非',
+  '未',
+  '别',
+  '不能',
+  '不想',
+  '不愿',
+  '不愿意',
+  '不能上',
+  '不想上',
+];
 
 /** 疑问子句判据，与 `@resolution/candidate/gender` 同口径：问句不是回答。 */
 const QUESTION_CLAUSE_RE = /[？?]\s*$|(?:吗|么|呢|吧)(?:[啊呀嘛])?(?:[！。])?\s*$/u;
@@ -47,8 +60,14 @@ export interface OptionMatch {
  * 5. 最终仍剩多于一个不同选项 → null（歧义不猜）。
  */
 export function matchOptionInText(field: ContractFieldDef, text: string): OptionMatch | null {
+  const matches = matchDeclaredOptions(field, text);
+  return matches.length === 1 ? matches[0] : null;
+}
+
+/** 所有逐字、公证且排除紧邻否定的契约选项，供多选字段核对完整选项集合。 */
+export function matchDeclaredOptions(field: ContractFieldDef, text: string): OptionMatch[] {
   const options = [...field.acceptedOptions, ...field.rejectedOptions];
-  if (options.length === 0 || !text.trim()) return null;
+  if (options.length === 0 || !text.trim()) return [];
 
   const hits = new Map<string, OptionMatch>();
   for (const segment of declarativeOptionSegments(text)) {
@@ -63,10 +82,7 @@ export function matchOptionInText(field: ContractFieldDef, text: string): Option
       }
     }
   }
-  if (hits.size === 0) return null;
-
-  const survivors = dropSubstringLabels([...hits.values()]);
-  return survivors.length === 1 ? survivors[0] : null;
+  return dropSubstringLabels([...hits.values()]);
 }
 
 /**
@@ -105,8 +121,8 @@ function containsWithoutNegation(haystack: string, needle: string): boolean {
   for (;;) {
     const index = haystack.indexOf(needle, from);
     if (index < 0) return false;
-    const preceding = index > 0 ? haystack[index - 1] : '';
-    if (!NEGATION_PREFIXES.includes(preceding)) return true;
+    const preceding = haystack.slice(0, index);
+    if (!NEGATION_PREFIXES.some((prefix) => preceding.endsWith(prefix))) return true;
     from = index + 1;
   }
 }
