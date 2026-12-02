@@ -182,12 +182,34 @@ describe('extractScheduleConstraintStructured', () => {
       expect(extractScheduleConstraintStructured(text)?.maxDaysPerWeek).toBe(3.5);
     },
   );
-  it.each(['周末也能上', '平时和周末都可以', '我不是只能周末', '我不是只能周末上班', '只有周末班吗？', '我只考虑双休工作', '一个月要上15个班吗？'])(
-    'does not persist a hard limit from %s', (text) => {
-      expect(extractScheduleConstraintStructured(text)).toBeNull();
-    },
-  );
-  it.each(['我只能做周六日', '只有周六日有空', '我只能周末两天上班', '周末才能上班', '平时要上课只能周末上班', '只能周末上班啊', '我只在双休日上班'])('核对排他周末原话 %s', (text) => {
+  it.each([
+    '周末也能上',
+    '平时和周末都可以',
+    '我不是只能周末',
+    '我不是只能周末上班',
+    '只有周末班吗？',
+    '我只考虑双休工作',
+    '一个月要上15个班吗？',
+    '工作日晚上不能上班',
+    '平时不能做早班',
+    '我只能周末休息',
+    '我没说工作日不能上班',
+  ])('does not persist a hard limit from %s', (text) => {
+    expect(extractScheduleConstraintStructured(text)).toBeNull();
+    expect(verifyScheduleQuote(text, [text], true)).toBe(false);
+  });
+  it.each([
+    '我只能做周六日',
+    '只有周六日有空',
+    '我只能周末两天上班',
+    '周末才能上班',
+    '平时要上课只能周末上班',
+    '只能周末上班啊',
+    '我只在双休日上班',
+    '周末可以上班，工作日不能上班',
+    '我只能周末上班因为平时要上课',
+    '周一到周五无法上班',
+  ])('核对排他周末原话 %s', (text) => {
     expect(extractScheduleConstraintStructured(text)?.onlyWeekends).toBe(true);
     expect(verifyScheduleQuote(text, [text], true)).toBe(true);
   });

@@ -51,34 +51,43 @@ export interface BrandQueryPlan {
   error: 'empty_list_with_mode' | null;
 }
 
+function normalizeVisualTerm(value: string): string {
+  return value
+    .trim()
+    .replace(/(?:兼职岗位|全职岗位|兼职|全职|小时工)$/u, '')
+    .trim();
+}
+
+/** 判断招聘图事实表是否与本次岗位/门店查询词对应。 */
+export function visualSheetMatchesSearchTerm(
+  sheet: FinalizedVisualFactSheet,
+  term: string,
+): boolean {
+  if (sheet.degraded || sheet.kind !== 'job_posting') return false;
+  const needle = normalizeBrandNameForComparison(normalizeVisualTerm(term));
+  if ([...needle].length < 2) return false;
+  return (
+    visualJobNames(sheet).some(
+      (value) => normalizeBrandNameForComparison(normalizeVisualTerm(value)) === needle,
+    ) ||
+    fieldValues(sheet, 'job_title').some((title) =>
+      normalizeBrandNameForComparison(title).includes(needle),
+    )
+  );
+}
+
 /** 只在招聘图的品牌、门店、岗位标题字段与本次被拒参数对应时返回原图关键词。 */
 export function picturedJobSearchTerm(
   plan: BrandQueryPlan,
   sheets: readonly FinalizedVisualFactSheet[],
 ): string | null {
   if (!allRejectedAsUnmatched(plan)) return null;
-  const name = (value: string) =>
-    value
-      .trim()
-      .replace(/(?:兼职岗位|全职岗位|兼职|全职|小时工)$/u, '')
-      .trim();
   const terms = new Set<string>();
   for (const item of plan.rejected) {
-    const term = name(item.input);
-    const needle = normalizeBrandNameForComparison(term);
-    if ([...needle].length < 2) continue;
-    const found = sheets.some(
-      (sheet) =>
-        !sheet.degraded &&
-        sheet.kind === 'job_posting' &&
-        (visualJobNames(sheet).some(
-          (value) => normalizeBrandNameForComparison(name(value)) === needle,
-        ) ||
-          fieldValues(sheet, 'job_title').some((title) =>
-            normalizeBrandNameForComparison(title).includes(needle),
-          )),
-    );
-    if (found) terms.add(term);
+    const term = normalizeVisualTerm(item.input);
+    if (sheets.some((sheet) => visualSheetMatchesSearchTerm(sheet, term))) {
+      terms.add(term);
+    }
   }
   return terms.size === 1 ? [...terms][0] : null;
 }

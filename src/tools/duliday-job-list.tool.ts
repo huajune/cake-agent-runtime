@@ -100,6 +100,7 @@ import {
   picturedJobSearchTerm,
   rejectedBrandIds,
   toBrandQueryMeta,
+  visualSheetMatchesSearchTerm,
   type BrandQueryPlan,
   type RejectedIdNeighbor,
 } from '@tools/job-list/brand-query.util';
@@ -1295,10 +1296,33 @@ export function buildJobListTool(
         });
 
         const groundedGeo = resolveGroundedGeoCity(context);
+        const visualSheets = [
+          ...context.ledger.visual.factSheets.map((entry) => entry.sheet),
+          ...(context.turnInput.visualSheetsByContent?.values() ?? []),
+        ];
         const hasExplicitStoreFilter = storeNameList.length > 0 || Boolean(searchJobName?.trim());
         if (hasExplicitStoreFilter && !jobIdList.length && groundedGeo.city) {
+          const queryTerms = [searchJobName, ...storeNameList].filter((value): value is string =>
+            Boolean(value?.trim()),
+          );
+          const visualSheetCities = new Set(
+            visualSheets
+              .filter((sheet) =>
+                queryTerms.some((term) => visualSheetMatchesSearchTerm(sheet, term)),
+              )
+              .flatMap((sheet) => fieldValues(sheet, 'city', 'publisher'))
+              .map(normalizeCityName)
+              .filter((city): city is string => !!city && isRecognizedCityName(city)),
+          );
+          const inputGroundedByVisualSheet =
+            !groundedGeo.spokenCity &&
+            normalizedCityNameList.length > 0 &&
+            normalizedCityNameList.every((value) =>
+              visualSheetCities.has(normalizeCityName(value)),
+            );
           const city = normalizeCityName(groundedGeo.city);
           if (
+            !inputGroundedByVisualSheet &&
             normalizedCityNameList.length &&
             !normalizedCityNameList.some((value) => normalizeCityName(value) === city)
           ) {
@@ -1352,15 +1376,13 @@ export function buildJobListTool(
           }
           // 再与会话最近推荐品牌池做同音回指（"刘姐妹"→"成都你六姐"口误场景，§8.3）。
           const rejectedInputs = brandPlan.rejected.map((item) => item.input);
-          const sheets = [
-            ...context.ledger.visual.factSheets.map((entry) => entry.sheet),
-            ...(context.turnInput.visualSheetsByContent?.values() ?? []),
-          ];
           const pictured =
-            brandPlan.filterMode !== 'exclude' ? picturedJobSearchTerm(brandPlan, sheets) : null;
+            brandPlan.filterMode !== 'exclude'
+              ? picturedJobSearchTerm(brandPlan, visualSheets)
+              : null;
           if (pictured) {
             const pictureCities = new Set(
-              sheets
+              visualSheets
                 .filter((sheet) => picturedJobSearchTerm(brandPlan, [sheet]) === pictured)
                 .flatMap((sheet) => fieldValues(sheet, 'city', 'publisher'))
                 .map(normalizeCityName)

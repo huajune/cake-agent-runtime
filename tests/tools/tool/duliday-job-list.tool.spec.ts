@@ -1183,6 +1183,39 @@ describe('buildJobListTool', () => {
         },
       });
       expect(mockSpongeService.fetchJobs).not.toHaveBeenCalled();
+
+      if (source === 'picture') {
+        mockSpongeService.fetchJobs.mockResolvedValue({ jobs: [makeJobData()], total: 1 });
+        await tool.execute!(
+          {
+            ...defaultInput,
+            brandFilterMode: 'clear',
+            searchJobName: '三立方',
+            cityNameList: ['南京'],
+          } as never,
+          { toolCallId: 'history-picture-retry', messages: [] } as never,
+        );
+        expect(mockSpongeService.fetchJobs).toHaveBeenCalledTimes(1);
+        expect(mockSpongeService.fetchJobs.mock.calls[0][0]).toMatchObject({
+          cityNameList: ['南京'],
+          searchJobName: '三立方',
+        });
+
+        mockSpongeService.fetchJobs.mockClear();
+        await tool.execute!(
+          {
+            ...defaultInput,
+            brandFilterMode: 'clear',
+            searchJobName: '南京路',
+            cityNameList: ['南京'],
+          } as never,
+          { toolCallId: 'unrelated-store-with-stale-picture', messages: [] } as never,
+        );
+        expect(mockSpongeService.fetchJobs.mock.calls[0][0]).toMatchObject({
+          cityNameList: ['苏州'],
+          searchJobName: '南京路',
+        });
+      }
     },
   );
 

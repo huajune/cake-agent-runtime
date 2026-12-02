@@ -58,9 +58,12 @@ const WEEKEND_WORD_FRAGMENT = '(?:周末|(?:周|星期|礼拜)[六日天])';
 const WEEKEND_DAYS = `(?:周末两天|周六日|双休日|${WEEKEND_WORD_FRAGMENT}(?:(?:和|或|、)?${WEEKEND_WORD_FRAGMENT})?)`;
 const EXCLUSIVE_WEEKEND = new RegExp(
   `(?:(?:只(?:能|有|想)?|仅(?:限|能)?)(?:考虑|在|上|做)?${WEEKEND_DAYS}|${WEEKEND_DAYS}才(?:能|可以))` +
-    '(?:有时间|有空|能|可以|过来)?(?:上班|做兼职|兼职|工作|上岗|排班|(?:做|上)?[早中晚夜白]班|做|上|班)?(?:的|了)?[啊呀哦]?(?=$|[（(])',
+    '(?:有时间|有空|能|可以|过来)?(?:上班|做兼职|兼职|工作|上岗|排班|(?:做|上)?[早中晚夜白]班|做|上|班)?(?:的|了)?[啊呀哦]?' +
+    '(?=$|[（(]|因为|由于|平时|工作日|平日|周一)',
   'u',
 );
+const EXPLICIT_WEEKDAY_EXCLUSION =
+  /(?:平时|工作日|平日|周一[到至\-~]周五)(?:全天)?(?:都|全都)?(?:不(?:能|可以|方便|行|去)|没(?:空|时间)|上不了|做不了|无法)(?:去|来|过来)?(?:上班|做兼职|兼职|工作|上岗|排班|去|做|上|班)?(?:的|了)?[啊呀哦]?(?=$|[（(]|因为|由于)/u;
 const MONTHLY_SHIFT_COUNT =
   /^(?:我)?(?:一个月内?|每个月|每月|月)(?:最多|只能|能|可以)?(?:做|上)?\s*([1-9]\d?|[一二两三四五六七八九十]{1,3})\s*个?(?:天班|班|天)(?:左右)?$/u;
 
@@ -220,7 +223,7 @@ export function hasDeclarativeClause(message: string): boolean {
 function exclusiveWeekendClause(clause: string, trailing: string): boolean {
   if (isInquiryClause(clause, trailing)) return false;
   const value = clause.trim();
-  const match = EXCLUSIVE_WEEKEND.exec(value);
+  const match = EXCLUSIVE_WEEKEND.exec(value) ?? EXPLICIT_WEEKDAY_EXCLUSION.exec(value);
   if (!match) return false;
   return !/(?:不(?:是|仅|止|光)?|并非|并非我|不是我|不要|(?:没(?:有)?说|不是说)我?|不代表)$/u.test(
     value.slice(0, match.index).trimEnd(),
