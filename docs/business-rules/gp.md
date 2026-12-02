@@ -12,6 +12,10 @@
 - 落点：`src/tools/duliday-job-list.tool.ts#buildJobListTool`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#job_query_claim_without_query`
 - 落点：`src/agent/guardrail/output/rules/job-fact-reconciliation.rule.ts#detectJobQueryClaimWithoutQuery`
+- 落点：`src/resolution/signal/corpus.ts#resolveCurrentSessionDialogue`
+- 验证：`tests/agent/generator/preparation/turn-context-resolver.spec.ts`
+- 验证：`tests/agent/generator/preparation/preparation.service.spec.ts`
+- 验证：`tests/agent/reply-repair/reply-repair-context.provider.spec.ts`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/job-list/candidate-card.util.spec.ts`
 - 验证：`tests/agent/guardrail/output/rules/job-fact-reconciliation.rule.spec.ts`

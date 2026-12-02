@@ -58,7 +58,10 @@ import { resolveToolContextModel, type ToolContextModel } from './tool-context.b
 import type { LoadedGeoAnchor } from './turn-data-loader.service';
 import { resolveBrandMentionKeys } from '@resolution/brand/brand-matcher';
 import { resolveContactCityHint } from './contact-city-hint';
-import { selectEvidenceDialogueMessages } from '@resolution/signal/corpus';
+import {
+  resolveCurrentSessionDialogue,
+  selectEvidenceDialogueMessages,
+} from '@resolution/signal/corpus';
 import {
   stripFriendVerifyGreeting,
   stripLocationShareMarkup,
@@ -102,21 +105,11 @@ export function resolveTurnContext(input: {
     injectionAssessment,
     nowMs,
   } = input;
-  const promptMemoryView = adjudicatePromptMemory(sources.memory);
-  const dialogue = selectEvidenceDialogueMessages(conversationCorpusBlocks);
-  // 末尾连发都属本轮。只有经理此前接过候选人真实发言，才允许展示上一段会话的求职意向。
-  const previousReply = dialogue.map((message) => message.role).lastIndexOf('assistant');
-  const hasPriorCandidateTurn =
-    previousReply > 0 &&
-    dialogue
-      .slice(0, previousReply)
-      .some(
-        (message) =>
-          message.role === 'user' &&
-          stripFriendVerifyGreeting(
-            stripMessageDecorations(extractTextFromContent(message.content)),
-          ).trim(),
-      );
+  const { dialogue, hasPriorCandidateTurn } = resolveCurrentSessionDialogue(
+    selectEvidenceDialogueMessages(conversationCorpusBlocks),
+    sources.memory.longTerm.recentSessionSummary?.endTime,
+  );
+  const promptMemoryView = adjudicatePromptMemory(sources.memory, hasPriorCandidateTurn);
   const activeLaborForm = resolveActiveLaborForm(sources.memory, normalizedInput.laborFormIntent);
 
   const stageGoals = Object.fromEntries(
@@ -157,9 +150,7 @@ export function resolveTurnContext(input: {
     recentSessionSummary: hasPriorCandidateTurn
       ? sources.memory.longTerm.recentSessionSummary
       : null,
-    adjudication: hasPriorCandidateTurn
-      ? promptMemoryView
-      : { ...promptMemoryView, jobIntent: null },
+    adjudication: promptMemoryView,
     booking: sources.booking,
     realtimeGroups: sources.realtimeGroups,
     contactName: params.contactName,
@@ -297,7 +288,7 @@ export function resolveTurnContext(input: {
  */
 function collectMentionedBrands(input: {
   sources: TurnSourceSnapshot;
-  dialogue: ReturnType<typeof selectEvidenceDialogueMessages>;
+  dialogue: Readonly<ReturnType<typeof selectEvidenceDialogueMessages>>;
   hasPriorCandidateTurn: boolean;
   contactName?: string;
 }): ReadonlySet<string> | null {

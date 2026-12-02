@@ -3,7 +3,7 @@ import type { BrandItem } from '@sponge/sponge.types';
 import type { CorpusBlock } from '@shared-types/corpus.types';
 import type { RecommendedJobSummary } from '@resolution/job/types';
 import { finalizeVisualFactSheet } from '@resolution/signal/visual';
-import { sessionFactsOf } from '../../../helpers/session-facts.fixture';
+import { cityFixture, sessionFactsOf } from '../../../helpers/session-facts.fixture';
 import { testTurnHint, testTurnHints } from '../../../helpers/turn-hints.fixture';
 import { CallerKind } from '@/enums/agent.enum';
 import { StorageMessageSource, StorageMessageType } from '@enums/storage-message.enum';
@@ -103,6 +103,49 @@ describe('resolveTurnContext', () => {
     expect(followup.isOpening).toBe(false);
     expect(followup.adjudication.jobIntent?.brands?.value).toEqual(['肯德基']);
     expect(followup.recentSessionSummary?.summary).toContain('曾在南京');
+  });
+
+  it('按上次会话结束时间隔离滚动窗口，直到本次真实发言得到回应', () => {
+    const input = buildResolverInput();
+    const memory = (input.sources as TurnSourceSnapshot).memory;
+    const archived = {
+      value: '天津',
+      confidence: 'high' as const,
+      source: 'archive' as const,
+      evidence: '旧会话',
+      updatedAt: '2026-09-01',
+    };
+    memory.longTerm.semantic.jobIntent = { city: archived };
+    memory.longTerm.recentSessionSummary = {
+      endTime: '2026-09-01T10:00:00+08:00',
+      summary: '天津旧岗位',
+    } as typeof memory.longTerm.recentSessionSummary;
+    memory.shortTerm.sessionState = {
+      facts: sessionFactsOf({ preferences: { city: cityFixture('南京') } }),
+    } as typeof memory.shortTerm.sessionState;
+    const oldWindow = [
+      message('想在天津上班\n[消息发送时间：2026-09-01 09:58]'),
+      message('帮你看看\n[消息发送时间：2026-09-01 10:00]', 'assistant'),
+    ];
+    const greeting = message('你好\n[消息发送时间：2026-09-02 09:00]');
+    const view = (messages: CorpusBlock[]) =>
+      resolveTurnContext({ ...input, conversationCorpusBlocks: messages }).promptModel.memory!;
+    const first = view([...oldWindow, greeting, message('麻烦了')]);
+    expect(first.isOpening).toBe(true);
+    expect(first.recentSessionSummary).toBeNull();
+    expect(first.adjudication.jobIntent).toBeNull();
+    expect(first.adjudication.conflicts).toEqual([]);
+    const second = view([
+      ...oldWindow,
+      greeting,
+      message('想找哪类工作？', 'assistant'),
+      message('餐饮\n[消息发送时间：2026-09-02 09:02]'),
+    ]);
+    expect(second.isOpening).toBe(false);
+    expect(second.recentSessionSummary?.summary).toBe('天津旧岗位');
+    expect(second.adjudication.conflicts).toEqual([
+      expect.objectContaining({ archivedValue: '天津', sessionValue: '南京' }),
+    ]);
   });
 
   it('passes remembered candidate and presented jobs into the location tool context', () => {

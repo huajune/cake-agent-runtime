@@ -5,7 +5,7 @@ import { MessageType } from '@enums/message-callback.enum';
 import { isHumanAgentTextMessage } from '@biz/message/utils/message-provenance.util';
 import { type GeneratorInputMessage } from '../generator.types';
 import { formatImageCountPlaceholder } from '@resolution/signal/markers';
-import { buildConversationCorpus } from '@resolution/signal/corpus';
+import { buildConversationCorpus, selectCurrentSessionMessages } from '@resolution/signal/corpus';
 import { type CorpusBlock, HUMAN_AGENT_MESSAGE_MARKER } from '@shared-types/corpus.types';
 import { StorageMessageType } from '@enums/storage-message.enum';
 import { decideLaborFormIntent, type LaborFormIntentDecision } from '@resolution/labor-form';
@@ -113,6 +113,7 @@ interface NormalizeConversationInput {
   callerKind: CallerKind;
   memoryWindow: GeneratorInputMessage[];
   passedMessages: GeneratorInputMessage[];
+  previousSessionEnd?: string;
   enableVision: boolean;
   imageUrls?: string[];
   imageMessageIds?: string[];
@@ -130,7 +131,7 @@ export { HUMAN_AGENT_MESSAGE_MARKER } from '@shared-types/corpus.types';
  * 手动发送的文本。Agent 已经回复过之后，候选人的下一条就是发给 Agent 的，历史里更早
  * 的真人消息不构成让位理由。skip_reply(scene=human_takeover) 以此为准入条件。
  */
-export function resolveHumanTakeoverActive(messages: GeneratorInputMessage[]): boolean {
+export function resolveHumanTakeoverActive(messages: readonly GeneratorInputMessage[]): boolean {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const message = messages[i];
     if (message.role === 'user') continue;
@@ -151,7 +152,10 @@ export function normalizeConversationWithCorpus(input: NormalizeConversationInpu
   /** 见 resolveHumanTakeoverActive；与 messages 同源同批计算，工具运行时只读。 */
   humanTakeoverActive: boolean;
 } {
-  const source = input.callerKind === CallerKind.WECOM ? input.memoryWindow : input.passedMessages;
+  const source = selectCurrentSessionMessages(
+    input.callerKind === CallerKind.WECOM ? input.memoryWindow : input.passedMessages,
+    input.previousSessionEnd,
+  );
   const normalized = toModelMessages(source, input.enableVision);
   if (input.imageUrls?.length && input.enableVision) {
     injectImageParts(normalized, input.imageUrls, input.imageMessageIds, input.visualMessageTypes);
@@ -180,7 +184,10 @@ export function extractTextFromContent(content: unknown): string {
 }
 
 /** 转成 AI SDK 的 ModelMessage，并兼容图片回退文本。 */
-function toModelMessages(messages: GeneratorInputMessage[], enableVision: boolean): ModelMessage[] {
+function toModelMessages(
+  messages: readonly GeneratorInputMessage[],
+  enableVision: boolean,
+): ModelMessage[] {
   return messages.map((message) => {
     const rawTextContent = extractTextFromContent(message.content);
     const textContent =

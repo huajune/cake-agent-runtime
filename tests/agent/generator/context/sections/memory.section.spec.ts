@@ -54,6 +54,56 @@ describe('MemorySection', () => {
     ]);
   });
 
+  it('首轮渲染当前对话提示，后续轮将历史意向和摘要标明为待本次确认', () => {
+    const memory = {
+      booking: { state: 'none' },
+      realtimeGroups: [],
+      contactBrandAliases: [],
+      currentLaborFormIntent: { kind: 'ignore' },
+      activeLaborForm: null,
+      adjudication: {
+        profile: null,
+        jobIntent: null,
+        sessionState: null,
+        conflicts: [],
+        displayTurnHints: null,
+        pendingTurnHintFields: [],
+      },
+    } as unknown as MemoryPromptView;
+    const first = section.build({ memory: { ...memory, isOpening: true } });
+    expect(first).toContain('[本次对话开场]');
+    expect(first).not.toContain('[历史求职意向]');
+    expect(first).not.toContain('[最近一次咨询摘要]');
+    const followup = section.build({
+      memory: {
+        ...memory,
+        isOpening: false,
+        recentSessionSummary: {
+          endTime: '2026-09-01',
+          summary: '此前问过岗位',
+        } as MemoryPromptView['recentSessionSummary'],
+        adjudication: {
+          ...memory.adjudication,
+          jobIntent: {
+            city: {
+              value: '天津',
+              confidence: 'high',
+              source: 'archive',
+              evidence: '旧会话',
+              updatedAt: '2026-09-01',
+            },
+          },
+        },
+      },
+    });
+    expect(followup).not.toContain('[本次对话开场]');
+    expect(followup).toContain('[历史求职意向]');
+    expect(followup).toContain('天津');
+    expect(followup).toContain('未经候选人在本次对话确认');
+    expect(followup).toContain('只有候选人本次确认后');
+    expect(followup).toContain('此前问过岗位');
+  });
+
   it('联系人名称城市线索：有值时只渲染事实，不带行为教学；无值不渲染', () => {
     const memory = {
       adjudication: {
