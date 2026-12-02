@@ -4,6 +4,7 @@ import { SpongeService } from '@sponge/sponge.service';
 import type { PostProcessingStatus, PostProcessingStepStatus } from '@shared-types/tracking.types';
 import type { CityAttestation } from '@shared-types/turn.types';
 import { resolveBrands } from '@resolution/brand/brand-matcher';
+import { filterNicknameBrandIntents } from '@resolution/brand/intent-producer';
 import type { BrandResolution } from '@resolution/brand/brand-resolution.types';
 import { BrandStateService } from './short-term/brand-state.service';
 import { LongTermService } from './long-term/long-term.service';
@@ -518,15 +519,14 @@ export class MemoryLifecycleService {
       brandData = [];
     }
 
+    const userTexts = this.collectTrailingUserTexts(ctx.normalizedMessages);
     const fallbackResolutions = options.llmDegraded
-      ? this.collectTrailingUserTexts(ctx.normalizedMessages).flatMap((text) =>
-          resolveBrands(text, 'user_text', brandData),
-        )
+      ? userTexts.flatMap((text) => resolveBrands(text, 'user_text', brandData, ctx.contactName))
       : [];
     const resolutions: BrandResolution[] = [
       ...(ctx.imageBrandResolutions ?? []),
       ...fallbackResolutions,
-      ...llmBrandIntents,
+      ...filterNicknameBrandIntents(llmBrandIntents, userTexts, brandData, ctx.contactName),
     ];
 
     return await this.brandState.applyTurnResolutions({

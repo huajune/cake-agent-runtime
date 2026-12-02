@@ -12,6 +12,7 @@ import {
   hasDailyScheduleConstraint,
   type CandidateScheduleConstraint,
   SHIFT_TAGS,
+  ScheduleRotationMode,
   type JobSchedule,
   type ScheduleMatchResult,
   type ShiftSlot,
@@ -60,6 +61,67 @@ export function matchDailySchedule(
   const fitsDuration = (hours: number) =>
     (conditions.minShiftHours == null || hours >= conditions.minShiftHours) &&
     (conditions.maxShiftHours == null || hours <= conditions.maxShiftHours);
+  if (schedule.rotationMode === ScheduleRotationMode.StoreAssigned) {
+    const flexible = schedule.arrangementType === '灵活排班';
+    const ranges = flexible ? [schedule.window] : schedule.slots;
+    if (ranges.some((range) => !fitsTime(range))) {
+      return result('unmatched', '门店统筹轮班，需要能配合各班次，不能只上单一时段');
+    }
+    const sampleAssignableShifts = (range: TimeRange, minutes: number): TimeRange[] => {
+      if (minutes <= 0 || range.endMinute - range.startMinute <= minutes) return [range];
+      const shifts: TimeRange[] = [];
+      const lastStart = range.endMinute - minutes;
+      for (let start = range.startMinute; start < lastStart; start += 30) {
+        shifts.push({ startMinute: start, endMinute: start + minutes });
+      }
+      shifts.push({ startMinute: lastStart, endMinute: range.endMinute });
+      return shifts;
+    };
+    const fitsAssignedRange = (range: TimeRange, minutes: number): boolean => {
+      const candidates = [range, ...sampleAssignableShifts(range, minutes)];
+      if (candidates.some((shift) => hasAny(buildShiftTags(shift), excludeTags))) return false;
+      if (includeTags.length === 0) return true;
+      return sampleAssignableShifts(range, minutes).every((shift) =>
+        hasAny(buildShiftTags(shift), includeTags),
+      );
+    };
+    if (flexible) {
+      if (
+        [schedule.window, ...sampleAssignableShifts(schedule.window, schedule.minimumMinutes)].some(
+          (shift) => hasAny(buildShiftTags(shift), excludeTags),
+        )
+      ) {
+        return result('unmatched', '岗位包含候选人排除的班次标签');
+      }
+      return fitsAssignedRange(schedule.window, schedule.minimumMinutes) &&
+        fitsDuration(schedule.minimumMinutes / 60)
+        ? result('matched')
+        : result('unmatched', '门店统筹轮班，班次或每班工时不符合候选人要求');
+    }
+    if (
+      schedule.slots.some((slot) => {
+        const min = slot.arranged?.minMinutes ?? slot.endMinute - slot.startMinute;
+        return [slot, ...sampleAssignableShifts(slot, min)].some((shift) =>
+          hasAny(buildShiftTags(shift), excludeTags),
+        );
+      })
+    ) {
+      return result('unmatched', '岗位包含候选人排除的班次标签');
+    }
+    const fitsAll = schedule.slots.every((slot) => {
+      const duration = slot.endMinute - slot.startMinute;
+      const min = slot.arranged?.minMinutes ?? duration;
+      const max = slot.arranged?.maxMinutes ?? duration;
+      return fitsAssignedRange(slot, min) && fitsDuration(min / 60) && fitsDuration(max / 60);
+    });
+    return fitsAll
+      ? result(
+          'matched',
+          null,
+          schedule.slots.map((slot) => slot.index),
+        )
+      : result('unmatched', '门店统筹轮班，需要能接受全部班次及相应工时');
+  }
   const nightWanted = conditions.includeAnyTags?.includes('night') ?? false;
   // 在一个时段内试排完整班次：时段、排除标签按排出的整班判定，正向标签仅在要求时判定；
   // 不要求时（固定排班的超长档）仍优先用命中正向标签的整班作示例。

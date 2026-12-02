@@ -68,6 +68,7 @@ import {
   stripLocationShareMarkup,
   stripMessageDecorations,
 } from '@resolution/signal/markers';
+import { visualJobNames } from '@resolution/signal/visual';
 
 const RETURNING_USER_ENTRY_STAGE = 'job_consultation';
 
@@ -327,13 +328,20 @@ function collectMentionedBrands(input: {
   // 经理侧只认带来源标记的真人手动文本，经理发图走 visualSheetsByContent。
   for (const message of input.dialogue) {
     const text = extractTextFromContent(message.content);
-    if (message.role !== 'assistant') collect(text);
-    else if (text.startsWith(HUMAN_AGENT_MESSAGE_MARKER)) {
+    const picture = [...(sources.visualSheetsByContent?.entries() ?? [])].find(
+      ([content]) => content && text.includes(content),
+    )?.[1];
+    if (picture && !picture.degraded && picture.kind === 'job_posting') {
+      collect(visualJobNames(picture), 'image_description');
+    } else if (message.role !== 'assistant') {
+      for (const key of resolveBrandMentionKeys(text, 'user_text', catalog, input.contactName))
+        mentioned.add(key);
+    } else if (text.startsWith(HUMAN_AGENT_MESSAGE_MARKER)) {
       collect(text.slice(HUMAN_AGENT_MESSAGE_MARKER.length));
     }
   }
   collect(input.contactName, 'contact_name');
-  collect(sources.turnBrandContext.nicknameBrands, 'contact_name');
+  collect(sources.turnBrandContext.nicknameBrands);
 
   const session = sources.memory.shortTerm.sessionState;
   for (const state of [session?.facts?.brand, sources.turnBrandContext.state]) {
@@ -363,11 +371,7 @@ function collectMentionedBrands(input: {
     }
   }
   for (const sheet of sources.visualSheetsByContent?.values() ?? []) {
-    collect(sheet.rawDescription, 'image_description');
-    collect(
-      sheet.fields.map((field) => field.value),
-      'image_description',
-    );
+    collect(visualJobNames(sheet), 'image_description');
   }
   return mentioned;
 }

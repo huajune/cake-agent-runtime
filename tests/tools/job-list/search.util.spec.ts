@@ -1,4 +1,5 @@
 import { scheduledJob } from '../../helpers/job-schedule.fixture';
+import { renderCandidateCard } from '@tools/job-list/candidate-card.util';
 import {
   applyLaborFormConstraint,
   applyScheduleConstraint,
@@ -422,3 +423,31 @@ function makeJob(
 type JobWithScheduleSemantic = ReturnType<typeof makeJob> & {
   _scheduleSemantic?: string[];
 };
+describe('查岗与岗位卡使用同一出勤要求', () => {
+  const withMinimum = (days: number, cycle = '每周', unit = '天') => {
+    const job = scheduledJob(days, '固定排班', [['09:00', '13:00']]);
+    return {
+      ...job,
+      workTime: { ...job.workTime, weekAndMonthWorkTime: {
+        arrangementCycleType: cycle, onWorkLimitType: '至少上岗', onWorkTimeUnit: unit, onWorkTime: days,
+      } },
+    };
+  };
+
+  it.each([[1, 1, true], [3, 2, false], [4, 2, false], [4, 4, true], [6, 3.5, false], [6, 6, true]])(
+    'compares a %i-day requirement with a %i-day limit', (days, cap, matched) => {
+      const job = withMinimum(Number(days));
+      expect(renderCandidateCard(job)?.oneLine).toContain(`每周至少 ${days} 天`);
+      expect(applyScheduleConstraint([job], { maxDaysPerWeek: Number(cap) }).jobs.length > 0).toBe(matched);
+    },
+  );
+  it('preserves monthly days in the card and does not treat monthly hours as weekly days', () => {
+    const monthly = withMinimum(15, '每月');
+    expect(renderCandidateCard(monthly)?.oneLine).toContain('每月至少 15 天');
+    expect(applyScheduleConstraint([monthly], { maxDaysPerWeek: 4 }).jobs).toHaveLength(1);
+    expect(applyScheduleConstraint([monthly], { maxDaysPerWeek: 2 }).jobs).toHaveLength(0);
+    const hours = withMinimum(80, '每月', '小时');
+    expect(renderCandidateCard(hours)?.oneLine).not.toContain('每周');
+    expect(applyScheduleConstraint([hours], { maxDaysPerWeek: 2 }).jobs).toHaveLength(1);
+  });
+});

@@ -1,6 +1,8 @@
 import { buildSaveImageDescriptionTool } from '@tools/save-image-description.tool';
 import { MessageType } from '@enums/message-callback.enum';
 import { TOOL_ERROR_TYPES } from '@tools/shared/tool-error-types';
+import { createToolContext } from '../helpers/tool-context.fixture';
+import { resolveBrands } from '@resolution/brand/brand-matcher';
 
 describe('buildSaveImageDescriptionTool', () => {
   const mockChatSession = {
@@ -10,6 +12,46 @@ describe('buildSaveImageDescriptionTool', () => {
   const imageMessageIds = ['msg-img-1', 'msg-img-2'];
 
   beforeEach(() => jest.clearAllMocks());
+
+  it('招聘图的品牌 ID、标题和品牌字段进入品牌解析，发布方和普通编号不会进入', async () => {
+    const catalog = [
+      { id: 10239, name: 'M Stand', aliases: [] },
+      { id: 14, name: '必胜客', aliases: [] },
+    ];
+    const context = createToolContext({
+      ledger: { brandCatalog: catalog, mentionedBrands: new Set() },
+    });
+    const resolve = jest.fn((text: string) =>
+      Promise.resolve(resolveBrands(text, 'image_description', catalog)),
+    );
+    const tool = buildSaveImageDescriptionTool(
+      mockChatSession as never,
+      imageMessageIds,
+      undefined,
+      undefined,
+      { resolve } as never,
+    )(context);
+    await tool.execute!(
+      {
+        messageId: 'msg-img-1',
+        description: '发布方：某人力公司。编号：623。品牌 ID：10239。',
+        kind: 'job_posting',
+        fields: [
+          { key: 'brand', value: 'M Stand' },
+          { key: 'job_title', value: '必胜客兼职' },
+          { key: 'publisher', value: '某人力公司' },
+          { key: 'store', value: '华南店' },
+        ],
+      } as never,
+      { toolCallId: 'image-1', messages: [] } as never,
+    );
+    expect(resolve.mock.calls.map(([value]) => value)).toEqual([
+      'M Stand',
+      '必胜客兼职',
+      '品牌 ID：10239',
+    ]);
+    expect(context.ledger.mentionedBrands).toEqual(new Set(['mstand', '必胜客']));
+  });
 
   it('should return a valid ToolBuilder function', () => {
     const builder = buildSaveImageDescriptionTool(mockChatSession as never, imageMessageIds);

@@ -43,9 +43,17 @@ R8 的配置变更见[定向迁移](../../supabase/migrations/20261110080000_rem
 
 明确点名品牌时按其意向召回；咖啡品类默认与主动排除按现有契约处理。Agent 自推岗位被接受不等于候选人锁死品牌；不适配时承接硬条件查替代。
 
+昵称、自介和发布公司不能代替候选人点名的品牌。门店查询严格使用 `@resolution/geo` 已锚定城市与工具入参门禁，招聘截图可用可见的岗位标题补查。通用定位请求优先绑定唯一在途预约，有新点名时按候选人原话与海绵门店信息核对。
+
 - 状态：现行基线
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/generator/context/sections/procedural/rules/gp.md#GP-03`
+- 落点：`src/resolution/brand/brand-matcher.ts#resolveBrands`
+- 落点：`src/tools/job-list/brand-query.util.ts#picturedJobSearchTerm`
+- 落点：`src/tools/send-store-location.tool.ts#buildSendStoreLocationTool`
+- 验证：`tests/resolution/brand/brand-matcher.spec.ts`
+- 验证：`tests/tools/tool/duliday-job-list.tool.spec.ts`
+- 验证：`tests/tools/tool/send-store-location.tool.spec.ts`
 - 落点：`src/tools/duliday-job-list.tool.ts#buildJobListTool`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#brand_alias_fuzzy_match_ignored`
 - 落点：`src/agent/guardrail/output/rules/brand-name-errors.rule.ts#detectBrandAliasFuzzyMatchIgnored`

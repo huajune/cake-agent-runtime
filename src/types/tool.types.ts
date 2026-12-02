@@ -68,6 +68,8 @@ export interface ToolBookingWorkOrderRef {
 export interface ToolArchiveContext {
   profile?: UserProfile | null;
   sessionFacts?: EntityExtractionResult | null;
+  /** 从高置信会话事实读取；供门店简名跨城消歧。 */
+  confirmedCity?: string | null;
   /** medium/system 值的只读确认视图；不得当作已确权事实消费。 */
   candidatePrefillHints?: CandidatePrefillHints;
   sessionBrandState?: SessionBrandState | null;

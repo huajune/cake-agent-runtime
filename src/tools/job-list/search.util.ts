@@ -9,6 +9,7 @@
  * - applyScheduleConstraint：按候选人班次硬约束过滤岗位并标记 _scheduleSemantic
  */
 
+import { asRecord } from '@infra/utils/object.util';
 import { getJobSchedule } from './schedule-normalizer.util';
 import { matchDailySchedule } from '@resolution/schedule/matcher';
 import {
@@ -20,6 +21,7 @@ import { WorkTimeContractError } from '@sponge/work-time.types';
 import {
   classifyScheduleSemantic,
   matchScheduleConstraint,
+  resolveEffectiveWeeklyWorkDays,
   type ScheduleSemantic,
 } from '@tools/job-list/schedule-semantic.util';
 import { normalizeForBrandMatch } from '@resolution/brand/brand-normalize';
@@ -172,7 +174,12 @@ export function applyScheduleConstraint(
       requirementRemark: analysis.normalizedRequirements.remark,
     });
     job._scheduleSemantic = semantics;
-    const weekly = matchScheduleConstraint(semantics, constraint);
+    const wm = asRecord(job.workTime?.weekAndMonthWorkTime) ?? {};
+    const weekly = matchScheduleConstraint(
+      semantics,
+      constraint,
+      resolveEffectiveWeeklyWorkDays(wm).minDays,
+    );
     const daily = matchDailySchedule(schedule, constraint);
     const result: ScheduleMatchResult = weekly.matched
       ? daily

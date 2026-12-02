@@ -48,7 +48,13 @@ import {
   filterJobsToRequestedAdministrativeArea,
   normalizeSpongeCityFilters,
 } from '@tools/job-list/sponge-area-filter.util';
-import { detectGeoSignalConflict } from '@resolution/geo';
+import {
+  detectGeoSignalConflict,
+  isRecognizedCityName,
+  normalizeCityName,
+  scanGeoSignalsFromText,
+} from '@resolution/geo';
+import { candidateBrandText } from '@resolution/brand/brand-matcher';
 import { getTurnHintValue } from '@resolution/turn-hints/reducer';
 import {
   buildJobListQuerySignature,
@@ -81,7 +87,8 @@ import {
 import { ScheduleCitationSchema, verifyScheduleCitation } from './job-list/schedule-evidence';
 import { WorkTimeContractError } from '@sponge/work-time.types';
 import { SpongeResponseContractError } from '@sponge/response-contract.error';
-import { selectCorpusMessages } from '@resolution/signal/corpus';
+import { selectCorpusMessages, selectEvidenceDialogueMessages } from '@resolution/signal/corpus';
+import { fieldValues, visualJobNames } from '@resolution/signal/visual';
 import { extractMessageText } from '@resolution/signal/markers';
 import { getJobSchedule } from '@tools/job-list/schedule-normalizer.util';
 import {
@@ -90,6 +97,7 @@ import {
   findRejectedIdNeighbors,
   findUnmentionedQueryBrands,
   findUnprovenancedRejectedBrands,
+  picturedJobSearchTerm,
   rejectedBrandIds,
   toBrandQueryMeta,
   type BrandQueryPlan,
@@ -121,7 +129,7 @@ import {
   type AgeScreeningSignal,
 } from '@resolution/candidate/age';
 import { normalizeCitationText, normalizedIncludes } from '@resolution/notary/text-normalization';
-import { stripMessageDecorations } from '@resolution/signal/markers';
+import { isVisualDescriptionText, stripMessageDecorations } from '@resolution/signal/markers';
 
 // ==================== 常量 ====================
 
@@ -175,26 +183,75 @@ function hasCandidateGroundedPostInviteLookup(params: {
 }
 
 /**
+ * 仅从 `@resolution/geo` 唯一真相源推导当前会话已锚定的城市：
+ * 1) 本轮候选人消息经 `scanGeoSignalsFromText` 识别出的唯一城市（已遵守路名/通名后缀排除）；
+ * 2) 本轮非全国搜索的地理工具确权城市；
+ * 3) 会话已确认城市。
+ * 绝不在工具层用店名前缀或排除词表猜测城市。
+ */
+function resolveGroundedGeoCity(context: ToolBuildContext): {
+  spokenCity: string | null;
+  city: string | null;
+} {
+  const dialogue = selectEvidenceDialogueMessages(context.turnInput.corpusBlocks ?? []);
+  const current = dialogue.slice(
+    dialogue.map((message) => message.role).lastIndexOf('assistant') + 1,
+  );
+  const texts = [
+    ...current.map((message) => extractMessageText(message.content)),
+    context.turnInput.currentUserMessage ?? '',
+  ]
+    .filter((value) => !isVisualDescriptionText(value.trim()))
+    .map((value) => candidateBrandText(stripMessageDecorations(value), context.session.contactName))
+    .filter(Boolean);
+  const spokenCities = new Set<string>();
+  for (const text of texts) {
+    const city = scanGeoSignalsFromText(text).city?.value;
+    if (city && isRecognizedCityName(city)) spokenCities.add(city);
+  }
+  const attestation = context.ledger.geo.cityAttestation;
+  const spokenCity = spokenCities.size === 1 ? [...spokenCities][0] : null;
+  const city =
+    spokenCities.size > 0
+      ? spokenCity
+      : (!attestation?.nationwideSearch && attestation?.city) ||
+        context.archive.confirmedCity ||
+        null;
+  return { spokenCity, city };
+}
+
+/**
  * 目录外品牌名的出处材料：候选人在证据域里的全部消息原文（含图片描述）、本轮原文、
  * 企微备注品牌与本轮视觉事实 sheet。只回答"这个名字候选人/截图有没有出现过"，
  * 不做归属或极性判断。没有语料块时仍核对本轮消息与视觉事实。
  */
 function collectCandidateBrandProvenanceTexts(context: ToolBuildContext): string[] {
   const blocks = context.turnInput.corpusBlocks ?? [];
-  const texts = selectCorpusMessages(blocks, { domains: ['evidence'], roles: ['user'] })
-    .map((message) => stripMessageDecorations(extractMessageText(message.content)))
-    .filter(Boolean);
-  if (context.turnInput.currentUserMessage) {
-    texts.push(stripMessageDecorations(context.turnInput.currentUserMessage));
-  }
-  texts.push(...(context.turnInput.contactBrandAliases ?? []));
-  for (const entry of context.ledger.visual.factSheets) {
-    texts.push(entry.sheet.rawDescription, ...entry.sheet.fields.map((field) => field.value));
-  }
-  for (const sheet of context.turnInput.visualSheetsByContent?.values() ?? []) {
-    texts.push(sheet.rawDescription, ...sheet.fields.map((field) => field.value));
-  }
-  return texts.filter((text) => typeof text === 'string' && text.trim().length > 0);
+  const sheets = [
+    ...context.ledger.visual.factSheets.map((entry) => entry.sheet),
+    ...(context.turnInput.visualSheetsByContent?.values() ?? []),
+  ];
+  const messages = selectCorpusMessages(blocks, { domains: ['evidence'], roles: ['user'] }).map(
+    (message) => extractMessageText(message.content),
+  );
+  if (context.turnInput.currentUserMessage) messages.push(context.turnInput.currentUserMessage);
+  const texts = messages.flatMap((message) => {
+    const structured = sheets.find(
+      (sheet) =>
+        !sheet.degraded &&
+        sheet.kind === 'job_posting' &&
+        sheet.rawDescription &&
+        message.includes(sheet.rawDescription),
+    );
+    return structured
+      ? visualJobNames(structured)
+      : [candidateBrandText(stripMessageDecorations(message), context.session.contactName)];
+  });
+  return [
+    ...texts,
+    ...(context.turnInput.contactBrandAliases ?? []),
+    ...sheets.flatMap((sheet) => visualJobNames(sheet)),
+  ].filter(Boolean);
 }
 
 /**
@@ -822,7 +879,7 @@ const DESCRIPTION = `查询在招岗位列表。支持渐进式数据返回，�
   - 候选人提供所在区时，默认视为**就近信号**：geocode 成坐标走 location，避免精确过滤漏掉邻区更近的门店。regionNameList 仅用于候选人明确要求仅在某区内的硬约束，或从已知门店扩展回其所在区重查。
   - **只接受区/县级行政区全称**：乡镇/街道/片区名与商圈/地标/详细地址精确匹配必然 0 条、且绝不代表该片区没岗，必须先 geocode 解析成"区级 district + 坐标"再查
   - 区名简称也先 geocode 拿规范全称，避免对不上后端区级实名
-- **未确认城市禁默认**：[本轮解析线索] 与 [会话记忆] 都未给出城市时，禁止默认任何城市做查岗或品牌承诺；候选人明确品牌但未给城市时，必须先简短确认求职城市
+- **未确认城市禁默认**：[本轮解析线索] 与 [会话记忆] 都未给出城市时，禁止默认任何城市做查岗或品牌承诺；候选人明确品牌但未给城市时，必须先简短确认求职城市；候选人只报裸门店简称（如「龙华店」）且既无已确认城市也无品牌时，直接询问门店所在城市和品牌，不要带入无关城市或旧坐标硬查
 
 ## 数据开关
 - 薪资/班次/要求/福利开关**默认全开**、随结果自动返回，无需显式传；仅 \`includeInterviewProcess\` 默认关——候选人问"怎么面试/面试流程"时开启
@@ -987,8 +1044,8 @@ export function buildJobListTool(
           const sessionCity = readSessionCity(context);
           if (sessionCity) cityNameList = [sessionCity];
         }
-        const normalizedCityNameList = cityNameList.map((city) => city.trim()).filter(Boolean);
-        const normalizedRegionNameList = regionNameList
+        let normalizedCityNameList = cityNameList.map((city) => city.trim()).filter(Boolean);
+        let normalizedRegionNameList = regionNameList
           .map((region) => region.trim())
           .filter(Boolean);
         const invitedGroup = context.archive.invitedGroups?.[0];
@@ -1064,18 +1121,30 @@ export function buildJobListTool(
         const changedSchedule =
           candidateScheduleConstraint !== undefined &&
           effectiveScheduleKey(persistedConstraint) !== effectiveScheduleKey(mergedConstraint);
+        const newWeekendLimit =
+          candidateScheduleConstraint?.onlyWeekends === true &&
+          persistedConstraint?.onlyWeekends !== true;
+        const scheduleAnswers = context.ledger.jobs.collectionAnswers ?? [];
+        const currentScheduleText = context.turnInput.currentUserMessage ?? '';
         if (
           changedSchedule &&
           !verifyScheduleCitation(
             candidateScheduleCitation,
-            context.turnInput.currentUserMessage ?? '',
-            context.ledger.jobs.collectionAnswers ?? [],
+            currentScheduleText,
+            scheduleAnswers,
+            newWeekendLimit,
           )
         ) {
+          const weekendEvidenceMissing =
+            newWeekendLimit &&
+            verifyScheduleCitation(candidateScheduleCitation, currentScheduleText, scheduleAnswers);
           return buildToolError({
             errorType: TOOL_ERROR_TYPES.JOB_LIST_SCHEDULE_NO_PROVENANCE,
             outcome: '班次条件变更缺少有效原话或已验证表单引用，未查询岗位',
             replyInstruction:
+              (weekendEvidenceMissing
+                ? '本次引用未说明只能周末上班。去掉误设的 onlyWeekends，保留有依据的其他时间条件后重试。'
+                : '') +
               '请用 verifiedWorkAnswers 的 id 引用已核验答案，或提供本轮候选人连续的逐字原话后重试；不得跨行删字拼接 quote，也不得为了绕过引用校验删掉仍有效的班次条件。旧表单引用需先 query precheck 刷新，不重问已填答案。仅核对岗位时间应使用 purpose=inspect。不得把本次参数拦截描述成没有岗位。',
             details: { verifiedWorkAnswers: context.ledger.jobs.collectionAnswers ?? [] },
           });
@@ -1225,6 +1294,23 @@ export function buildJobListTool(
           catalog: brandCatalog,
         });
 
+        const groundedGeo = resolveGroundedGeoCity(context);
+        const hasExplicitStoreFilter = storeNameList.length > 0 || Boolean(searchJobName?.trim());
+        if (hasExplicitStoreFilter && !jobIdList.length && groundedGeo.city) {
+          const city = normalizeCityName(groundedGeo.city);
+          if (
+            normalizedCityNameList.length &&
+            !normalizedCityNameList.some((value) => normalizeCityName(value) === city)
+          ) {
+            // 已锚定城市与入参城市不一致时，清除跨城旧区县和坐标并回到已锚定城市。
+            normalizedRegionNameList = [];
+            location = undefined;
+            normalizedCityNameList = [groundedGeo.city];
+          } else if (normalizedCityNameList.length === 0) {
+            normalizedCityNameList = [groundedGeo.city];
+          }
+        }
+
         // 矛盾组合：列表空 + enforce/exclude（§8.1 组合表第 4 行）。
         if (brandPlan.error === 'empty_list_with_mode') {
           return buildToolError({
@@ -1266,6 +1352,42 @@ export function buildJobListTool(
           }
           // 再与会话最近推荐品牌池做同音回指（"刘姐妹"→"成都你六姐"口误场景，§8.3）。
           const rejectedInputs = brandPlan.rejected.map((item) => item.input);
+          const sheets = [
+            ...context.ledger.visual.factSheets.map((entry) => entry.sheet),
+            ...(context.turnInput.visualSheetsByContent?.values() ?? []),
+          ];
+          const pictured =
+            brandPlan.filterMode !== 'exclude' ? picturedJobSearchTerm(brandPlan, sheets) : null;
+          if (pictured) {
+            const pictureCities = new Set(
+              sheets
+                .filter((sheet) => picturedJobSearchTerm(brandPlan, [sheet]) === pictured)
+                .flatMap((sheet) => fieldValues(sheet, 'city', 'publisher'))
+                .map(normalizeCityName)
+                .filter((city): city is string => !!city && isRecognizedCityName(city)),
+            );
+            const inputCity = normalizedCityNameList.find(isRecognizedCityName);
+            const city =
+              groundedGeo.spokenCity ??
+              (pictureCities.size === 1 ? [...pictureCities][0] : null) ??
+              inputCity ??
+              groundedGeo.city;
+            return buildToolError({
+              errorType: TOOL_ERROR_TYPES.JOB_LIST_NO_RESULTS,
+              outcome: '截图名称未命中品牌目录，需按岗位名复查',
+              replyInstruction: city
+                ? '本轮用 suggestedQuery 按截图上的岗位名查询一次，依据查回的品牌和门店答复。'
+                : '请先确认这张招聘图对应的城市，再用 suggestedQuery 的关键词查一次。',
+              details: {
+                suggestedQuery: {
+                  brandFilterMode: 'clear',
+                  searchJobName: pictured,
+                  ...(city ? { cityNameList: [city] } : {}),
+                },
+                queryMeta: { brand: toBrandQueryMeta(brandPlan) },
+              },
+            });
+          }
           const fuzzySuggestions =
             (context.archive.recentBrandPool?.length ?? 0) > 0
               ? findBrandFuzzyMatches(rejectedInputs, context.archive.recentBrandPool ?? [])

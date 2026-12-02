@@ -1,3 +1,4 @@
+// business-rules: GP-03
 import type { ToolActionService } from './actions/tool-action.service';
 import { actionReceiptFields, unresolvedActionReceipt } from './actions/business-action.util';
 import { toErrorMessage } from '@infra/utils/error.util';
@@ -252,7 +253,51 @@ export function buildSendStoreLocationTool(
       description: DESCRIPTION,
       inputSchema,
       execute: async ({ jobId, destination, referenceText }) => {
-        const resolvedJobId = jobId ?? context.archive.currentFocusJob?.jobId ?? null;
+        const candidateText = stripMessageDecorations(context.turnInput.currentUserMessage ?? '');
+        const explicitReference = referenceText?.trim() ?? '';
+        const knownJobs = [
+          ...new Map(
+            [
+              ...(context.archive.candidatePool ?? []),
+              ...(context.archive.currentFocusJob ? [context.archive.currentFocusJob] : []),
+              ...context.ledger.jobs.fetchedJobs,
+            ].map((job) => [job.jobId, job]),
+          ).values(),
+        ];
+        const namedJobs = findStoreReferencedJobs(knownJobs, candidateText);
+        const confirmed = [...new Set(context.ledger.jobs.confirmedBookingJobIds ?? [])];
+        const bookings = [
+          ...new Set([...(context.archive.activeBookingJobIds ?? []), ...confirmed]),
+        ];
+        const uniqueBooking =
+          confirmed.length === 1 ? confirmed[0] : bookings.length === 1 ? bookings[0] : null;
+        const ambiguousBooking = uniqueBooking == null && bookings.length > 1;
+        const defaultJobId = uniqueBooking ?? context.archive.currentFocusJob?.jobId;
+        const fetchedThisTurn = context.ledger.jobs.fetchedJobs.some((job) => job.jobId === jobId);
+        // 已点名的其他店可查回后按海绵实名核验。泛指定位时模型入参不能替换唯一预约或焦点。
+        if (
+          !explicitReference &&
+          !namedJobs.length &&
+          (ambiguousBooking ||
+            ((uniqueBooking != null || (candidateText.length > 0 && !fetchedThisTurn)) &&
+              jobId != null &&
+              defaultJobId != null &&
+              jobId !== defaultJobId))
+        ) {
+          return buildToolError({
+            errorType: TOOL_ERROR_TYPES.STORE_LOCATION_JOB_REFERENCE_MISMATCH,
+            outcome: '定位目标与预约或当前焦点未对齐，未发送定位',
+            replyInstruction: ambiguousBooking
+              ? '有多个预约，先请候选人确认具体门店或面试。'
+              : '按已确认的目标岗位改传正确 jobId。候选人点名其他门店时带上对应原话复核。',
+            details: {
+              jobId,
+              expectedJobId: ambiguousBooking ? null : defaultJobId,
+              activeBookingJobIds: bookings,
+            },
+          });
+        }
+        const resolvedJobId = jobId ?? defaultJobId ?? null;
         if (!resolvedJobId) {
           return buildToolError({
             errorType: TOOL_ERROR_TYPES.STORE_LOCATION_MISSING_JOB_ID,
@@ -263,9 +308,7 @@ export function buildSendStoreLocationTool(
           });
         }
 
-        const isActiveBooking =
-          (context.archive.activeBookingJobIds?.includes(resolvedJobId) ?? false) ||
-          (context.ledger.jobs.confirmedBookingJobIds?.includes(resolvedJobId) ?? false);
+        const isActiveBooking = bookings.includes(resolvedJobId);
 
         if (
           !context.session.token ||
@@ -312,16 +355,12 @@ export function buildSendStoreLocationTool(
           const store = extractStoreLocation(matchedJob);
           const candidatePool = [
             ...new Map(
-              [
-                ...(context.archive.candidatePool ?? []),
-                ...(context.archive.currentFocusJob ? [context.archive.currentFocusJob] : []),
-                ...context.ledger.jobs.fetchedJobs,
-                ...mapJobsToRecommendedSummaries([matchedJob]),
-              ].map((job) => [job.jobId, job]),
+              [...knownJobs, ...mapJobsToRecommendedSummaries([matchedJob])].map((job) => [
+                job.jobId,
+                job,
+              ]),
             ).values(),
           ];
-          const candidateText = stripMessageDecorations(context.turnInput.currentUserMessage ?? '');
-          const explicitReference = referenceText?.trim() ?? '';
           const referencedJob = pickBestReferencedJob(candidatePool, candidateText, 'store');
           const referencedJobs = referencedJob
             ? [referencedJob]
