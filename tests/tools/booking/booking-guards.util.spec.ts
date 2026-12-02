@@ -216,4 +216,25 @@ describe('runBookingScheduleAndNameGuards', () => {
       }),
     ).toBeNull();
   });
+
+  it('跨上午下午的灵活窗口按候选人真实提交时刻核验半天：放行下午具体时刻，拒绝用上午起点代约下午', () => {
+    expect(
+      runBookingScheduleAndNameGuards({
+        job: makeWindowJob(),
+        name: '王丽',
+        interviewTime: '2099-12-31 14:00:00',
+        timeSelection: '好的',
+        savedTimeSelection: '明天下午2点',
+      }),
+    ).toBeNull();
+    expect(
+      runBookingScheduleAndNameGuards({
+        job: makeWindowJob(),
+        name: '王丽',
+        interviewTime: '2099-12-31 09:00:00',
+        timeSelection: '好的',
+        savedTimeSelection: '明天下午可以',
+      })?.errorType,
+    ).toBe('booking.invalid_interview_time');
+  });
 });

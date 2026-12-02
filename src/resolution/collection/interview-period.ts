@@ -59,12 +59,15 @@ function flexibleWindowCoversPeriod(
   const start = toMinutes(slot.startTime);
   const end = toMinutes(slot.endTime);
   if (start === null || end === null || end < start) return false;
-  if (selected === 'morning') return start < 12 * 60;
-  if (selected === 'afternoon') return start < 18 * 60 && end >= 12 * 60;
+  const current = toMinutes(slot.interviewTime?.split(' ')[1]);
+  const effectiveStart = current !== null ? Math.max(start, current) : start;
+  if (effectiveStart > end) return false;
+  if (selected === 'morning') return effectiveStart < 12 * 60;
+  if (selected === 'afternoon') return effectiveStart < 18 * 60 && end >= 12 * 60;
   if (selected === 'evening') return end >= 18 * 60;
   const candidates =
     selected > 0 && selected < 12 ? [selected * 60, (selected + 12) * 60] : [selected * 60];
-  return candidates.some((minute) => start <= minute && minute <= end);
+  return candidates.some((minute) => effectiveStart <= minute && minute <= end);
 }
 
 /** 本轮明确的新选择优先。仅在本轮没有选时时比对草稿中候选人自己的原话。 */

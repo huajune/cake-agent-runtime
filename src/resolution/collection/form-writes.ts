@@ -972,7 +972,7 @@ export function reconcileScheduleDraft(
       sourceText,
       undefined,
       [],
-      findLiveSlot(previous.selectedInterviewTime),
+      input.hasExplicitClockRequest ? findLiveSlot(previous.selectedInterviewTime) : undefined,
     )
   ) {
     const { selectedInterviewTime: _superseded, ...dateOnly } = previous;
@@ -993,7 +993,7 @@ export function reconcileScheduleDraft(
     return replaceScheduleDraft(form, previous);
   }
 
-  if (!selectedInterviewTime && requestedDate) {
+  if (!selectedInterviewTime && !input.hasExplicitClockRequest && requestedDate) {
     const onDate = input.liveSlots
       .filter(
         (slot) =>
@@ -1013,7 +1013,7 @@ export function reconcileScheduleDraft(
       sourceText,
       undefined,
       [],
-      findLiveSlot(selectedInterviewTime),
+      input.hasExplicitClockRequest ? findLiveSlot(selectedInterviewTime) : undefined,
     )
   )
     selectedInterviewTime = undefined;
