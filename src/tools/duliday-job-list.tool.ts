@@ -51,7 +51,10 @@ import {
 import {
   detectGeoSignalConflict,
   isRecognizedCityName,
+  mentionsPlaceNameStandalone,
   normalizeCityName,
+  resolveCityFromDistrict,
+  resolveCityFromLocation,
   scanGeoSignalsFromText,
 } from '@resolution/geo';
 import { candidateBrandText } from '@resolution/brand/brand-matcher';
@@ -191,6 +194,7 @@ function hasCandidateGroundedPostInviteLookup(params: {
  * 绝不在工具层用店名前缀或排除词表猜测城市。
  */
 function resolveGroundedGeoCity(context: ToolBuildContext): {
+  spokenTexts: string[];
   spokenCity: string | null;
   city: string | null;
 } {
@@ -198,7 +202,7 @@ function resolveGroundedGeoCity(context: ToolBuildContext): {
   const current = dialogue.slice(
     dialogue.map((message) => message.role).lastIndexOf('assistant') + 1,
   );
-  const texts = [
+  const spokenTexts = [
     ...current.map((message) => extractMessageText(message.content)),
     context.turnInput.currentUserMessage ?? '',
   ]
@@ -206,9 +210,15 @@ function resolveGroundedGeoCity(context: ToolBuildContext): {
     .map((value) => candidateBrandText(stripMessageDecorations(value), context.session.contactName))
     .filter(Boolean);
   const spokenCities = new Set<string>();
-  for (const text of texts) {
-    const city = scanGeoSignalsFromText(text).city?.value;
-    if (city && isRecognizedCityName(city)) spokenCities.add(city);
+  const addRecognizedCity = (value: string | null | undefined) => {
+    if (value && isRecognizedCityName(value)) spokenCities.add(normalizeCityName(value));
+  };
+  for (const text of spokenTexts) {
+    const scan = scanGeoSignalsFromText(text);
+    for (const hit of scan.cityHits) addRecognizedCity(hit.key);
+    for (const hit of scan.districtHits) addRecognizedCity(resolveCityFromDistrict(hit.key));
+    for (const hit of scan.locationHits) addRecognizedCity(resolveCityFromLocation(hit.key));
+    addRecognizedCity(scan.city?.value);
   }
   const attestation = context.ledger.geo.cityAttestation;
   const spokenCity = spokenCities.size === 1 ? [...spokenCities][0] : null;
@@ -218,7 +228,7 @@ function resolveGroundedGeoCity(context: ToolBuildContext): {
       : (!attestation?.nationwideSearch && attestation?.city) ||
         context.archive.confirmedCity ||
         null;
-  return { spokenCity, city };
+  return { spokenTexts, spokenCity, city };
 }
 
 /**
@@ -1314,6 +1324,17 @@ export function buildJobListTool(
               .map(normalizeCityName)
               .filter((city): city is string => !!city && isRecognizedCityName(city)),
           );
+          const inputGroundedByUtterance =
+            normalizedCityNameList.length > 0 &&
+            normalizedCityNameList.every((value) => {
+              const normalized = normalizeCityName(value);
+              return (
+                isRecognizedCityName(normalized) &&
+                groundedGeo.spokenTexts.some((text) =>
+                  mentionsPlaceNameStandalone(text, normalized),
+                )
+              );
+            });
           const inputGroundedByVisualSheet =
             !groundedGeo.spokenCity &&
             normalizedCityNameList.length > 0 &&
@@ -1322,6 +1343,7 @@ export function buildJobListTool(
             );
           const city = normalizeCityName(groundedGeo.city);
           if (
+            !inputGroundedByUtterance &&
             !inputGroundedByVisualSheet &&
             normalizedCityNameList.length &&
             !normalizedCityNameList.some((value) => normalizeCityName(value) === city)
@@ -1389,7 +1411,15 @@ export function buildJobListTool(
                 .filter((city): city is string => !!city && isRecognizedCityName(city)),
             );
             const inputCity = normalizedCityNameList.find(isRecognizedCityName);
+            const inputCityGroundedInUtterance =
+              inputCity &&
+              groundedGeo.spokenTexts.some((text) =>
+                mentionsPlaceNameStandalone(text, normalizeCityName(inputCity)),
+              )
+                ? inputCity
+                : null;
             const city =
+              inputCityGroundedInUtterance ??
               groundedGeo.spokenCity ??
               (pictureCities.size === 1 ? [...pictureCities][0] : null) ??
               inputCity ??

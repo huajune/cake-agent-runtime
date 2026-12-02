@@ -1031,6 +1031,37 @@ describe('buildJobListTool', () => {
     });
   });
 
+  it('单句改城（如不是上海，是深圳的龙华店）不把首个命中城市当唯一真相覆盖已落地的目标城市与坐标', async () => {
+    mockSpongeService.fetchJobs.mockResolvedValue({ jobs: [makeJobData()], total: 1 });
+    const szLocation = { longitude: 114.03, latitude: 22.65 };
+    const ctx = createToolContext({
+      archive: { confirmedCity: '上海' },
+      turnInput: { currentUserMessage: '不是上海，是深圳的龙华店' },
+    });
+    await executeTool(ctx, {
+      ...defaultInput,
+      cityNameList: ['深圳'],
+      location: szLocation,
+      searchJobName: '龙华',
+    } as typeof defaultInput);
+    expect(mockSpongeService.fetchJobs.mock.calls[0][0]).toMatchObject({
+      cityNameList: ['深圳'],
+      location: szLocation,
+      searchJobName: '龙华',
+    });
+
+    mockSpongeService.fetchJobs.mockClear();
+    const conflictCtx = createToolContext({
+      turnInput: { currentUserMessage: '不是上海，是北京的朝阳店' },
+    });
+    const missingRes = await executeTool(conflictCtx, {
+      ...defaultInput,
+      storeNameList: ['朝阳店'],
+    } as typeof defaultInput);
+    expect(missingRes.errorType).toBe(TOOL_ERROR_TYPES.JOB_LIST_MISSING_CITY_CONTEXT);
+    expect(mockSpongeService.fetchJobs).not.toHaveBeenCalled();
+  });
+
   it('肯德基龙华店保留已传城市、坐标和精确查询词，有品牌也能按关键词搜', async () => {
     mockSpongeService.fetchJobs.mockResolvedValue({ jobs: [makeJobData()], total: 1 });
     const context = createToolContext({ turnInput: { currentUserMessage: '肯德基龙华店' } });
