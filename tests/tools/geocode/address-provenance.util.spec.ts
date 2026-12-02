@@ -36,6 +36,20 @@ describe('相邻地点确认', () => {
     expect(
       isConfirmedByCandidate(
         ['沈北新区吾悦广场'],
+        [...messages, { role: 'tool', content: 'result' }],
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      isConfirmedByCandidate(
+        ['沈北新区吾悦广场'],
+        [messages[0], { role: 'system', content: '间隔' }, ...messages.slice(1)],
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      isConfirmedByCandidate(
+        ['沈北新区吾悦广场'],
         [...messages, { role: 'assistant', content: '还在吗？' }],
         true,
       ),

@@ -445,7 +445,7 @@ function buildUniqueResult(params: {
       ...confirmationArgs,
       _replyInstruction:
         `“${echoTarget}”与解析结果“${candidate.poiName?.trim() || candidate.formattedAddress}”不是逐字同一地点。` +
-        '先把解析到的标准地点回显给候选人确认；确认前禁止采用坐标查岗。候选人确认后以 confirmedAddress、confirmedCity 分别作为 address、city 重调 geocode。',
+        '先回显标准地点并询问“你说的是这个地点，对吗？”，把“这个地点”换成候选地点全名。确认前禁止采用坐标查岗。候选人确认后以 confirmedAddress、confirmedCity 分别作为 address、city 重调 geocode。',
       ...(extra ?? {}),
     };
   }

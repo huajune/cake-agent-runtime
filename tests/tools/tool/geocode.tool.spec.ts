@@ -922,9 +922,11 @@ describe('geocode tool', () => {
     });
 
     it.each([
-      ['成都', '你是想了解成都你六姐的兼职吗？'],
-      ['南京', '你在南京路附近上班方便吗？'],
-    ])('提到城市的品牌或路名不能确权 %s', async (city, question) => {
+      ['成都', '成都你六姐', '你是想了解成都你六姐的兼职吗？'],
+      ['成都', '成都你六姐', '你想了解成都你六姐吗？'],
+      ['成都', '成都你六姐', '你想报名的品牌，成都你六姐吗？'],
+      ['南京', '南京路', '你在南京路附近上班方便吗？'],
+    ])('提到城市的品牌或路名不能确权 %s', async (city, poiName, question) => {
       const ctx = createToolContext({
         turnInput: {
           messages: [
@@ -937,11 +939,11 @@ describe('geocode tool', () => {
         makeCandidate({
           city: city + '市',
           district: '',
-          poiName: '文化中心',
-          formattedAddress: city + '市文化中心',
+          poiName,
+          formattedAddress: city + '市' + poiName,
         }),
       ]);
-      expect(await run(ctx, { address: '文化中心', city })).toMatchObject({
+      expect(await run(ctx, { address: poiName, city })).toMatchObject({
         resolution: 'needs_confirmation',
       });
       expect(ctx.ledger.geo.anchors).toHaveLength(0);
