@@ -1,490 +1,332 @@
 {
-  "baseVersion": "11.23.0",
+  "baseVersion": "11.23.1",
   "nextVersion": "11.23.1",
   "updatedAt": "2026-12-02",
   "sourceBranch": "develop",
-  "entries": [
-    {
-      "number": "1618",
-      "url": "https://github.com/huajune/cake-agent-runtime/pull/1618",
-      "title": "将共享维护 skills 迁至根目录 .agents/skills 并新增架构验收 skill",
-      "author": "huajune",
-      "mergedAt": "2026-12-02",
-      "opsNotes": [],
-      "businessUpdates": [
-        "新增跨模型双工协作（架构设计 + 对抗式验收）skill `.agents/skills/architect-review-handoff/`，提供统一开工蓝图模板与验收清单。",
-        "将 `.claude/skills/` 下 6 个项目 skill 软链统一指向 `../../.agents/skills/<name>`，并同步更新全仓文档、脚本与测试中的路径引用。",
-        "将共享维护 skills 迁至根目录 .agents/skills 并新增架构验收 skill"
-      ],
-      "summary": [
-        "将共享维护 skills 迁至根目录 .agents/skills 并新增架构验收 skill",
-        "补全 ship-release 跨周与跨版本发版日志写作规范",
-        "将 5 个既有共享维护 skills（`analyze-chat-badcases`、`analyze-guardrail`、`maintain-business-rules`、`ship-release`、`weekly-ops-report`）从 `src/skills/` 迁移至仓库根目录 `.agents/skills/`，使其脱离 `nest-cli.json` 对 `src/**/*.md` / `src/**/*.json` 的构建拷贝范围（`dist/` 不再产出 `dist/skills/`）。",
-        "新增跨模型双工协作（架构设计 + 对抗式验收）skill `.agents/skills/architect-review-handoff/`，提供统一开工蓝图模板与验收清单。",
-        "将 `.claude/skills/` 下 6 个项目 skill 软链统一指向 `../../.agents/skills/<name>`，并同步更新全仓文档、脚本与测试中的路径引用。"
-      ],
-      "features": [
-        "新增跨模型双工协作（架构设计 + 对抗式验收）skill `.agents/skills/architect-review-handoff/`，提供统一开工蓝图模板与验收清单。",
-        "将 `.claude/skills/` 下 6 个项目 skill 软链统一指向 `../../.agents/skills/<name>`，并同步更新全仓文档、脚本与测试中的路径引用。",
-        "将共享维护 skills 迁至根目录 .agents/skills 并新增架构验收 skill"
-      ],
-      "fixes": [],
-      "optimizations": [
-        "消除开发期 skills 随 `nest build` 被打包进 `dist/skills/` 与生产镜像的问题。",
-        "统一以 `.agents/skills/` 为项目共享 skills 唯一源文件目录（Antigravity / Codex 原生直读，`.claude/skills/` 软链指向同一源目录），保留 `.claude/skills/` 下第三方只读 skills 原样不变。"
-      ],
-      "ops": [
-        "新增 `.agents/skills/architect-review-handoff/`（含 `references/blueprint-template.md` 与 `references/review-checklist.md`）。",
-        "同步更新 `AGENTS.md`、`CLAUDE.md`、`docs/`、`scripts/ops-release-notice/send-notice-card.js`、`tests/scripts/send-notice-card.spec.ts` 等 13 处引用；全仓除历史 `CHANGELOG.md` 外已无 `src/skills` 残留引用。",
-        "将 5 个既有共享维护 skills（`analyze-chat-badcases`、`analyze-guardrail`、`maintain-business-rules`、`ship-release`、`weekly-ops-report`）从 `src/skills/` 迁移至仓库根目录 `.agents/skills/`，使其脱离 `nest-cli.json` 对 `src/**/*.md` / `src/**/*.json` 的构建拷贝范围（`dist/` 不再产出 `dist/skills/`）。",
-        "补全 ship-release 跨周与跨版本发版日志写作规范"
-      ],
-      "config": [],
-      "envFiles": [],
-      "verification": [
-        "`pnpm run ci:check`（578/578 活跃测试套件、9479 个单测全绿，含 `lint` / `format` / `typecheck` / `geo` / `vocab` / `quality-ledger` / `business-rules` / `build:ci`）",
-        "关键链路已人工验证",
-        "未新增对开放自然语言直接 reject/覆盖/判缺的正则分支；如有探测需求，已先走 shadow diff",
-        "新增虚构 prompt 示例值均来自 `src/agent/guardrail/prompt/example-registry.ts`",
-        "其他说明：",
-        "`pnpm run build:ci` 后确认 `dist/skills` 不存在；",
-        "`pnpm exec jest tests/scripts/send-notice-card.spec.ts` 23/23 通过；",
-        "`pnpm run business-rules:validate` 7 个主题 55 条规则校验通过；",
-        "6 个 `.agents/skills/*/SKILL.md` 与 `.claude/skills/*/SKILL.md` 软链路径均已验证可解析。"
-      ],
-      "level": "patch"
-    },
-    {
-      "number": "1606",
-      "url": "https://github.com/huajune/cake-agent-runtime/pull/1606",
-      "title": "回写组织账号上线验收与剩余待办",
-      "author": "huajune",
-      "mergedAt": "2026-12-02",
-      "opsNotes": [],
-      "businessUpdates": [
-        "回写组织账号上线验收与剩余待办",
-        "将产品设计和部署指南的首次开户计划更新为生产结果。17 位员工、1 位系统管理员、17 个小组和 12 个 Bot 均已核验。",
-        "从项目待办移除已经完成的迁移、开户和目录登记。保留员工实际使用、新消息归属抽查与存量回填，由对应负责人验收。"
-      ],
-      "summary": [
-        "回写组织账号上线验收与剩余待办",
-        "将产品设计和部署指南的首次开户计划更新为生产结果。17 位员工、1 位系统管理员、17 个小组和 12 个 Bot 均已核验。",
-        "从项目待办移除已经完成的迁移、开户和目录登记。保留员工实际使用、新消息归属抽查与存量回填，由对应负责人验收。"
-      ],
-      "features": [],
-      "fixes": [],
-      "optimizations": [],
-      "ops": [
-        "将产品设计和部署指南的首次开户计划更新为生产结果。17 位员工、1 位系统管理员、17 个小组和 12 个 Bot 均已核验。",
-        "从项目待办移除已经完成的迁移、开户和目录登记。保留员工实际使用、新消息归属抽查与存量回填，由对应负责人验收。",
-        "回写组织账号上线验收与剩余待办"
-      ],
-      "config": [
-        "仅修改文档，已上线的变更见 [v11.23.0](https://github.com/huajune/cake-agent-runtime/releases/tag/v11.23.0)。"
-      ],
-      "envFiles": [],
-      "verification": [
-        "生产 deploy 作业成功。通过正式登录入口和账号管理接口核对开通名单、组织、角色和小组，无会话访问权限接口返回 401。[部署运行](https://github.com/huajune/cake-agent-runtime/actions/runs/45982853410)",
-        "测试库和生产库均无待执行迁移，生产开户回执显示 17 位新开，待处理为零。首次 Stride 同步完成后，17 位员工均能匹配小组名称。",
-        "飞书产品设计与开户 SOP 回读成功，保留 6 张设计表格和 12 张操作截图。已核对 5 份 Markdown 的相对链接、差异格式和本地提交检查。"
-      ],
-      "level": "patch"
-    },
-    {
-      "number": "1607",
-      "url": "https://github.com/huajune/cake-agent-runtime/pull/1607",
-      "title": "修复筛选下拉框撑宽页面",
-      "author": "huajune",
-      "mergedAt": "2026-12-02",
-      "opsNotes": [
-        "**托管账号筛选** ✅ 已修复",
-        "- 展开“全部托管账号”时，搜索栏和用户表格保持原位。较长的账号名会在菜单内换行显示。",
-        "- 即使筛选后只剩两行会话，也能点到菜单末尾的账号。窗口下方空间不足时，菜单会向上展开。"
-      ],
-      "businessUpdates": [
-        "之前菜单随最长选项向右延伸，打开时的 `scrollIntoView` 又会横向滚动外层卡片。现在菜单按视口边界定位，方向键、Home 和 End 只滚动菜单内部。",
-        "筛选菜单浮在列表上方，宽度对齐筛选框。托管用户页按卡片的可用宽度排列搜索框和筛选框，兼容侧栏展开时的窄窗口。",
-        "修复筛选下拉框撑宽页面"
-      ],
-      "summary": [
-        "修复筛选下拉框撑宽页面",
-        "筛选菜单浮在列表上方，宽度对齐筛选框。托管用户页按卡片的可用宽度排列搜索框和筛选框，兼容侧栏展开时的窄窗口。"
-      ],
-      "features": [],
-      "fixes": [
-        "之前菜单随最长选项向右延伸，打开时的 `scrollIntoView` 又会横向滚动外层卡片。现在菜单按视口边界定位，方向键、Home 和 End 只滚动菜单内部。",
-        "筛选菜单浮在列表上方，宽度对齐筛选框。托管用户页按卡片的可用宽度排列搜索框和筛选框，兼容侧栏展开时的窄窗口。",
-        "修复筛选下拉框撑宽页面"
-      ],
-      "optimizations": [],
-      "ops": [],
-      "config": [],
-      "envFiles": [],
-      "verification": [
-        "Chromium 使用模拟账号和会话数据验证了 390、900、1280、1440 像素四种窗口宽度。1440 像素窗口原可复现表格左移 103 像素，修复后四种宽度的横向位移均为 0。",
-        "验证长账号换行、短表格重新展开、鼠标点选、键盘选择与关闭，以及菜单打开时缩放和滚动。复测了处理请求流水的账号筛选和复聊任务的场景、状态筛选。",
-        "前端构建、组件 ESLint、变更文件的 Prettier 检查和 `git diff --check` 通过。",
-        "推送前的 `pnpm run ci:check` 通过。Jest 通过 9,479 个测试，跳过 64 个。"
-      ],
-      "level": "patch"
-    },
-    {
-      "number": "1608",
-      "url": "https://github.com/huajune/cake-agent-runtime/pull/1608",
-      "title": "核验历史修复并补齐取消改约和收资回归（WP0）",
-      "author": "huajune",
-      "mergedAt": "2026-12-02",
-      "opsNotes": [],
-      "businessUpdates": [
-        "锁定同一个取消或改约结果经过持久化后，成功操作不会再次执行，明确失败仍可重试。",
-        "锁定预检收资输入的兼容边界。结构化数组及旧式 JSON 字符串均保留数字和文字，两者都拒绝布尔值。",
-        "WP0 复核 9 组历史修复，涉及 11 条反馈。新增覆盖取消/改约结果重读和两种收资入参的回归断言（仅补充测试，无线上行为变更）。"
-      ],
-      "summary": [
-        "补齐改约防重与收资输入兼容回归（WP0）",
-        "WP0 复核 9 组历史修复，涉及 11 条反馈。新增覆盖取消/改约结果重读和两种收资入参的回归断言（仅补充测试，无线上行为变更）。",
-        "核验历史修复并补齐取消改约和收资回归（WP0）"
-      ],
-      "features": [],
-      "fixes": [
-        "锁定同一个取消或改约结果经过持久化后，成功操作不会再次执行，明确失败仍可重试。",
-        "锁定预检收资输入的兼容边界。结构化数组及旧式 JSON 字符串均保留数字和文字，两者都拒绝布尔值。",
-        "WP0 复核 9 组历史修复，涉及 11 条反馈。新增覆盖取消/改约结果重读和两种收资入参的回归断言（仅补充测试，无线上行为变更）。"
-      ],
-      "optimizations": [],
-      "ops": [
-        "补齐改约防重与收资输入兼容回归（WP0）"
-      ],
-      "config": [],
-      "envFiles": [],
-      "verification": [
-        "10 个定向 Jest 套件共 500 项通过，覆盖未报名发定位、空文本恢复、远程面试提醒、取消及改约、多候选人、内部信息泄漏、保险和数字品牌。",
-        "`pnpm run business-rules:validate` 通过，7 个主题 55 条规则。",
-        "在项目指定的 Node 22.16.0 下，`pnpm run ci:check` 通过，全量 578 个套件、9485 项测试通过，另有 4 个套件、64 项测试按项目配置跳过。",
-        "`git diff --check` 通过。",
-        "真实 AgentRunner 另回放 3 例，模型 qwen/qwen3.8-max。未预约的两次门店定位均只发送给内存测试接收器，答复说明到店需先约面。保险追问按当次查岗仅转述已列明的医疗保险（脱敏岗位夹具，批次 a42f81db）。",
-        "飞书 11 条源反馈已逐条从「处理中」更新为「待验证」并回读核对。修复说明保留原文并追加本 PR 和各自回归范围。对应问题 ID 在正式测试集和验证集各匹配 0 条，尚不具备标记「已解决」的双侧批次证据。",
-        "本 PR 仅增加测试。数据库、环境配置、运行时手册及部署无需变更。"
-      ],
-      "level": "patch"
-    },
-    {
-      "number": "1609",
-      "url": "https://github.com/huajune/cake-agent-runtime/pull/1609",
-      "title": "修复错城邀群和全国定位确认（WP4）",
-      "author": "huajune",
-      "mergedAt": "2026-12-02",
-      "opsNotes": [
-        "**邀群与城市定位确认** ✅ 已修复",
-        "- 首次报名南京门店时，即使候选人的旧会话仍记着常州，也会按本次报名门店邀请南京兼职群。老岗位缺城市时才使用本轮定位或会话城市。",
-        "- “成都你六姐”“广州酒家”等品牌名称不再产生候选人城市。首轮只有昵称、备注或群名时，招募顾问先问意向城市和区域。",
-        "- 候选人只说“胜利”“滨海”等尚未确定城市的短地名时，即使全国搜索只返回一个结果，也会先确认城市。已有同城锚点的上海马陆、九亭、张江可直接定位。候选人自己明确说出的城市优先于招聘备注。"
-      ],
-      "businessUpdates": [
-        "按预约门店邀群并核实全国短地名（WP4）",
-        "对齐城市锚点和全国区县确认",
-        "对齐城市确认共享参数定义",
-        "修复错城邀群和全国定位确认（WP4）"
-      ],
-      "summary": [
-        "按预约门店邀群并核实全国短地名（WP4）",
-        "对齐城市锚点和全国区县确认",
-        "对齐城市确认共享参数定义",
-        "修复错城邀群和全国定位确认（WP4）"
-      ],
-      "features": [],
-      "fixes": [],
-      "optimizations": [],
-      "ops": [
-        "按预约门店邀群并核实全国短地名（WP4）",
-        "对齐城市锚点和全国区县确认",
-        "对齐城市确认共享参数定义"
-      ],
-      "config": [],
-      "envFiles": [],
-      "verification": [],
-      "level": "patch"
-    },
-    {
-      "number": "1626",
-      "url": "https://github.com/huajune/cake-agent-runtime/pull/1626",
-      "title": "面后工单隔离、首轮记忆边界与培训包非篡改术语提示（WP7/WP8/WP9）",
-      "author": "huajune",
-      "mergedAt": "2026-12-02",
-      "opsNotes": [
-        "**面后跟进、记忆隔离与候选人表述** ✅ 已修复",
-        "- 候选人已面试或入职后咨询结果、试工或报到改期时，系统会区分当前状态并及时转真人跟进，不再倒退重新推荐岗位或重新报名；AI 面试截止提醒统一按真实报名时间核对。",
-        "- 老客重新发起咨询时，首轮回复不再错带历史旧对话里的话题或把旧记录当成当前意向；明确查询不到岗位时，按实际查询范围如实说明。",
-        "- 开场只报招聘经理身份，不主动展开个人微信；岗位福利里涉及培训包「服务费」时保留原文并向模型补充术语口径说明，防止把培训补贴误说成收费，同时杜绝把自付条款误改写成补贴。"
-      ],
-      "businessUpdates": [
-        "面后工单隔离、首轮记忆边界与培训包非篡改术语提示（WP7/WP8/WP9）",
-        "保留 AI 面试截止句中的相对日期并与后续钟点绑定校验"
-      ],
-      "summary": [
-        "面后工单隔离、首轮记忆边界与培训包非篡改术语提示（WP7/WP8/WP9）",
-        "保留 AI 面试截止句中的相对日期并与后续钟点绑定校验"
-      ],
-      "features": [],
-      "fixes": [],
-      "optimizations": [],
-      "ops": [
-        "面后工单隔离、首轮记忆边界与培训包非篡改术语提示（WP7/WP8/WP9）",
-        "保留 AI 面试截止句中的相对日期并与后续钟点绑定校验"
-      ],
-      "config": [],
-      "envFiles": [],
-      "verification": [
-        "`pnpm run quality-ledger:validate`、`pnpm run business-rules:validate`（55 条规则通过）、`pnpm run lint:check`、`pnpm run typecheck` 通过。",
-        "推送前执行完整 `pnpm run ci:check`（构建 + 全量单测）。"
-      ],
-      "level": "patch"
-    },
-    {
-      "number": "1628",
-      "url": "https://github.com/huajune/cake-agent-runtime/pull/1628",
-      "title": "门店统筹轮班匹配、昵称品牌隔离与 geo 唯一真相源门店查询（WP3/WP5）",
-      "author": "huajune",
-      "mergedAt": "2026-12-02",
-      "opsNotes": [
-        "**排班匹配、品牌防误判与门店查询** ✅ 已修复",
-        "- 区分「自主选班」与「服从门店早中晚统筹排班」，避免把只能做单一时段的候选人错推给全天轮班门店；同时统一每周与每月最低出勤天数口径，不再把岗位最低出勤要求答反。",
-        "- 候选人微信昵称或自我介绍里碰巧带品牌词（如「可可」「得闲饮茶佛山」）时，不再误判成求职品牌；候选人发送招聘海报/截图时，即使名称未命中品牌目录也可按岗位名继续补查。",
-        "- 门店定位与门店查岗统一按已锚定城市核对，不再把「南京路店」这类路名门店的前缀误判成南京而覆盖上海。"
-      ],
-      "businessUpdates": [
-        "保留截图补查归属城市并支持完整工作日排他证据"
-      ],
-      "summary": [
-        "门店统筹轮班匹配、昵称品牌隔离与 geo 唯一真相源门店查询（WP3/WP5）",
-        "保留截图补查归属城市并支持完整工作日排他证据",
-        "单句多城或独立提及目标城时不强制按首命中覆盖城市"
-      ],
-      "features": [
-        "保留截图补查归属城市并支持完整工作日排他证据"
-      ],
-      "fixes": [],
-      "optimizations": [],
-      "ops": [
-        "门店统筹轮班匹配、昵称品牌隔离与 geo 唯一真相源门店查询（WP3/WP5）",
-        "单句多城或独立提及目标城时不强制按首命中覆盖城市"
-      ],
-      "config": [],
-      "envFiles": [],
-      "verification": [
-        "`pnpm run business-rules:validate`（55 条规则）、`pnpm run lint:check`、`pnpm run typecheck` 及 13 套关联单测（903 项）全部通过。",
-        "推送前执行完整 `pnpm run ci:check`（构建 + 全量单测）。"
-      ],
-      "level": "patch"
-    },
-    {
-      "number": "1630",
-      "url": "https://github.com/huajune/cake-agent-runtime/pull/1630",
-      "title": "结构化约面半天枚举、收紧确认公证闭集并瘦身输出守卫（WP1/WP2/WP6）",
-      "author": "huajune",
-      "mergedAt": "2026-12-02",
-      "opsNotes": [
-        "**约面时段校对、信息确认与出站防错** ✅ 已修复",
-        "- 候选人明确提出「上午/下午/晚上」面试偏好时，预检与预约环节通过结构化时段字段统一校对，不再把「明天下午」错约成上午默认起点。",
-        "- 候选人提供真实姓名或确认地点/资料时，不再反复追问；同时收紧确认词边界，避免误把含否定或第三方称谓的长句当成肯定确认；没有可用群的城市不再承诺拉群。",
-        "- 精简并校准出站事实核查规则，防止把跨轮复述或合法多店对照误拦截，同时守住兼职不报月薪、无查询不得声称已查岗的底线。"
-      ],
-      "businessUpdates": [
-        "结构化约面半天枚举、收紧确认公证闭集并瘦身输出守卫（WP1/WP2/WP6）",
-        "进行中窗口推进前复核已保存半天偏好避免草稿与约面守卫冲突",
-        "限定品牌后置动作否定边界并同步业务规则台账（ID/GEO）",
-        "同日明确钟点改约不再沿用旧半天偏好",
-        "预约时段校对只消费草稿已公证选时证据，不误读非选时原话"
-      ],
-      "summary": [
-        "结构化约面半天枚举、收紧确认公证闭集并瘦身输出守卫（WP1/WP2/WP6）",
-        "进行中窗口推进前复核已保存半天偏好避免草稿与约面守卫冲突",
-        "限定品牌后置动作否定边界并同步业务规则台账（ID/GEO）",
-        "同日明确钟点改约不再沿用旧半天偏好",
-        "预约时段校对只消费草稿已公证选时证据，不误读非选时原话"
-      ],
-      "features": [],
-      "fixes": [],
-      "optimizations": [],
-      "ops": [
-        "结构化约面半天枚举、收紧确认公证闭集并瘦身输出守卫（WP1/WP2/WP6）",
-        "进行中窗口推进前复核已保存半天偏好避免草稿与约面守卫冲突",
-        "限定品牌后置动作否定边界并同步业务规则台账（ID/GEO）",
-        "同日明确钟点改约不再沿用旧半天偏好",
-        "预约时段校对只消费草稿已公证选时证据，不误读非选时原话"
-      ],
-      "config": [],
-      "envFiles": [],
-      "verification": [
-        "`pnpm run business-rules:validate`（55 条规则）、`pnpm run lint:check`、`pnpm run typecheck` 及 56 套关联单测（1,556 项）全部通过。",
-        "推送前执行完整 `pnpm run ci:check`（构建 + 全量单测）。"
-      ],
-      "level": "patch"
-    }
-  ],
+  "entries": [],
   "lastRelease": {
-    "version": "11.23.0",
-    "date": "2026-11-27",
+    "version": "11.23.1",
+    "date": "2026-12-02",
     "sourceBranch": "develop",
     "entries": [
       {
-        "number": "1600",
-        "url": "https://github.com/huajune/cake-agent-runtime/pull/1600",
-        "title": "按 v11.22.1 生产验收回写消息与动作存储",
+        "number": "1618",
+        "url": "https://github.com/huajune/cake-agent-runtime/pull/1618",
+        "title": "将共享维护 skills 迁至根目录 .agents/skills 并新增架构验收 skill",
         "author": "huajune",
-        "mergedAt": "2026-11-26",
+        "mergedAt": "2026-12-02",
         "opsNotes": [],
         "businessUpdates": [
-          "更正文档中仍指向旧快照、聊天拼接函数和旧测试视图的说明。旧版本读法保留在固定提交的历史文档中。"
+          "新增跨模型双工协作（架构设计 + 对抗式验收）skill `.agents/skills/architect-review-handoff/`，提供统一开工蓝图模板与验收清单。",
+          "将 `.claude/skills/` 下 6 个项目 skill 软链统一指向 `../../.agents/skills/<name>`，并同步更新全仓文档、脚本与测试中的路径引用。",
+          "将共享维护 skills 迁至根目录 .agents/skills 并新增架构验收 skill"
         ],
         "summary": [
-          "按新加坡生产验收回写消息与动作存储结构",
-          "按 v11.22.1 实际生产结构更新消息流水、SDK 回合快照、模型 HTTP 调用以及回复和动作表的字段、读写入口。",
-          "在联合迁移手册登记实际验收结果，在监控架构中明确可续发回复首次保存模型原文的时点。",
-          "按 v11.22.1 生产验收回写消息与动作存储"
+          "将共享维护 skills 迁至根目录 .agents/skills 并新增架构验收 skill",
+          "补全 ship-release 跨周与跨版本发版日志写作规范",
+          "将 5 个既有共享维护 skills（`analyze-chat-badcases`、`analyze-guardrail`、`maintain-business-rules`、`ship-release`、`weekly-ops-report`）从 `src/skills/` 迁移至仓库根目录 `.agents/skills/`，使其脱离 `nest-cli.json` 对 `src/**/*.md` / `src/**/*.json` 的构建拷贝范围（`dist/` 不再产出 `dist/skills/`）。",
+          "新增跨模型双工协作（架构设计 + 对抗式验收）skill `.agents/skills/architect-review-handoff/`，提供统一开工蓝图模板与验收清单。",
+          "将 `.claude/skills/` 下 6 个项目 skill 软链统一指向 `../../.agents/skills/<name>`，并同步更新全仓文档、脚本与测试中的路径引用。"
         ],
-        "features": [],
-        "fixes": [
-          "更正文档中仍指向旧快照、聊天拼接函数和旧测试视图的说明。旧版本读法保留在固定提交的历史文档中。"
+        "features": [
+          "新增跨模型双工协作（架构设计 + 对抗式验收）skill `.agents/skills/architect-review-handoff/`，提供统一开工蓝图模板与验收清单。",
+          "将 `.claude/skills/` 下 6 个项目 skill 软链统一指向 `../../.agents/skills/<name>`，并同步更新全仓文档、脚本与测试中的路径引用。",
+          "将共享维护 skills 迁至根目录 .agents/skills 并新增架构验收 skill"
         ],
-        "optimizations": [],
+        "fixes": [],
+        "optimizations": [
+          "消除开发期 skills 随 `nest build` 被打包进 `dist/skills/` 与生产镜像的问题。",
+          "统一以 `.agents/skills/` 为项目共享 skills 唯一源文件目录（Antigravity / Codex 原生直读，`.claude/skills/` 软链指向同一源目录），保留 `.claude/skills/` 下第三方只读 skills 原样不变。"
+        ],
         "ops": [
-          "2026 年 11 月 26 日 16:16（北京时间）生产登记完五份迁移。16:19 部署验收通过。主聊生产配置及 Bull 实际注册均为 50 槽，单实例上限为 100。[正式部署](https://github.com/huajune/cake-agent-runtime/actions/runs/45776715708)",
-          "按 v11.22.1 实际生产结构更新消息流水、SDK 回合快照、模型 HTTP 调用以及回复和动作表的字段、读写入口。",
-          "在联合迁移手册登记实际验收结果，在监控架构中明确可续发回复首次保存模型原文的时点。",
-          "按新加坡生产验收回写消息与动作存储结构"
+          "新增 `.agents/skills/architect-review-handoff/`（含 `references/blueprint-template.md` 与 `references/review-checklist.md`）。",
+          "同步更新 `AGENTS.md`、`CLAUDE.md`、`docs/`、`scripts/ops-release-notice/send-notice-card.js`、`tests/scripts/send-notice-card.spec.ts` 等 13 处引用；全仓除历史 `CHANGELOG.md` 外已无 `src/skills` 残留引用。",
+          "将 5 个既有共享维护 skills（`analyze-chat-badcases`、`analyze-guardrail`、`maintain-business-rules`、`ship-release`、`weekly-ops-report`）从 `src/skills/` 迁移至仓库根目录 `.agents/skills/`，使其脱离 `nest-cli.json` 对 `src/**/*.md` / `src/**/*.json` 的构建拷贝范围（`dist/` 不再产出 `dist/skills/`）。",
+          "补全 ship-release 跨周与跨版本发版日志写作规范"
         ],
         "config": [],
         "envFiles": [],
         "verification": [
-          "核对新加坡生产目录，十张相关表共 146 个物理字段与文档逐项一致。",
-          "核对 96,378 条主流水全部保留。6,408 份回合快照、585,055 条渠道载荷及 6,423 条受保护动作按迁移口径逐项比对，差异均为 0。",
-          "新写入事务验证、同轮两次 HTTP 尝试的字节比对及回滚清场通过。旧快照和新产生的模型调用均已通过新版 API 读取。",
-          "`git diff --check`、表结构和迁移手册的相对文件链接检查通过。",
-          "`pnpm run ci:check`（仓库 pre-push）。"
+          "`pnpm run ci:check`（578/578 活跃测试套件、9479 个单测全绿，含 `lint` / `format` / `typecheck` / `geo` / `vocab` / `quality-ledger` / `business-rules` / `build:ci`）",
+          "关键链路已人工验证",
+          "未新增对开放自然语言直接 reject/覆盖/判缺的正则分支；如有探测需求，已先走 shadow diff",
+          "新增虚构 prompt 示例值均来自 `src/agent/guardrail/prompt/example-registry.ts`",
+          "其他说明：",
+          "`pnpm run build:ci` 后确认 `dist/skills` 不存在；",
+          "`pnpm exec jest tests/scripts/send-notice-card.spec.ts` 23/23 通过；",
+          "`pnpm run business-rules:validate` 7 个主题 55 条规则校验通过；",
+          "6 个 `.agents/skills/*/SKILL.md` 与 `.claude/skills/*/SKILL.md` 软链路径均已验证可解析。"
         ],
         "level": "patch"
       },
       {
-        "number": "1561",
-        "url": "https://github.com/huajune/cake-agent-runtime/pull/1561",
-        "title": "统一组织开户、托管绑定与业务数据隔离",
+        "number": "1606",
+        "url": "https://github.com/huajune/cake-agent-runtime/pull/1606",
+        "title": "回写组织账号上线验收与剩余待办",
         "author": "huajune",
-        "mergedAt": "2026-11-27",
-        "opsNotes": [
-          "**员工登录和账号管理** ⏳ 待发布",
-          "- 员工用手机号和密码登录，可以查看所属组织的全部小组。河南同事看整个河南中心，上海自招看本团队。上海智能体组归总部，总部个人账号可跨组织查看业务。",
-          "- 员工和系统管理员都可以在登录页用当前密码设置新密码。忘记密码时由系统管理员重置，全程免短信。",
-          "- 侧栏显示登录人的姓名。系统管理员从侧栏最底部的「账号管理」登记组织、开通账号、停用、恢复或注销登录，还可删除误建的空组织。AI 回复总开关由系统管理员操作。",
-          "- 名单按组织展示已开通和已停用的账号。注销后登录立即失效并从名单移除，成员档案、小组和历史业务保留。组织管理员开户选组织，组长可以再绑定负责小组。",
-          "**托管小组和预约提醒** ⏳ 待发布",
-          "- 组织管理员和组长可在「托管用户」暂停或恢复本组织任一候选人的 AI 回复。临时暂停会在次日零点自动恢复。",
-          "- 一个组织有多个小组，每位组长负责一个小组，可以托管多个企微号。企微号固定属于一个组织。同事在 Stride 扫码归组，蛋糕按小组同步。组里加号、同组织内调整小组和更换负责人，原有业务仍归本组织。",
-          "- 组长的负责小组可在开户时绑定，也可稍后绑定，空组也可以先登记。托管页按组织分组。后台的定时扫描和恢复托管按企微号找到候选人所在组织，为已核实的预约安排面试提醒与后续回访。[带截图的开户 SOP](https://gingjqcjzc.feishu.cn/wiki/QR75wvbBIiIy2ekdNH1csJrfn1g)",
-          "**总部查看消息流水** ⏳ 待发布",
-          "- 总部打开消息流水后，可以回看保留期内的历史模型请求、回复和工具调用。",
-          "- 快照过期后，这条流水仍可打开，查看处理结果和耗时。"
-        ],
+        "mergedAt": "2026-12-02",
+        "opsNotes": [],
         "businessUpdates": [
-          "租户成员统一登记在 `tenant_members`，可先建档再开通登录。新增 [34 张表的字段与租户归属](https://github.com/huajune/cake-agent-runtime/blob/5be78345439f5c5ef290089d9eef833b443a23af/docs/db/tenant-schema.md)、[Redis 租户键及共享键](https://github.com/huajune/cake-agent-runtime/blob/016ebf63c3391605ae3ba4a9f6d7c78ca7918521/docs/db/redis-schema.md) 和[认证、菜单与开户事务说明](https://github.com/huajune/cake-agent-runtime/blob/5be78345439f5c5ef290089d9eef833b443a23af/docs/product/organization-members-and-business-accounts.md)。",
-          "开户、员工登录、托管目录和业务查询共用组织表。登记供应商后即可开户，每家供应商单独授权。总部的跨组织查看和平台管理权限分别校验。原有员工默认组长，已有角色在重复导入旧名单时保留。",
-          "首次绑定、Stride 目录同步和开户选组共用登记逻辑。同组织调整小组自动更新。目录中的托管号与目标小组组织冲突时，拒绝这次登记，保留已核实的数据。管理员手册现只列日常办理步骤。[产品设计](https://github.com/huajune/cake-agent-runtime/blob/5be78345439f5c5ef290089d9eef833b443a23af/docs/product/organization-members-and-business-accounts.md)",
-          "聊天、候选人收资与预约、主动复聊流水、调用与执行记录、运营事件、用户活动和日报按组织存取。主动复聊分别保存触发时间和处理时间，重复事件按原记录去重。",
-          "清理已完成的项目待办，将数据库治理的设计和验收资料归入技术文档。发布负责人每次正式上线后核对归档结果。[当前项目待办](https://github.com/huajune/cake-agent-runtime/blob/016ebf63c3391605ae3ba4a9f6d7c78ca7918521/docs/todo/README.md)",
-          "支持后台按组织登录及托管小组绑定与交接",
-          "总部详情按需读回合快照、主流水中的工具调用和历史迁移回填的首字耗时。租户仅能查看本组织的流水摘要。",
-          "定时扫描和恢复托管进入托管号所属组织后，再读会话、预约和候选人资料，写入预约状态，并把企微号写入后续提醒任务。不同托管号联系同一个手机号时各自找到自己的会话。未登记归属的号跳过处理。",
-          "候选人回复时间首次保存失败时，队列保留原消息的组织。后台补写后，待发送的复聊能识别候选人已回复并停止。旧队列记录按原会话与消息时间核对。",
-          "收资表、主候选人和追加候选人的索引按组织存取。预约、改约、取消重试使用原动作的业务身份，重复补写沿用已有工单。主动复聊的模拟、成功和失败流水均携带组织。飞书介入任务按本次业务组织查预约和通知目的地。",
-          "首次切换由旧服务先处理登记前的待回复消息。新服务核验已经入队的原回调，并核实生成回复期间收到的新消息。已退役的默认托管配置、离线分组和测试预设已清理。"
+          "回写组织账号上线验收与剩余待办",
+          "将产品设计和部署指南的首次开户计划更新为生产结果。17 位员工、1 位系统管理员、17 个小组和 12 个 Bot 均已核验。",
+          "从项目待办移除已经完成的迁移、开户和目录登记。保留员工实际使用、新消息归属抽查与存量回填，由对应负责人验收。"
         ],
         "summary": [
-          "支持后台按组织登录及托管小组绑定与交接",
-          "按当前组织校验员工的小组托管开关",
-          "清理退役托管号的配置和默认分组",
-          "登记业务数据组织 ID 的发版与回填待办",
-          "统一组织登记并按业务发生时的租户隔离数据",
-          "按原组织重试预约并保护首次切换的待回复消息",
-          "清理项目待办目录并按飞书和生产实况销项",
-          "补齐组织隔离的两项上线前验收",
-          "隔离交接后的收资表并按触发时间归属复聊流水",
-          "固定托管号的组织并按归属排预约提醒",
-          "恢复候选人回复时间时沿用消息所属组织",
-          "优化后台账号页面的视觉层级",
-          "开通账号时区分租户管理员和组长",
-          "账号按租户分组并按角色选择托管小组",
-          "旧快照列退役后总部仍可查看消息流水详情",
-          "同步已合入 develop 的快照清理改造",
-          "允许租户成员切换本组织候选人托管",
-          "以租户成员统一档案表并补全数据字典",
-          "在后台侧栏展示当前登录账号并核对托管配置",
-          "对齐消息存储与租户归属，保留普通回复续发",
-          "批量开户使用独立八位密码并记录免短信验收",
-          "正式开户使用核准的私有初始凭据",
-          "完善账号管理与登录改密，优化权限校验",
-          "对齐组织账号操作说明和发布迁移清单",
-          "按原组织恢复普通回复和已受理的群邀请",
-          "补齐邀群工具测试的组织解析依赖",
-          "租户成员统一登记在 `tenant_members`，可先建档再开通登录。新增 [34 张表的字段与租户归属](https://github.com/huajune/cake-agent-runtime/blob/5be78345439f5c5ef290089d9eef833b443a23af/docs/db/tenant-schema.md)、[Redis 租户键及共享键](https://github.com/huajune/cake-agent-runtime/blob/016ebf63c3391605ae3ba4a9f6d7c78ca7918521/docs/db/redis-schema.md) 和[认证、菜单与开户事务说明](https://github.com/huajune/cake-agent-runtime/blob/5be78345439f5c5ef290089d9eef833b443a23af/docs/product/organization-members-and-business-accounts.md)。",
-          "开户、员工登录、托管目录和业务查询共用组织表。登记供应商后即可开户，每家供应商单独授权。总部的跨组织查看和平台管理权限分别校验。原有员工默认组长，已有角色在重复导入旧名单时保留。",
-          "首次绑定、Stride 目录同步和开户选组共用登记逻辑。同组织调整小组自动更新。目录中的托管号与目标小组组织冲突时，拒绝这次登记，保留已核实的数据。管理员手册现只列日常办理步骤。[产品设计](https://github.com/huajune/cake-agent-runtime/blob/5be78345439f5c5ef290089d9eef833b443a23af/docs/product/organization-members-and-business-accounts.md)",
-          "聊天、候选人收资与预约、主动复聊流水、调用与执行记录、运营事件、用户活动和日报按组织存取。主动复聊分别保存触发时间和处理时间，重复事件按原记录去重。",
-          "清理已完成的项目待办，将数据库治理的设计和验收资料归入技术文档。发布负责人每次正式上线后核对归档结果。[当前项目待办](https://github.com/huajune/cake-agent-runtime/blob/016ebf63c3391605ae3ba4a9f6d7c78ca7918521/docs/todo/README.md)",
-          "统一组织开户、托管绑定与业务数据隔离"
+          "回写组织账号上线验收与剩余待办",
+          "将产品设计和部署指南的首次开户计划更新为生产结果。17 位员工、1 位系统管理员、17 个小组和 12 个 Bot 均已核验。",
+          "从项目待办移除已经完成的迁移、开户和目录登记。保留员工实际使用、新消息归属抽查与存量回填，由对应负责人验收。"
         ],
-        "features": [
-          "租户成员统一登记在 `tenant_members`，可先建档再开通登录。新增 [34 张表的字段与租户归属](https://github.com/huajune/cake-agent-runtime/blob/5be78345439f5c5ef290089d9eef833b443a23af/docs/db/tenant-schema.md)、[Redis 租户键及共享键](https://github.com/huajune/cake-agent-runtime/blob/016ebf63c3391605ae3ba4a9f6d7c78ca7918521/docs/db/redis-schema.md) 和[认证、菜单与开户事务说明](https://github.com/huajune/cake-agent-runtime/blob/5be78345439f5c5ef290089d9eef833b443a23af/docs/product/organization-members-and-business-accounts.md)。",
-          "开户、员工登录、托管目录和业务查询共用组织表。登记供应商后即可开户，每家供应商单独授权。总部的跨组织查看和平台管理权限分别校验。原有员工默认组长，已有角色在重复导入旧名单时保留。",
-          "首次绑定、Stride 目录同步和开户选组共用登记逻辑。同组织调整小组自动更新。目录中的托管号与目标小组组织冲突时，拒绝这次登记，保留已核实的数据。管理员手册现只列日常办理步骤。[产品设计](https://github.com/huajune/cake-agent-runtime/blob/5be78345439f5c5ef290089d9eef833b443a23af/docs/product/organization-members-and-business-accounts.md)",
-          "聊天、候选人收资与预约、主动复聊流水、调用与执行记录、运营事件、用户活动和日报按组织存取。主动复聊分别保存触发时间和处理时间，重复事件按原记录去重。",
-          "清理已完成的项目待办，将数据库治理的设计和验收资料归入技术文档。发布负责人每次正式上线后核对归档结果。[当前项目待办](https://github.com/huajune/cake-agent-runtime/blob/016ebf63c3391605ae3ba4a9f6d7c78ca7918521/docs/todo/README.md)",
-          "支持后台按组织登录及托管小组绑定与交接"
-        ],
-        "fixes": [
-          "总部详情按需读回合快照、主流水中的工具调用和历史迁移回填的首字耗时。租户仅能查看本组织的流水摘要。",
-          "定时扫描和恢复托管进入托管号所属组织后，再读会话、预约和候选人资料，写入预约状态，并把企微号写入后续提醒任务。不同托管号联系同一个手机号时各自找到自己的会话。未登记归属的号跳过处理。",
-          "候选人回复时间首次保存失败时，队列保留原消息的组织。后台补写后，待发送的复聊能识别候选人已回复并停止。旧队列记录按原会话与消息时间核对。",
-          "收资表、主候选人和追加候选人的索引按组织存取。预约、改约、取消重试使用原动作的业务身份，重复补写沿用已有工单。主动复聊的模拟、成功和失败流水均携带组织。飞书介入任务按本次业务组织查预约和通知目的地。",
-          "首次切换由旧服务先处理登记前的待回复消息。新服务核验已经入队的原回调，并核实生成回复期间收到的新消息。已退役的默认托管配置、离线分组和测试预设已清理。"
-        ],
-        "optimizations": [
-          "优化后台账号页面的视觉层级",
-          "完善账号管理与登录改密，优化权限校验"
-        ],
+        "features": [],
+        "fixes": [],
+        "optimizations": [],
         "ops": [
-          "按当前组织校验员工的小组托管开关",
-          "清理退役托管号的配置和默认分组",
-          "登记业务数据组织 ID 的发版与回填待办",
-          "统一组织登记并按业务发生时的租户隔离数据",
-          "按原组织重试预约并保护首次切换的待回复消息",
-          "清理项目待办目录并按飞书和生产实况销项",
-          "补齐组织隔离的两项上线前验收",
-          "隔离交接后的收资表并按触发时间归属复聊流水",
-          "固定托管号的组织并按归属排预约提醒",
-          "恢复候选人回复时间时沿用消息所属组织",
-          "开通账号时区分租户管理员和组长",
-          "账号按租户分组并按角色选择托管小组",
-          "旧快照列退役后总部仍可查看消息流水详情",
-          "同步已合入 develop 的快照清理改造",
-          "允许租户成员切换本组织候选人托管",
-          "以租户成员统一档案表并补全数据字典",
-          "在后台侧栏展示当前登录账号并核对托管配置",
-          "对齐消息存储与租户归属，保留普通回复续发",
-          "批量开户使用独立八位密码并记录免短信验收",
-          "正式开户使用核准的私有初始凭据",
-          "对齐组织账号操作说明和发布迁移清单",
-          "按原组织恢复普通回复和已受理的群邀请",
-          "补齐邀群工具测试的组织解析依赖"
+          "将产品设计和部署指南的首次开户计划更新为生产结果。17 位员工、1 位系统管理员、17 个小组和 12 个 Bot 均已核验。",
+          "从项目待办移除已经完成的迁移、开户和目录登记。保留员工实际使用、新消息归属抽查与存量回填，由对应负责人验收。",
+          "回写组织账号上线验收与剩余待办"
+        ],
+        "config": [
+          "仅修改文档，已上线的变更见 [v11.23.0](https://github.com/huajune/cake-agent-runtime/releases/tag/v11.23.0)。"
+        ],
+        "envFiles": [],
+        "verification": [
+          "生产 deploy 作业成功。通过正式登录入口和账号管理接口核对开通名单、组织、角色和小组，无会话访问权限接口返回 401。[部署运行](https://github.com/huajune/cake-agent-runtime/actions/runs/45982853410)",
+          "测试库和生产库均无待执行迁移，生产开户回执显示 17 位新开，待处理为零。首次 Stride 同步完成后，17 位员工均能匹配小组名称。",
+          "飞书产品设计与开户 SOP 回读成功，保留 6 张设计表格和 12 张操作截图。已核对 5 份 Markdown 的相对链接、差异格式和本地提交检查。"
+        ],
+        "level": "patch"
+      },
+      {
+        "number": "1607",
+        "url": "https://github.com/huajune/cake-agent-runtime/pull/1607",
+        "title": "修复筛选下拉框撑宽页面",
+        "author": "huajune",
+        "mergedAt": "2026-12-02",
+        "opsNotes": [
+          "**托管账号筛选** ✅ 已修复",
+          "- 展开“全部托管账号”时，搜索栏和用户表格保持原位。较长的账号名会在菜单内换行显示。",
+          "- 即使筛选后只剩两行会话，也能点到菜单末尾的账号。窗口下方空间不足时，菜单会向上展开。"
+        ],
+        "businessUpdates": [
+          "之前菜单随最长选项向右延伸，打开时的 `scrollIntoView` 又会横向滚动外层卡片。现在菜单按视口边界定位，方向键、Home 和 End 只滚动菜单内部。",
+          "筛选菜单浮在列表上方，宽度对齐筛选框。托管用户页按卡片的可用宽度排列搜索框和筛选框，兼容侧栏展开时的窄窗口。",
+          "修复筛选下拉框撑宽页面"
+        ],
+        "summary": [
+          "修复筛选下拉框撑宽页面",
+          "筛选菜单浮在列表上方，宽度对齐筛选框。托管用户页按卡片的可用宽度排列搜索框和筛选框，兼容侧栏展开时的窄窗口。"
+        ],
+        "features": [],
+        "fixes": [
+          "之前菜单随最长选项向右延伸，打开时的 `scrollIntoView` 又会横向滚动外层卡片。现在菜单按视口边界定位，方向键、Home 和 End 只滚动菜单内部。",
+          "筛选菜单浮在列表上方，宽度对齐筛选框。托管用户页按卡片的可用宽度排列搜索框和筛选框，兼容侧栏展开时的窄窗口。",
+          "修复筛选下拉框撑宽页面"
+        ],
+        "optimizations": [],
+        "ops": [],
+        "config": [],
+        "envFiles": [],
+        "verification": [
+          "Chromium 使用模拟账号和会话数据验证了 390、900、1280、1440 像素四种窗口宽度。1440 像素窗口原可复现表格左移 103 像素，修复后四种宽度的横向位移均为 0。",
+          "验证长账号换行、短表格重新展开、鼠标点选、键盘选择与关闭，以及菜单打开时缩放和滚动。复测了处理请求流水的账号筛选和复聊任务的场景、状态筛选。",
+          "前端构建、组件 ESLint、变更文件的 Prettier 检查和 `git diff --check` 通过。",
+          "推送前的 `pnpm run ci:check` 通过。Jest 通过 9,479 个测试，跳过 64 个。"
+        ],
+        "level": "patch"
+      },
+      {
+        "number": "1608",
+        "url": "https://github.com/huajune/cake-agent-runtime/pull/1608",
+        "title": "核验历史修复并补齐取消改约和收资回归（WP0）",
+        "author": "huajune",
+        "mergedAt": "2026-12-02",
+        "opsNotes": [],
+        "businessUpdates": [
+          "锁定同一个取消或改约结果经过持久化后，成功操作不会再次执行，明确失败仍可重试。",
+          "锁定预检收资输入的兼容边界。结构化数组及旧式 JSON 字符串均保留数字和文字，两者都拒绝布尔值。",
+          "WP0 复核 9 组历史修复，涉及 11 条反馈。新增覆盖取消/改约结果重读和两种收资入参的回归断言（仅补充测试，无线上行为变更）。"
+        ],
+        "summary": [
+          "补齐改约防重与收资输入兼容回归（WP0）",
+          "WP0 复核 9 组历史修复，涉及 11 条反馈。新增覆盖取消/改约结果重读和两种收资入参的回归断言（仅补充测试，无线上行为变更）。",
+          "核验历史修复并补齐取消改约和收资回归（WP0）"
+        ],
+        "features": [],
+        "fixes": [
+          "锁定同一个取消或改约结果经过持久化后，成功操作不会再次执行，明确失败仍可重试。",
+          "锁定预检收资输入的兼容边界。结构化数组及旧式 JSON 字符串均保留数字和文字，两者都拒绝布尔值。",
+          "WP0 复核 9 组历史修复，涉及 11 条反馈。新增覆盖取消/改约结果重读和两种收资入参的回归断言（仅补充测试，无线上行为变更）。"
+        ],
+        "optimizations": [],
+        "ops": [
+          "补齐改约防重与收资输入兼容回归（WP0）"
         ],
         "config": [],
-        "envFiles": [
-          ".env.example",
-          "src/infra/config/env.validation.ts"
+        "envFiles": [],
+        "verification": [
+          "10 个定向 Jest 套件共 500 项通过，覆盖未报名发定位、空文本恢复、远程面试提醒、取消及改约、多候选人、内部信息泄漏、保险和数字品牌。",
+          "`pnpm run business-rules:validate` 通过，7 个主题 55 条规则。",
+          "在项目指定的 Node 22.16.0 下，`pnpm run ci:check` 通过，全量 578 个套件、9485 项测试通过，另有 4 个套件、64 项测试按项目配置跳过。",
+          "`git diff --check` 通过。",
+          "真实 AgentRunner 另回放 3 例，模型 qwen/qwen3.8-max。未预约的两次门店定位均只发送给内存测试接收器，答复说明到店需先约面。保险追问按当次查岗仅转述已列明的医疗保险（脱敏岗位夹具，批次 a42f81db）。",
+          "飞书 11 条源反馈已逐条从「处理中」更新为「待验证」并回读核对。修复说明保留原文并追加本 PR 和各自回归范围。对应问题 ID 在正式测试集和验证集各匹配 0 条，尚不具备标记「已解决」的双侧批次证据。",
+          "本 PR 仅增加测试。数据库、环境配置、运行时手册及部署无需变更。"
         ],
+        "level": "patch"
+      },
+      {
+        "number": "1609",
+        "url": "https://github.com/huajune/cake-agent-runtime/pull/1609",
+        "title": "修复错城邀群和全国定位确认（WP4）",
+        "author": "huajune",
+        "mergedAt": "2026-12-02",
+        "opsNotes": [
+          "**邀群与城市定位确认** ✅ 已修复",
+          "- 首次报名南京门店时，即使候选人的旧会话仍记着常州，也会按本次报名门店邀请南京兼职群。老岗位缺城市时才使用本轮定位或会话城市。",
+          "- “成都你六姐”“广州酒家”等品牌名称不再产生候选人城市。首轮只有昵称、备注或群名时，招募顾问先问意向城市和区域。",
+          "- 候选人只说“胜利”“滨海”等尚未确定城市的短地名时，即使全国搜索只返回一个结果，也会先确认城市。已有同城锚点的上海马陆、九亭、张江可直接定位。候选人自己明确说出的城市优先于招聘备注。"
+        ],
+        "businessUpdates": [
+          "按预约门店邀群并核实全国短地名（WP4）",
+          "对齐城市锚点和全国区县确认",
+          "对齐城市确认共享参数定义",
+          "修复错城邀群和全国定位确认（WP4）"
+        ],
+        "summary": [
+          "按预约门店邀群并核实全国短地名（WP4）",
+          "对齐城市锚点和全国区县确认",
+          "对齐城市确认共享参数定义",
+          "修复错城邀群和全国定位确认（WP4）"
+        ],
+        "features": [],
+        "fixes": [],
+        "optimizations": [],
+        "ops": [
+          "按预约门店邀群并核实全国短地名（WP4）",
+          "对齐城市锚点和全国区县确认",
+          "对齐城市确认共享参数定义"
+        ],
+        "config": [],
+        "envFiles": [],
         "verification": [],
-        "level": "minor"
+        "level": "patch"
+      },
+      {
+        "number": "1626",
+        "url": "https://github.com/huajune/cake-agent-runtime/pull/1626",
+        "title": "面后工单隔离、首轮记忆边界与培训包非篡改术语提示（WP7/WP8/WP9）",
+        "author": "huajune",
+        "mergedAt": "2026-12-02",
+        "opsNotes": [
+          "**面后跟进、记忆隔离与候选人表述** ✅ 已修复",
+          "- 候选人已面试或入职后咨询结果、试工或报到改期时，系统会区分当前状态并及时转真人跟进，不再倒退重新推荐岗位或重新报名；AI 面试截止提醒统一按真实报名时间核对。",
+          "- 老客重新发起咨询时，首轮回复不再错带历史旧对话里的话题或把旧记录当成当前意向；明确查询不到岗位时，按实际查询范围如实说明。",
+          "- 开场只报招聘经理身份，不主动展开个人微信；岗位福利里涉及培训包「服务费」时保留原文并向模型补充术语口径说明，防止把培训补贴误说成收费，同时杜绝把自付条款误改写成补贴。"
+        ],
+        "businessUpdates": [
+          "面后工单隔离、首轮记忆边界与培训包非篡改术语提示（WP7/WP8/WP9）",
+          "保留 AI 面试截止句中的相对日期并与后续钟点绑定校验"
+        ],
+        "summary": [
+          "面后工单隔离、首轮记忆边界与培训包非篡改术语提示（WP7/WP8/WP9）",
+          "保留 AI 面试截止句中的相对日期并与后续钟点绑定校验"
+        ],
+        "features": [],
+        "fixes": [],
+        "optimizations": [],
+        "ops": [
+          "面后工单隔离、首轮记忆边界与培训包非篡改术语提示（WP7/WP8/WP9）",
+          "保留 AI 面试截止句中的相对日期并与后续钟点绑定校验"
+        ],
+        "config": [],
+        "envFiles": [],
+        "verification": [
+          "`pnpm run quality-ledger:validate`、`pnpm run business-rules:validate`（55 条规则通过）、`pnpm run lint:check`、`pnpm run typecheck` 通过。",
+          "推送前执行完整 `pnpm run ci:check`（构建 + 全量单测）。"
+        ],
+        "level": "patch"
+      },
+      {
+        "number": "1628",
+        "url": "https://github.com/huajune/cake-agent-runtime/pull/1628",
+        "title": "门店统筹轮班匹配、昵称品牌隔离与 geo 唯一真相源门店查询（WP3/WP5）",
+        "author": "huajune",
+        "mergedAt": "2026-12-02",
+        "opsNotes": [
+          "**排班匹配、品牌防误判与门店查询** ✅ 已修复",
+          "- 区分「自主选班」与「服从门店早中晚统筹排班」，避免把只能做单一时段的候选人错推给全天轮班门店；同时统一每周与每月最低出勤天数口径，不再把岗位最低出勤要求答反。",
+          "- 候选人微信昵称或自我介绍里碰巧带品牌词（如「可可」「得闲饮茶佛山」）时，不再误判成求职品牌；候选人发送招聘海报/截图时，即使名称未命中品牌目录也可按岗位名继续补查。",
+          "- 门店定位与门店查岗统一按已锚定城市核对，不再把「南京路店」这类路名门店的前缀误判成南京而覆盖上海。"
+        ],
+        "businessUpdates": [
+          "保留截图补查归属城市并支持完整工作日排他证据"
+        ],
+        "summary": [
+          "门店统筹轮班匹配、昵称品牌隔离与 geo 唯一真相源门店查询（WP3/WP5）",
+          "保留截图补查归属城市并支持完整工作日排他证据",
+          "单句多城或独立提及目标城时不强制按首命中覆盖城市"
+        ],
+        "features": [
+          "保留截图补查归属城市并支持完整工作日排他证据"
+        ],
+        "fixes": [],
+        "optimizations": [],
+        "ops": [
+          "门店统筹轮班匹配、昵称品牌隔离与 geo 唯一真相源门店查询（WP3/WP5）",
+          "单句多城或独立提及目标城时不强制按首命中覆盖城市"
+        ],
+        "config": [],
+        "envFiles": [],
+        "verification": [
+          "`pnpm run business-rules:validate`（55 条规则）、`pnpm run lint:check`、`pnpm run typecheck` 及 13 套关联单测（903 项）全部通过。",
+          "推送前执行完整 `pnpm run ci:check`（构建 + 全量单测）。"
+        ],
+        "level": "patch"
+      },
+      {
+        "number": "1630",
+        "url": "https://github.com/huajune/cake-agent-runtime/pull/1630",
+        "title": "结构化约面半天枚举、收紧确认公证闭集并瘦身输出守卫（WP1/WP2/WP6）",
+        "author": "huajune",
+        "mergedAt": "2026-12-02",
+        "opsNotes": [
+          "**约面时段校对、信息确认与出站防错** ✅ 已修复",
+          "- 候选人明确提出「上午/下午/晚上」面试偏好时，预检与预约环节通过结构化时段字段统一校对，不再把「明天下午」错约成上午默认起点。",
+          "- 候选人提供真实姓名或确认地点/资料时，不再反复追问；同时收紧确认词边界，避免误把含否定或第三方称谓的长句当成肯定确认；没有可用群的城市不再承诺拉群。",
+          "- 精简并校准出站事实核查规则，防止把跨轮复述或合法多店对照误拦截，同时守住兼职不报月薪、无查询不得声称已查岗的底线。"
+        ],
+        "businessUpdates": [
+          "结构化约面半天枚举、收紧确认公证闭集并瘦身输出守卫（WP1/WP2/WP6）",
+          "进行中窗口推进前复核已保存半天偏好避免草稿与约面守卫冲突",
+          "限定品牌后置动作否定边界并同步业务规则台账（ID/GEO）",
+          "同日明确钟点改约不再沿用旧半天偏好",
+          "预约时段校对只消费草稿已公证选时证据，不误读非选时原话"
+        ],
+        "summary": [
+          "结构化约面半天枚举、收紧确认公证闭集并瘦身输出守卫（WP1/WP2/WP6）",
+          "进行中窗口推进前复核已保存半天偏好避免草稿与约面守卫冲突",
+          "限定品牌后置动作否定边界并同步业务规则台账（ID/GEO）",
+          "同日明确钟点改约不再沿用旧半天偏好",
+          "预约时段校对只消费草稿已公证选时证据，不误读非选时原话"
+        ],
+        "features": [],
+        "fixes": [],
+        "optimizations": [],
+        "ops": [
+          "结构化约面半天枚举、收紧确认公证闭集并瘦身输出守卫（WP1/WP2/WP6）",
+          "进行中窗口推进前复核已保存半天偏好避免草稿与约面守卫冲突",
+          "限定品牌后置动作否定边界并同步业务规则台账（ID/GEO）",
+          "同日明确钟点改约不再沿用旧半天偏好",
+          "预约时段校对只消费草稿已公证选时证据，不误读非选时原话"
+        ],
+        "config": [],
+        "envFiles": [],
+        "verification": [
+          "`pnpm run business-rules:validate`（55 条规则）、`pnpm run lint:check`、`pnpm run typecheck` 及 56 套关联单测（1,556 项）全部通过。",
+          "推送前执行完整 `pnpm run ci:check`（构建 + 全量单测）。"
+        ],
+        "level": "patch"
       }
     ]
   },
-  "lastAnalyzedSha": "01cbb3d0768ff1aeffd73b042d15d87e00c6af9b"
+  "lastAnalyzedSha": "bc80a0f3c92b1e33f4c96b439b327be9af20aa84"
 }

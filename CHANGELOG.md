@@ -8,13 +8,9 @@
 
 ---
 
-<!-- release:pending:start -->
-## 待发布
+## [11.23.1] - 2026-12-02
 
-**预计版本**: `v11.23.1`
-**最近更新**: `2026-12-02`
 **来源分支**: `develop`
-**累计 PR**: 8
 
 ### 运营说明
 **托管账号筛选** ✅ 已修复
@@ -146,7 +142,6 @@
 - PR #1628 推送前执行完整 `pnpm run ci:check`（构建 + 全量单测）。
 - PR #1630 `pnpm run business-rules:validate`（55 条规则）、`pnpm run lint:check`、`pnpm run typecheck` 及 56 套关联单测（1,556 项）全部通过。
 - PR #1630 推送前执行完整 `pnpm run ci:check`（构建 + 全量单测）。
-<!-- release:pending:end -->
 
 ## [11.23.0] - 2026-11-27
 
