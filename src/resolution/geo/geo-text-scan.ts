@@ -7,6 +7,7 @@
  * （置信度生命周期仍归 memory）。
  */
 
+import { maskSelfIntroductionValue } from '@resolution/signal/self-introduction';
 import type { GeoTextScanCity, GeoTextScanResult, WhitelistScanResult } from './geo.types';
 import {
   UNIQUE_SUBDIVISION_TO_CITY,
@@ -17,6 +18,7 @@ import { NATIONAL_DISTRICT_NAMES } from './administrative-division.generated';
 import { NATIONAL_CITY_SUFFIX_TO_CITY } from './explicit-city.data';
 import { UNIQUE_PLACE_ALIAS_TO_CITY } from './place-alias.data';
 import { normalizeDistrictForLookup } from './geo-name.normalizer';
+import { maskCityPrefixedBusinessNames } from './city-prefixed-business-names';
 import { matchInUncoveredSegments, scanWhitelistKeysByLongest } from './whitelist-scanner';
 
 /**
@@ -49,52 +51,6 @@ const NATIONAL_DISTRICT_DICT: Record<string, true> = Object.fromEntries(
  */
 const TOWN_AFTER_HIT_PATTERN = /^[区县市]?[一-龥]{2,4}(?=镇|街道)/u;
 
-const SELF_INTRO_PREFIXES = [
-  '你好，我是',
-  '您好，我是',
-  '你好我是',
-  '您好我是',
-  '我是',
-  '我叫',
-] as const;
-const SELF_INTRO_VALUE_BOUNDARIES = [
-  '\n',
-  '\r',
-  '，',
-  ',',
-  '。',
-  '！',
-  '!',
-  '？',
-  '?',
-  '；',
-  ';',
-  ' ',
-] as const;
-
-/**
- * 加好友后的「我是 X / 我叫 X」首行是昵称自报，不是位置证据。
- * 只按封闭前缀与边界做字符遮罩，保持后续命中的原始下标不变。
- */
-function maskSelfIntroductionValue(message: string): string {
-  return message.split('\n').map(maskSelfIntroductionLine).join('\n');
-}
-
-function maskSelfIntroductionLine(line: string): string {
-  const leadingSpaces = line.length - line.trimStart().length;
-  const remainder = line.slice(leadingSpaces);
-  const prefix = SELF_INTRO_PREFIXES.find((candidate) => remainder.startsWith(candidate));
-  if (!prefix) return line;
-  const valueStart = leadingSpaces + prefix.length;
-  let valueEnd = line.length;
-  for (const boundary of SELF_INTRO_VALUE_BOUNDARIES) {
-    const index = line.indexOf(boundary, valueStart);
-    if (index >= valueStart && index < valueEnd) valueEnd = index;
-  }
-  if (valueEnd <= valueStart) return line;
-  return `${line.slice(0, valueStart)}${' '.repeat(valueEnd - valueStart)}${line.slice(valueEnd)}`;
-}
-
 /**
  * 三轮串联扫描 + city 推导（平移自 extractLocation 的白名单扫描段）。
  *
@@ -103,7 +59,7 @@ function maskSelfIntroductionLine(line: string): string {
  * 位置分享 / "XX附近" 等消息形态相关的抽取不在本函数职责内，由 memory 侧补充。
  */
 export function scanGeoSignalsFromText(message: string): GeoTextScanResult {
-  const scannableMessage = maskSelfIntroductionValue(message);
+  const scannableMessage = maskCityPrefixedBusinessNames(maskSelfIntroductionValue(message));
   // 三轮串联扫描，covered 区间逐轮累积，避免后轮再去消费前轮已认领的字符
   // city / district 轮开启通名后缀拒绝："宝安公路"不再命中深圳宝安区、"上海路"不再
   // 命中上海（shadow 6/6 冲突样本的共同根因）。location 轮**不开**——

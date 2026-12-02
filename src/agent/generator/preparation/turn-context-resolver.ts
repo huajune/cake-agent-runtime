@@ -2,7 +2,10 @@ import { normalizeHealthCertificateState } from '@resolution/candidate/health-ce
 import { inferCitiesFromGeoSignals } from '@resolution/geo/city-adjudicator';
 import { isConcreteCityScope } from '@resolution/geo';
 import { parseCandidateFieldsFromText } from '@resolution/candidate';
-import { extractCandidateTextsFromCorpus } from '@resolution/signal/self-report';
+import {
+  extractCandidateTexts,
+  extractCandidateTextsFromCorpus,
+} from '@resolution/signal/self-report';
 import {
   isUserProfileFactValue,
   unwrapUserProfileFactValue,
@@ -16,8 +19,10 @@ import type {
 import { unwrapSessionFacts, unwrapSessionFactValue } from '@memory/short-term/short-term.types';
 import type { RecommendedJobSummary } from '@resolution/job/types';
 import { classifyStudentEligibility } from '@resolution/job';
+import { declarativeOptionSegments } from '@resolution/collection/option-matching';
 import type {
   BrandResolutionSource,
+  SessionBrandRef,
   SessionBrandState,
 } from '@resolution/brand/brand-resolution.types';
 import {
@@ -56,14 +61,20 @@ import { selectVisibleSessionJobs } from '@resolution/labor-form';
 import { extractTextFromContent, HUMAN_AGENT_MESSAGE_MARKER } from './conversation-normalizer';
 import { resolveToolContextModel, type ToolContextModel } from './tool-context.builder';
 import type { LoadedGeoAnchor } from './turn-data-loader.service';
-import { resolveBrandMentionKeys } from '@resolution/brand/brand-matcher';
+import { resolveBrands, resolveBrandMentionKeys } from '@resolution/brand/brand-matcher';
+import { adjudicateBrandState, initBrandState } from '@resolution/brand/state-policy';
 import { resolveContactCityHint } from './contact-city-hint';
-import { selectEvidenceDialogueMessages } from '@resolution/signal/corpus';
+import {
+  getSessionSummaryEnd,
+  resolveCurrentSessionDialogue,
+  selectEvidenceDialogueMessages,
+} from '@resolution/signal/corpus';
 import {
   stripFriendVerifyGreeting,
   stripLocationShareMarkup,
   stripMessageDecorations,
 } from '@resolution/signal/markers';
+import { visualJobNames } from '@resolution/signal/visual';
 
 const RETURNING_USER_ENTRY_STAGE = 'job_consultation';
 
@@ -102,7 +113,11 @@ export function resolveTurnContext(input: {
     injectionAssessment,
     nowMs,
   } = input;
-  const promptMemoryView = adjudicatePromptMemory(sources.memory);
+  const { dialogue, hasPriorCandidateTurn } = resolveCurrentSessionDialogue(
+    selectEvidenceDialogueMessages(conversationCorpusBlocks),
+    getSessionSummaryEnd(params.sessionId, sources.memory.longTerm.recentSessionSummary),
+  );
+  const promptMemoryView = adjudicatePromptMemory(sources.memory, hasPriorCandidateTurn);
   const activeLaborForm = resolveActiveLaborForm(sources.memory, normalizedInput.laborFormIntent);
 
   const stageGoals = Object.fromEntries(
@@ -139,7 +154,10 @@ export function resolveTurnContext(input: {
     },
   });
   const memoryView: MemoryPromptView = {
-    recentSessionSummary: sources.memory.longTerm.recentSessionSummary,
+    isOpening: !hasPriorCandidateTurn,
+    recentSessionSummary: hasPriorCandidateTurn
+      ? sources.memory.longTerm.recentSessionSummary
+      : null,
     adjudication: promptMemoryView,
     booking: sources.booking,
     realtimeGroups: sources.realtimeGroups,
@@ -176,7 +194,8 @@ export function resolveTurnContext(input: {
     brandCatalog: sources.brandCatalog,
     mentionedBrands: collectMentionedBrands({
       sources,
-      conversationCorpusBlocks,
+      dialogue,
+      hasPriorCandidateTurn,
       contactName: params.contactName,
     }),
     turnHints: sources.memory.turnHints,
@@ -240,6 +259,11 @@ export function resolveTurnContext(input: {
       }
     : null;
   const toolModel = resolveToolContextModel({
+    currentCandidateBrand: currentBookingBrand(
+      normalizedInput.currentTurnTexts,
+      sources,
+      params.contactName,
+    ),
     params,
     memory: sources.memory,
     normalizedMessages,
@@ -259,6 +283,7 @@ export function resolveTurnContext(input: {
     realtimeGroupCities: sources.realtimeGroups
       .map((group) => group.city)
       .filter(isConcreteCityScope),
+    availableGroupCities: sources.availableGroupCities,
   });
 
   return {
@@ -271,13 +296,31 @@ export function resolveTurnContext(input: {
   };
 }
 
+/** 当前候选人文本做一次独立品牌裁决，排除否定、履历、品类和歧义，不读历史主品牌。 */
+function currentBookingBrand(
+  messages: readonly string[],
+  sources: TurnSourceSnapshot,
+  contactName?: string,
+): SessionBrandRef | undefined {
+  const texts = extractCandidateTexts(messages.map((content) => ({ role: 'user', content })));
+  const signals = texts.flatMap((text) =>
+    declarativeOptionSegments(text).flatMap((statement) =>
+      resolveBrands(statement, 'user_text', sources.brandCatalog ?? [], contactName),
+    ),
+  );
+  if (signals.some((signal) => signal.ambiguous)) return undefined;
+  const grounded = signals.filter((signal) => !signal.historyContext);
+  return adjudicateBrandState(initBrandState({}), grounded).currentBrand ?? undefined;
+}
+
 /**
  * 只汇总本次业务上下文提及过的品牌，不裁定意向、不更新品牌状态。
  * 复用品牌域目录、词形归一与品类配置；负向/履历照收，教学、工具参数与 Agent 自产回复不入语料。
  */
 function collectMentionedBrands(input: {
   sources: TurnSourceSnapshot;
-  conversationCorpusBlocks: readonly CorpusBlock[];
+  dialogue: Readonly<ReturnType<typeof selectEvidenceDialogueMessages>>;
+  hasPriorCandidateTurn: boolean;
   contactName?: string;
 }): ReadonlySet<string> | null {
   const { sources } = input;
@@ -312,15 +355,22 @@ function collectMentionedBrands(input: {
   // 不剥引用块、不只选候选人自陈：本集合只回答“是否提及”，不负责归属或极性。
   // Agent 自产回复不构成出处（chat 6aaf831e）：其合法推荐由下方岗位池/工单/品牌状态承接；
   // 经理侧只认带来源标记的真人手动文本，经理发图走 visualSheetsByContent。
-  for (const message of selectEvidenceDialogueMessages(input.conversationCorpusBlocks)) {
+  for (const message of input.dialogue) {
     const text = extractTextFromContent(message.content);
-    if (message.role !== 'assistant') collect(text);
-    else if (text.startsWith(HUMAN_AGENT_MESSAGE_MARKER)) {
+    const picture = [...(sources.visualSheetsByContent?.entries() ?? [])].find(
+      ([content]) => content && text.includes(content),
+    )?.[1];
+    if (picture && !picture.degraded && picture.kind === 'job_posting') {
+      collect(visualJobNames(picture), 'image_description');
+    } else if (message.role !== 'assistant') {
+      for (const key of resolveBrandMentionKeys(text, 'user_text', catalog, input.contactName))
+        mentioned.add(key);
+    } else if (text.startsWith(HUMAN_AGENT_MESSAGE_MARKER)) {
       collect(text.slice(HUMAN_AGENT_MESSAGE_MARKER.length));
     }
   }
   collect(input.contactName, 'contact_name');
-  collect(sources.turnBrandContext.nicknameBrands, 'contact_name');
+  collect(sources.turnBrandContext.nicknameBrands);
 
   const session = sources.memory.shortTerm.sessionState;
   for (const state of [session?.facts?.brand, sources.turnBrandContext.state]) {
@@ -328,7 +378,9 @@ function collectMentionedBrands(input: {
     collectIds(state?.currentBrand?.brandId != null ? [state.currentBrand.brandId] : null);
     collect(state?.excludedBrands?.map((brand) => brand.canonicalName));
   }
-  collect(unwrapUserProfileFactValue(sources.memory.longTerm.semantic.jobIntent?.brands));
+  if (input.hasPriorCandidateTurn) {
+    collect(unwrapUserProfileFactValue(sources.memory.longTerm.semantic.jobIntent?.brands));
+  }
 
   // 与工具 archive.recentBrandPool 相同的三个历史岗位来源，额外承接岗位名中的品牌。
   const jobs = [
@@ -348,11 +400,7 @@ function collectMentionedBrands(input: {
     }
   }
   for (const sheet of sources.visualSheetsByContent?.values() ?? []) {
-    collect(sheet.rawDescription, 'image_description');
-    collect(
-      sheet.fields.map((field) => field.value),
-      'image_description',
-    );
+    collect(visualJobNames(sheet), 'image_description');
   }
   return mentioned;
 }

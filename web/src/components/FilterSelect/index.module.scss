@@ -1,9 +1,5 @@
 .root {
-  position: relative;
   min-width: 0;
-  &:has(.trigger[aria-expanded='true']) {
-    z-index: 20;
-  }
 }
 .trigger {
   display: flex;
@@ -53,15 +49,10 @@
   }
 }
 .menu {
-  position: absolute;
-  inset-block-start: calc(100% + 4px);
-  inset-inline-start: 0;
+  position: fixed;
   z-index: 20;
   box-sizing: border-box;
-  width: max-content;
-  min-width: 100%;
-  max-width: min(22rem, calc(100vw - 24px));
-  max-height: min(18rem, 50vh);
+  max-height: min(18rem, 50vh, var(--available-height, 50vh));
   overflow: auto;
   overscroll-behavior: contain;
   margin: 0;

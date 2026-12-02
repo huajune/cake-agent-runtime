@@ -1,11 +1,19 @@
-import { type SignupWorkOrderItem, type SignupWorkOrdersResult } from '@sponge/sponge.types';
+import {
+  POST_INTERVIEW_WORK_ORDER_STATUSES,
+  type SignupWorkOrderItem,
+  type SignupWorkOrdersResult,
+} from '@sponge/sponge.types';
 import type { SpongeService } from '@sponge/sponge.service';
 import type { SpongeTokenResolveContext } from '@sponge/sponge-token.config';
 import { parseLocalDateTime } from '@infra/utils/date.util';
 import { toErrorMessage } from '@infra/utils/error.util';
 import { isStorableCandidatePhone } from '@resolution/candidate/phone';
 import { normalizeJobId } from '@resolution/job';
-import type { BookingSnapshotEntry, BookingSnapshotSignupSource } from './booking-snapshot.types';
+import type {
+  BookingSnapshotEntry,
+  BookingSnapshotSignupSource,
+  RecentPostInterviewEntry,
+} from './booking-snapshot.types';
 import { isInterviewDayPassed } from './active-booking-dedup.util';
 
 /** 快照本地时间窗：报名近 15 天，或面试时间在未来（服务端按报名时间过滤会漏掉老报名新面试）。 */
@@ -13,10 +21,14 @@ export {
   BOOKING_SNAPSHOT_SIGNUP_WINDOW_MS,
   isSnapshotEligibleWorkOrder,
 } from '@biz/candidate-progress/policies/legacy-progress.policies';
-import { isSnapshotEligibleWorkOrder } from '@biz/candidate-progress/policies/legacy-progress.policies';
+import {
+  isSnapshotEligibleWorkOrder,
+  RECENT_PASS_WINDOW_MS,
+} from '@biz/candidate-progress/policies/legacy-progress.policies';
 
 /** 快照缓存 TTL（秒）。 */
 export const BOOKING_SNAPSHOT_CACHE_TTL_SECONDS = 5 * 60;
+const POST_INTERVIEW_CLOCK_SKEW_MS = 5 * 60_000;
 
 /** 单次海绵查询超时。 */
 export const BOOKING_SNAPSHOT_FETCH_TIMEOUT_MS = 3_000;
@@ -50,6 +62,44 @@ function parseSpongeTime(value: string | null | undefined): number | null {
   if (!trimmed) return null;
   const parsed = parseLocalDateTime(trimmed);
   return parsed ? parsed.getTime() : null;
+}
+
+export function recentPostInterviewEntry(
+  order: SignupWorkOrderItem,
+  now: number,
+): RecentPostInterviewEntry | null {
+  if (!POST_INTERVIEW_WORK_ORDER_STATUSES.has(order.currentStatus?.trim() ?? '')) return null;
+  const occurredAt = parseSpongeTime(order.interviewPassTime) ?? parseSpongeTime(order.signUpTime);
+  if (
+    occurredAt === null ||
+    occurredAt > now + POST_INTERVIEW_CLOCK_SKEW_MS ||
+    now - occurredAt > RECENT_PASS_WINDOW_MS
+  )
+    return null;
+  const { workOrderId, brandName, projectName, jobName } = order;
+  return { workOrderId, brandName, projectName, jobName };
+}
+
+export function selectRecentPostInterviewEntries(
+  orders: readonly SignupWorkOrderItem[],
+  topCandidateName: string | null,
+  knownNames: readonly (string | null | undefined)[],
+  now: number,
+): RecentPostInterviewEntry[] {
+  const entries = new Map<number, RecentPostInterviewEntry>();
+  for (const order of orders) {
+    const entry = recentPostInterviewEntry(order, now);
+    if (!entry) continue;
+    if (
+      !isWorkOrderOwnedByCandidate(
+        { rowCandidateName: order.candidateName, topCandidateName },
+        knownNames,
+      )
+    )
+      continue;
+    entries.set(entry.workOrderId, entry);
+  }
+  return [...entries.values()];
 }
 
 export function toBookingSnapshotEntry(

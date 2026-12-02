@@ -218,7 +218,7 @@ export function buildBookableSlots(params: {
                   ...base,
                   dateOnly: false,
                   bookingAllowed: true,
-                  interviewTime: `${date} ${normalizedStart}:00`,
+                  interviewTime: `${date} ${date === today && compareTime(normalizedStart, nowTime) < 0 ? nowTime : normalizedStart}:00`,
                   interviewTimeFlexible: true,
                   interviewTimeHint:
                     `本时段是 ${windowTimeText} 的面试窗口，窗口内任意时刻都可预约。` +

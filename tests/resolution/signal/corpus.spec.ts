@@ -1,5 +1,6 @@
 import {
   buildConversationCorpus,
+  resolveCurrentSessionDialogue,
   selectCorpusMessages,
   selectEvidenceDialogueMessages,
 } from '@resolution/signal/corpus';
@@ -18,6 +19,20 @@ describe('conversation corpus（语料域分轨）', () => {
       { id: 'conversation-1', domain: 'evidence', role: 'assistant', content: '好的' },
     ]);
   });
+
+  it.each([undefined, 'invalid', '2026-09-01T10:00:00+08:00'])(
+    '旧输入没有时间标记时按对话顺序判断，结束时间 %s',
+    (end) => {
+      const turns = [
+        { role: 'user', content: '想找工作' },
+        { role: 'assistant', content: '哪个城市？' },
+      ];
+      expect(resolveCurrentSessionDialogue(turns, end)).toEqual({
+        dialogue: turns,
+        hasPriorCandidateTurn: true,
+      });
+    },
+  );
 
   it('routes tool messages to tool_result', () => {
     const [block] = buildConversationCorpus([{ role: 'tool', content: '{"jobs":[]}' }]);

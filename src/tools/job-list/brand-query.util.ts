@@ -13,6 +13,11 @@
  */
 
 import type { BrandItem } from '@/sponge/sponge.types';
+import {
+  fieldValues,
+  visualJobNames,
+  type FinalizedVisualFactSheet,
+} from '@resolution/signal/visual';
 import { resolveBrandAliasInputs } from '@resolution/brand/brand-matcher';
 import { normalizeBrandNameForComparison } from '@resolution/brand/brand-normalize';
 import type {
@@ -44,6 +49,47 @@ export interface BrandQueryPlan {
   disclosure: string | null;
   /** 矛盾组合错误（列表空 + enforce/exclude）。 */
   error: 'empty_list_with_mode' | null;
+}
+
+function normalizeVisualTerm(value: string): string {
+  return value
+    .trim()
+    .replace(/(?:兼职岗位|全职岗位|兼职|全职|小时工)$/u, '')
+    .trim();
+}
+
+/** 判断招聘图事实表是否与本次岗位/门店查询词对应。 */
+export function visualSheetMatchesSearchTerm(
+  sheet: FinalizedVisualFactSheet,
+  term: string,
+): boolean {
+  if (sheet.degraded || sheet.kind !== 'job_posting') return false;
+  const needle = normalizeBrandNameForComparison(normalizeVisualTerm(term));
+  if ([...needle].length < 2) return false;
+  return (
+    visualJobNames(sheet).some(
+      (value) => normalizeBrandNameForComparison(normalizeVisualTerm(value)) === needle,
+    ) ||
+    fieldValues(sheet, 'job_title').some((title) =>
+      normalizeBrandNameForComparison(title).includes(needle),
+    )
+  );
+}
+
+/** 只在招聘图的品牌、门店、岗位标题字段与本次被拒参数对应时返回原图关键词。 */
+export function picturedJobSearchTerm(
+  plan: BrandQueryPlan,
+  sheets: readonly FinalizedVisualFactSheet[],
+): string | null {
+  if (!allRejectedAsUnmatched(plan)) return null;
+  const terms = new Set<string>();
+  for (const item of plan.rejected) {
+    const term = normalizeVisualTerm(item.input);
+    if (sheets.some((sheet) => visualSheetMatchesSearchTerm(sheet, term))) {
+      terms.add(term);
+    }
+  }
+  return terms.size === 1 ? [...terms][0] : null;
 }
 
 function isSameBrand(a: { canonicalName: string; brandId: number | null }, b: SessionBrandRef) {

@@ -1,5 +1,6 @@
 import {
   evaluateGeocodeAddressProvenance,
+  isConfirmedByCandidate,
   type GeocodeAddressProvenanceInput,
 } from '@tools/geocode/address-provenance.util';
 
@@ -14,6 +15,55 @@ function evaluate(overrides: Partial<GeocodeAddressProvenanceInput>) {
     ...overrides,
   });
 }
+
+describe('相邻地点确认', () => {
+  const question = '你说的是沈北新区吾悦广场，对吗？';
+  it.each([
+    [question, ['是的'], true],
+    [question, ['是的，帮我查一下'], true],
+    [question, ['没错'], true],
+    [question, ['没问题'], true],
+    [question, ['没问题', '不对，是另外一家'], false],
+    [question, ['没问题？'], false],
+    [question, ['不是没问题'], false],
+    ['请问你说的是（沈北新区吾悦广场），对吗？', ['是的'], true],
+    ['那你指的是(沈北新区吾悦广场)，对吗？', ['是的'], true],
+    ['（沈北新区吾悦广场），对吗？', ['是的'], true],
+    ['那你想报名（沈北新区吾悦广场）的兼职吗？', ['是的'], false],
+    [question, ['是的', '[引用 经理：别弄错] 帮我查岗位'], true],
+    [question, ['是的', '待确认'], false],
+    [question, ['是的', '不是这个'], false],
+    ['沈北新区吾悦广场哪家店方便？', ['是的'], false],
+    [question, ['等我回去确认'], false],
+  ] as const)('%s，%j', (q, answers, expected) => {
+    const messages = [
+      { role: 'assistant', content: q },
+      ...answers.map((content) => ({ role: 'user', content })),
+    ];
+    expect(isConfirmedByCandidate(['沈北新区吾悦广场'], messages, true)).toBe(expected);
+    expect(
+      isConfirmedByCandidate(
+        ['沈北新区吾悦广场'],
+        [...messages, { role: 'tool', content: 'result' }],
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      isConfirmedByCandidate(
+        ['沈北新区吾悦广场'],
+        [messages[0], { role: 'system', content: '间隔' }, ...messages.slice(1)],
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      isConfirmedByCandidate(
+        ['沈北新区吾悦广场'],
+        [...messages, { role: 'assistant', content: '还在吗？' }],
+        true,
+      ),
+    ).toBe(false);
+  });
+});
 
 describe('evaluateGeocodeAddressProvenance', () => {
   it('周度 case 10/9：地址只出现在 Agent 自己的回复里 → unattested 且标记 assistantOnly', () => {

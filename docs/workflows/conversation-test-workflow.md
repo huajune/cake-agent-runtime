@@ -705,7 +705,7 @@ export const validationSetFieldNames = {
 
 ### Q3: 评审口径在哪?
 
-**A**: [test-execution-fixtures.md §7](../../src/skills/analyze-chat-badcases/references/test-execution-fixtures.md)（passed / failed / skipped 三态）与 [Agent 质量评估体系](../architecture/agent-quality-evaluation.md)。
+**A**: [test-execution-fixtures.md §7](../../.agents/skills/analyze-chat-badcases/references/test-execution-fixtures.md)（passed / failed / skipped 三态）与 [Agent 质量评估体系](../architecture/agent-quality-evaluation.md)。
 
 ### Q4: 批次统计如何计算?
 

@@ -272,9 +272,9 @@ describe('buildRequestHandoffTool', () => {
       expect(tool.description).toContain('残障披露不用此码');
     });
 
-    it('场景 13 收录"面试窗口无具体时间 / 需线下提交初筛"（precheck interview_time_manual_handoff 的唯一出口）', () => {
+    it('场景 13 按预检转交只标日期、已过场次或近期没有场次的报名', () => {
       const tool = buildTool() as unknown as { description: string };
-      expect(tool.description).toContain('面试窗口无具体时间 / 需线下提交初筛');
+      expect(tool.description).toContain('只标日期、场次已过或近期没有可约场次');
       expect(tool.description).toContain('nextAction=interview_time_manual_handoff');
       expect(tool.description).toContain('严禁自行承诺「我会在截止前帮你提交 / 留意来电」');
     });

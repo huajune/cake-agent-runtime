@@ -1,3 +1,4 @@
+import { detectOnlineInterviewLocationClaim } from '@agent/guardrail/output/rules/online-interview-location.rule';
 import { buildSendStoreLocationTool } from '@tools/send-store-location.tool';
 import type { RecommendedJobSummary } from '@resolution/job';
 import { ToolBuildContext } from '@shared-types/tool.types';
@@ -338,7 +339,7 @@ describe('buildSendStoreLocationTool', () => {
       expect(result._fixedReply.includes('别走错')).toBe(booked && method === '线下面试');
       expect(result._fixedReply.includes('先报名约面')).toBe(!booked);
       if (method && method !== '线下面试') {
-        expect(result._fixedReply).toContain('这岗是' + method + '，不用到店面试');
+        expect(result._fixedReply).toContain('这岗本轮是' + method + '，本轮不用到店面试');
       }
       expect(mockMessageSenderService.sendMessage).toHaveBeenCalledTimes(1);
     },
@@ -362,23 +363,93 @@ describe('buildSendStoreLocationTool', () => {
           currentUserMessage: '想看看上班地址',
         },
       );
-      expect(result._fixedReply.includes('先报名约面')).toBe(jobId !== 100);
-      expect(result._fixedReply.includes('别走错')).toBe(jobId === 100);
+      if (jobId === 100) {
+        expect(result._fixedReply).toContain('别走错');
+      } else {
+        expect(result.errorType).toBe(TOOL_ERROR_TYPES.STORE_LOCATION_JOB_REFERENCE_MISMATCH);
+        expect(mockMessageSenderService.sendMessage).not.toHaveBeenCalled();
+        expect(mockSpongeService.fetchJobs).not.toHaveBeenCalled();
+      }
     },
   );
+
+  it('未点名时绑定唯一预约，明确点名其他门店时核验该店而非预约门店', async () => {
+    mockSpongeService.fetchJobs.mockResolvedValue({ jobs: [makeJob()] });
+    const blocked = await executeTool(
+      { jobId: 100, referenceText: '' },
+      { activeBookingJobIds: [200], currentUserMessage: '把定位发一下' },
+    );
+    expect(blocked.expectedJobId).toBe(200);
+    expect(mockMessageSenderService.sendMessage).not.toHaveBeenCalled();
+    const named = await executeTool(
+      { jobId: 100, referenceText: '青塔店' },
+      { activeBookingJobIds: [200], currentUserMessage: '我想先看青塔店的上班地址' },
+    );
+    expect(named).toMatchObject({ success: true, jobId: 100 });
+    expect(mockMessageSenderService.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('本轮单个已确认预约优先于多个在途预约，拒绝其他岗位', async () => {
+    const result = await executeTool(
+      { jobId: 100 },
+      {
+        confirmedBookingJobIds: [200],
+        activeBookingJobIds: [100, 300],
+        currentUserMessage: '发定位',
+      },
+    );
+    expect(result.expectedJobId).toBe(200);
+    expect(mockSpongeService.fetchJobs).not.toHaveBeenCalled();
+  });
+  it('未传岗位时直接采用本轮唯一确认的预约', async () => {
+    mockSpongeService.fetchJobs.mockResolvedValue({ jobs: [makeJob()] });
+    const result = await executeTool(
+      {},
+      {
+        confirmedBookingJobIds: [100],
+        activeBookingJobIds: [200, 300],
+        currentUserMessage: '发上班地址',
+      },
+    );
+    expect(result).toMatchObject({ success: true, jobId: 100 });
+    expect(mockSpongeService.fetchJobs.mock.calls[0][0].jobIdList).toEqual([100]);
+  });
+
+  it('没有预约时可发本轮重新查回的岗位，仍核对候选人点名', async () => {
+    const newJob = { ...referencedStore, jobId: 200, storeName: '青塔店', brandName: '必胜客' };
+    const oldJob = { ...referencedStore, jobId: 100, storeName: '河西店' };
+    mockSpongeService.fetchJobs.mockResolvedValue({ jobs: [makeJob({ jobId: 200 })] });
+    const accepted = await executeTool(
+      { jobId: 200 },
+      { currentFocusJob: oldJob, fetchedJobs: [newJob], currentUserMessage: '发定位' },
+    );
+    expect(accepted).toMatchObject({ success: true, jobId: 200 });
+    const blocked = await executeTool(
+      { jobId: 200 },
+      { currentFocusJob: oldJob, fetchedJobs: [newJob], currentUserMessage: '只要河西店的地址' },
+    );
+    expect(blocked.errorType).toBe(TOOL_ERROR_TYPES.STORE_LOCATION_JOB_REFERENCE_MISMATCH);
+    expect(mockMessageSenderService.sendMessage).toHaveBeenCalledTimes(1);
+  });
+  it('多个历史预约均未被本轮确认时先问清楚', async () => {
+    const blocked = await executeTool(
+      { jobId: 100 },
+      { activeBookingJobIds: [100, 200], currentUserMessage: '发定位' },
+    );
+    expect(blocked.expectedJobId).toBeNull();
+    expect(mockSpongeService.fetchJobs).not.toHaveBeenCalled();
+  });
 
   it('unresolved location action does not claim sent or call transport again', async () => {
     mockSpongeService.fetchJobs.mockResolvedValue({ jobs: [makeJob()] });
     const actions = {
-      executeMessage: jest
-        .fn()
-        .mockResolvedValue({
-          status: 'unknown',
-          actionId: 'action',
-          requestId: 'request',
-          localSync: 'complete',
-          dispatched: true,
-        }),
+      executeMessage: jest.fn().mockResolvedValue({
+        status: 'unknown',
+        actionId: 'action',
+        requestId: 'request',
+        localSync: 'complete',
+        dispatched: true,
+      }),
     };
     const tool = buildSendStoreLocationTool(
       mockSpongeService as never,
@@ -914,6 +985,65 @@ describe('buildSendStoreLocationTool', () => {
     expect(result.interviewAddress).toBeNull();
     expect(result._fixedReply).toContain('不需要到门店');
     expect(mockGeocodingService.searchCandidates).not.toHaveBeenCalled();
+    expect(mockMessageSenderService.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('本轮 AI 面试不发定位，公开流程保留条件性的线下复试与实际通知截止', async () => {
+    const remark = '先完成线上AI面试。通过后等通知安排店长线下复试，首轮截止以通知为准。';
+    mockSpongeService.fetchJobs.mockResolvedValue({
+      jobs: [
+        {
+          ...makeJob(),
+          interviewProcess: {
+            firstInterview: { firstInterviewWay: 'AI面试', firstInterviewDesc: remark },
+          },
+        },
+      ],
+    });
+    const result = await executeTool(
+      { jobId: 100, destination: 'interview' },
+      { activeBookingJobIds: [100], currentUserMessage: '我要到店面试吗' },
+    );
+    expect(result).toMatchObject({
+      locationNotRequired: true,
+      interviewAddress: null,
+      processRemark: expect.stringContaining('店长线下复试'),
+    });
+    expect(result._fixedReply).toBeUndefined();
+    const calls = [
+      {
+        toolName: 'send_store_location',
+        args: { jobId: 100, destination: 'interview' },
+        status: 'ok' as const,
+        result,
+      },
+    ];
+    expect(
+      detectOnlineInterviewLocationClaim('不用到门店面试，通过后再等通知去门店线下面试。', calls),
+    ).toBeNull();
+    expect(detectOnlineInterviewLocationClaim('首轮直接去门店面试。', calls)).toMatchObject({
+      ruleId: 'online_interview_location_claim',
+    });
+    expect(mockMessageSenderService.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('岗位结构化第二轮明确为线下时，定位回执须说明通过后才通知，不发面试定位', async () => {
+    mockSpongeService.fetchJobs.mockResolvedValue({
+      jobs: [
+        {
+          ...makeJob(),
+          interviewProcess: {
+            firstInterview: { firstInterviewWay: 'AI面试' },
+            secondInterview: { secondInterviewWay: '线下面试' },
+          },
+        },
+      ],
+    });
+    const result = await executeTool(
+      { jobId: 100, destination: 'interview' },
+      { activeBookingJobIds: [100], currentUserMessage: '面试地址呢' },
+    );
+    expect(result._fixedReply).toContain('本轮通过后再等通知参加线下面试');
     expect(mockMessageSenderService.sendMessage).not.toHaveBeenCalled();
   });
 

@@ -1,3 +1,4 @@
+import { buildTrainingPackageGlossaryHint } from './welfare-facts.util';
 import { formatJobShiftTimeForCandidate } from './format-shift-time.util';
 import { asRecord } from '@infra/utils/object.util';
 /**
@@ -29,7 +30,7 @@ import {
   type DistanceAnchorPrecision,
 } from '@tools/job-list/distance-render.util';
 import { normalizeStoreNameForAgent } from '@tools/job-list/sanitize.util';
-import { resolveWeeklyWorkDays } from '@tools/job-list/schedule-semantic.util';
+import { resolveEffectiveWeeklyWorkDays } from '@tools/job-list/schedule-semantic.util';
 import {
   extractHardRequirements,
   type HardRequirements,
@@ -82,13 +83,10 @@ function buildShiftPart(job: JobDetail): string {
   const shift = formatJobShiftTimeForCandidate(job);
   const wm = asRecord(asRecord(job.workTime)?.weekAndMonthWorkTime) ?? {};
   // 做一休一等循环班型的 perWeekWorkDays 不是周频，直出会变成"每周 1 天"
-  const weekly = resolveWeeklyWorkDays(wm);
-  const weeklyText =
-    weekly.days === null
-      ? null
-      : weekly.cyclic
-        ? `做${cnCount(wm.perWeekWorkDays)}休${cnCount(wm.perWeekRestDays)}`
-        : `每周 ${weekly.days} 天`;
+  const weekly = resolveEffectiveWeeklyWorkDays(wm);
+  const weeklyText = weekly.cyclic
+    ? `做${cnCount(wm.perWeekWorkDays)}休${cnCount(wm.perWeekRestDays)}`
+    : weekly.sourceLabel;
   if (!shift) return weeklyText ?? '';
   if (!weeklyText) return shift;
   return `${shift}${shift.includes('面试时可和店长沟通') ? '；' : '，'}${weeklyText}`;
@@ -322,7 +320,10 @@ function flattenText(text: unknown): string {
 function collectRemarks(job: JobDetail): string {
   const parts: string[] = [];
   const memo = sanitizeConstraintText(flattenText(job?.welfare?.memo));
-  if (memo) parts.push(`福利备注：${memo}`);
+  if (memo) {
+    const glossary = buildTrainingPackageGlossaryHint(memo);
+    parts.push(glossary ? `福利备注：${memo} ${glossary}` : `福利备注：${memo}`);
+  }
   const wtRemark = sanitizeConstraintText(flattenText(job?.workTime?.workTimeRemark));
   if (wtRemark) parts.push(`班次备注：${wtRemark}`);
   return parts.join('\n   ');

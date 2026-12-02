@@ -19,9 +19,18 @@ describe('polarity-rules', () => {
 
   it('detects preceding and following negation without treating questions as rejection', () => {
     expect(isBrandSpanNegated('不要肯德基', 2, 3)).toBe(true);
+    expect(isBrandSpanNegated('不报肯德基', 2, 3)).toBe(true);
     expect(isBrandSpanNegated('肯德基算了', 0, 3)).toBe(true);
+    expect(isBrandSpanNegated('肯德基不报了', 0, 3)).toBe(true);
+    expect(isBrandSpanNegated('肯德基不报名了', 0, 3)).toBe(true);
+    expect(isBrandSpanNegated('肯德基不做', 0, 3)).toBe(true);
+    expect(isBrandSpanNegated('肯德基不干了', 0, 3)).toBe(true);
     expect(isBrandSpanNegated('要不要肯德基', 3, 3)).toBe(false);
+    expect(isBrandSpanNegated('报不报肯德基', 3, 3)).toBe(false);
     expect(isBrandSpanNegated('肯德基可以', 0, 3)).toBe(false);
+    expect(isBrandSpanNegated('肯德基不报销健康证费用吗', 0, 3)).toBe(false);
+    expect(isBrandSpanNegated('肯德基不做夜班可以吗', 0, 3)).toBe(false);
+    expect(isBrandSpanNegated('肯德基不干晚班行吗', 0, 3)).toBe(false);
   });
 
   it('strips control words and splits independent punctuation clauses', () => {

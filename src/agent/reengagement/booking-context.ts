@@ -2,6 +2,7 @@ import type { LongTermService } from '@memory/long-term/long-term.service';
 import type { SpongeService } from '@sponge/sponge.service';
 import type { JobDetail, SignupWorkOrderItem } from '@sponge/sponge.types';
 import { buildJobPolicyAnalysis } from '@tools/job-list/job-policy-parser';
+import { publicAiInterviewRemark } from '@tools/booking/booking-reply-format.util';
 import { asRecord } from '@infra/utils/object.util';
 import { parseInterviewTimestamp } from './scenario-registry';
 
@@ -18,6 +19,7 @@ export interface ReengagementBookingContext {
   interviewType?: string;
   interviewAddress?: string;
   interviewRequirement?: string;
+  aiProcessRemark?: string;
   signUpTime?: string;
   interviewPassTime?: string;
   salary?: string;
@@ -76,6 +78,12 @@ export async function resolveReengagementBookingContext(
     interviewType: jobPolicy?.interviewMeta.method ?? undefined,
     interviewAddress: jobPolicy?.interviewMeta.address ?? undefined,
     interviewRequirement: jobPolicy?.interviewMeta.demand ?? undefined,
+    aiProcessRemark: jobPolicy
+      ? (publicAiInterviewRemark(
+          jobPolicy.interviewMeta.method,
+          jobPolicy.normalizedRequirements.interviewRemarkDisplay,
+        ) ?? undefined)
+      : undefined,
     signUpTime: normalizeText(workOrder.signUpTime),
     interviewPassTime: normalizeText(workOrder.interviewPassTime),
     salary: formatSalary(workOrder),

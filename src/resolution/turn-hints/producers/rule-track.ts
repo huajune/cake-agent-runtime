@@ -268,6 +268,7 @@ function applyFieldExtractor(
 // 且在域内有 Record<VisualFactKind,…> 的加档编译期约束。
 
 export interface ProduceTurnHintsOptions {
+  contactName?: string;
   /** 剥时间后缀内容 → sheet 的映射（visual-fact-structuring 消费侧读路径）。 */
   visualSheetsByContent?: ReadonlyMap<string, FinalizedVisualFactSheet>;
 }
@@ -306,7 +307,11 @@ export function produceTurnHints(
     }
     return message;
   });
-  const aliasHints = detectBrandAliasHints(hintCorpus.filter(Boolean), brandData);
+  const aliasHints = produceBrandAliasHints(
+    hintCorpus.filter(Boolean),
+    brandData,
+    options?.contactName,
+  );
   if (aliasHints.length > 0) {
     sink.reasons.push(
       ...aliasHints.map(

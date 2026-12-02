@@ -6,6 +6,7 @@ import type { LaborFormIntentDecision } from '@resolution/labor-form';
 import type { RecommendedJobSummary } from '@resolution/job/types';
 import { normalizeBrandNameForComparison } from '@resolution/brand/brand-normalize';
 import { brandMentionKeys, resolveBrandMentionKeys } from '@resolution/brand/brand-matcher';
+import { visualJobNames } from '@resolution/signal/visual';
 import type { BrandItem } from '@sponge/sponge.types';
 import type { BrandResolutionSource } from '@resolution/brand/brand-resolution.types';
 import type {
@@ -120,10 +121,7 @@ export function createTurnLedger(input: CreateTurnLedgerInput = {}): TurnLedger 
     recordVisualFacts(sheet, meta) {
       visualFactSheets.push({ messageId: meta.messageId, sheet });
       if (input.brandCatalog?.length) {
-        recordBrandMentions(
-          [sheet.rawDescription, ...sheet.fields.map((field) => field.value)],
-          'image_description',
-        );
+        recordBrandMentions(visualJobNames(sheet), 'image_description');
       }
     },
     recordImageBrands(resolutions, meta) {

@@ -86,7 +86,7 @@ const SPONGE_EDUCATION_NAME_TO_ID: Record<string, number> = Object.fromEntries(
 
 const PROVINCE_SUFFIX_PATTERN = /(省|市|壮族自治区|回族自治区|维吾尔自治区|自治区|特别行政区)$/;
 
-function normalizeProvinceName(name: string): string {
+export function normalizeProvinceName(name: string): string {
   return name.trim().replace(PROVINCE_SUFFIX_PATTERN, '');
 }
 

@@ -155,6 +155,20 @@ describe('bookable-slot.util', () => {
   });
 
   describe('buildBookableSlots', () => {
+    it('13:00 列出当日10:00至17:00窗口时，默认提交值从13:00开始', () => {
+      const slots = buildBookableSlots({
+        windows: [{ date: '2026-05-19', startTime: '10:00', endTime: '17:00' }],
+        now: new Date('2026-05-19T13:00:00+08:00'),
+      });
+      expect(slots).toEqual([
+        expect.objectContaining({
+          startTime: '10:00',
+          endTime: '17:00',
+          interviewTime: '2026-05-19 13:00:00',
+          interviewTimeFlexible: true,
+        }),
+      ]);
+    });
     it('uses the full future deadline date instead of comparing only the clock time', () => {
       const decisionNow = new Date('2026-09-03T19:47:00+08:00');
       const windows: InterviewWindow[] = [
@@ -266,6 +280,21 @@ describe('bookable-slot.util', () => {
     expect(
       buildBookableSlots({ windows: [{ ...window, fixedDeadline: '2026-11-05 13:00' }], now }),
     ).toEqual([]);
+  });
+
+  it('候选人指定今天时，保留今天尚未结束的场次，已经结束的场次没有可约入口', () => {
+    const date = '2026-11-05';
+    const windows = [
+      { date, startTime: '10:00', endTime: '11:00' },
+      { date, startTime: '14:00', endTime: '15:00' },
+    ];
+    const slots = buildBookableSlots({
+      windows,
+      requestedDate: date,
+      now: new Date('2026-11-05T13:00:00+08:00'),
+    });
+    expect(slots.map((slot) => slot.startTime)).toEqual(['14:00']);
+    expect(slots[0].bookingAllowed).toBe(true);
   });
 
   it('does not reintroduce an expired date explicitly requested by the candidate', () => {

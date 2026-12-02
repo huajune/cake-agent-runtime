@@ -1,4 +1,13 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+} from 'react';
+import { createPortal } from 'react-dom';
 import { Check, ChevronDown, type LucideIcon } from 'lucide-react';
 import styles from './index.module.scss';
 
@@ -12,6 +21,9 @@ interface Props {
   className?: string;
 }
 
+const MENU_GAP = 4;
+type MenuStyle = CSSProperties & { '--available-height': string };
+
 export default function FilterSelect({
   label,
   icon: Icon,
@@ -23,6 +35,8 @@ export default function FilterSelect({
 }: Props) {
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLUListElement>(null);
+  const [menuStyle, setMenuStyle] = useState<MenuStyle>();
   const selected = Math.max(
     0,
     options.findIndex((option) => option.value === value),
@@ -35,14 +49,62 @@ export default function FilterSelect({
   useEffect(() => {
     if (!open) return;
     const closeOutside = (event: PointerEvent) => {
-      if (!root.current?.contains(event.target as Node)) setActive(null);
+      const target = event.target as Node;
+      if (!root.current?.contains(target) && !menuRef.current?.contains(target)) setActive(null);
     };
     document.addEventListener('pointerdown', closeOutside);
     return () => document.removeEventListener('pointerdown', closeOutside);
   }, [open]);
-  useEffect(() => {
-    if (open) document.getElementById(`${id}-${current}`)?.scrollIntoView({ block: 'nearest' });
-  }, [id, current, open]);
+
+  useLayoutEffect(() => {
+    const trigger = root.current;
+    const menu = menuRef.current;
+    if (!open || !trigger || !menu) return;
+    const placeMenu = () => {
+      const rect = trigger.getBoundingClientRect();
+      const viewport = document.documentElement;
+      const width = Math.min(rect.width, viewport.clientWidth);
+      const below = viewport.clientHeight - rect.bottom - MENU_GAP;
+      const above = rect.top - MENU_GAP;
+      const opensUp = below < menu.offsetHeight && above > below;
+      setMenuStyle({
+        left: Math.max(0, Math.min(rect.left, viewport.clientWidth - width)),
+        width,
+        top: opensUp ? undefined : rect.bottom + MENU_GAP,
+        bottom: opensUp ? viewport.clientHeight - rect.top + MENU_GAP : undefined,
+        '--available-height': `${Math.max(0, above, below)}px`,
+      });
+    };
+    const onScroll = (event: Event) => {
+      if (event.target instanceof Node && event.target.contains(trigger)) placeMenu();
+    };
+    placeMenu();
+    const observer = new ResizeObserver(placeMenu);
+    observer.observe(trigger);
+    observer.observe(menu);
+    window.addEventListener('resize', placeMenu);
+    window.addEventListener('scroll', onScroll, true);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', placeMenu);
+      window.removeEventListener('scroll', onScroll, true);
+    };
+  }, [open]);
+
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    const option = menu?.children[current];
+    if (!open || !menu || !(option instanceof HTMLElement)) return;
+
+    // 只滚动选项列表，避免把外层卡片和页面一起滚走。
+    const top = option.offsetTop;
+    const bottom = top + option.offsetHeight;
+    if (top < menu.scrollTop) {
+      menu.scrollTop = top;
+    } else if (bottom > menu.scrollTop + menu.clientHeight) {
+      menu.scrollTop = bottom - menu.clientHeight;
+    }
+  }, [current, open, menuStyle]);
 
   function choose(index: number) {
     onChange(options[index].value);
@@ -107,23 +169,34 @@ export default function FilterSelect({
         <span>{options[selected]?.label}</span>
         <ChevronDown size={14} className={styles.chevron} aria-hidden="true" />
       </button>
-      <ul id={id} role="listbox" aria-label={label} className={styles.menu} hidden={!open}>
-        {open &&
-          options.map((option, index) => (
-            <li
-              key={option.value}
-              id={`${id}-${index}`}
-              role="option"
-              aria-selected={option.value === value}
-              data-active={current === index}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => choose(index)}
-            >
-              <span>{option.label}</span>
-              {option.value === value && <Check size={14} aria-hidden="true" />}
-            </li>
-          ))}
-      </ul>
+      {createPortal(
+        <ul
+          ref={menuRef}
+          id={id}
+          role="listbox"
+          aria-label={label}
+          className={styles.menu}
+          style={menuStyle}
+          hidden={!open}
+        >
+          {open &&
+            options.map((option, index) => (
+              <li
+                key={option.value}
+                id={`${id}-${index}`}
+                role="option"
+                aria-selected={option.value === value}
+                data-active={current === index}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => choose(index)}
+              >
+                <span>{option.label}</span>
+                {option.value === value && <Check size={14} aria-hidden="true" />}
+              </li>
+            ))}
+        </ul>,
+        document.body,
+      )}
     </div>
   );
 }

@@ -1,4 +1,8 @@
 import { candidateValuesEquivalent } from '@resolution/candidate/value-equivalence';
+import { parseWeight, parseHeight } from '@resolution/candidate/height-weight';
+import { parseAge } from '@resolution/candidate/age';
+import { parsePhone, redactCandidatePhones } from '@resolution/candidate/phone';
+import { verifyCitation } from '@resolution/notary/citation-verifier';
 import {
   canonicalizeCandidateFieldValue,
   deriveFieldValueFromQuote,
@@ -9,6 +13,32 @@ import {
 } from '@resolution/candidate/value-shape';
 
 describe('canonicalizeCandidateFieldValue（数值字段落库规范形）', () => {
+  it('口语身高、斤数和出生年共享全角数字归一化', () => {
+    expect(parseSpokenWeightKg('１３６斤')).toBe(68);
+    expect(parseSpokenHeightCm('１米７５')).toBe(175);
+    expect(parseBirthYearAge('９５年的', new Date('2026-12-02T00:00:00Z'))).toBe(31);
+    expect(parseBirthYearAge('做了１２年工作', new Date('2026-12-02T00:00:00Z'))).toBeNull();
+  });
+  it('全角数字通过字段解析与引文公证，并保留完整原文偏移和斤公斤换算', () => {
+    const raw = '岗位身高要求１６５以上，㍿，我体重６８ｋｇ';
+    const weight = parseWeight(raw);
+    expect(weight).toEqual({ value: 68, excerpt: '体重６８' });
+    expect(verifyCitation({ quote: weight!.excerpt }, [raw]).verified).toBe(true);
+    expect(verifyCitation({ quote: '68' }, [raw]).verified).toBe(true);
+    expect(verifyCitation({ quote: '68' }, ['１６８']).verified).toBe(false);
+    expect(canonicalizeCandidateFieldValue('weight', '６８ｋｇ')).toBe('68');
+    expect(canonicalizeCandidateFieldValue('weight', '１３６斤')).toBe('68');
+    expect(parseHeight('身高１７０ｃｍ')).toEqual({ value: 170, excerpt: '身高１７０' });
+    expect(parseAge('岗位要求年龄１８至２２，我今年２４')).toEqual({
+      value: 24,
+      excerpt: '今年２４',
+    });
+    expect(parsePhone('☎１３９１２３４５６７８')).toEqual({
+      value: '13912345678',
+      excerpt: '１３９１２３４５６７８',
+    });
+    expect(redactCandidatePhones('Ａ☎１３９１２３４５６７８', '[电话]')).toBe('Ａ☎[电话]');
+  });
   it.each([
     ['weight', '122', '61'],
     ['weight', '130斤', '65'],

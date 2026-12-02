@@ -3,7 +3,11 @@ import {
   isSubmissionAuthorized,
   needsRecap,
 } from '@resolution/collection/authorization';
-import { createForm, type BookingCollectionForm, type ContractFieldDef } from '@resolution/collection/form.types';
+import {
+  createForm,
+  type BookingCollectionForm,
+  type ContractFieldDef,
+} from '@resolution/collection/form.types';
 import { LEGACY_COLLECTION_SNAPSHOT_COMPAT_UNTIL } from '@resolution/notary/legacy-collection-snapshot';
 import type { CandidateFactProducer } from '@resolution/candidate/types';
 
@@ -133,6 +137,13 @@ describe('collection authorization', () => {
 
     it('回归：候选人约的窗口内时刻获授权（14:30 在 10:00-18:00 内）', () => {
       expect(authorize('2026-09-03 14:30:00')).toBe(true);
+    });
+
+    it('在途窗口跨分钟受理窗口内未来预约，过去时刻与其他窗口保持拦截', () => {
+      const live = [{ ...WINDOW_SLOT, interviewTime: '2026-09-03 13:00:00' }];
+      expect(authorize('2026-09-03 14:30:00', live)).toBe(true);
+      expect(authorize('2026-09-03 12:59:00', live)).toBe(false);
+      expect(authorize('2026-09-03 14:30:00', [{ ...live[0], startTime: '11:00' }])).toBe(false);
     });
 
     it('窗口边界含端点', () => {

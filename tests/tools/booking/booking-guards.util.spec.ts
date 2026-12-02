@@ -1,5 +1,8 @@
 import type { JobDetail } from '@sponge/sponge.types';
-import { runBookingScheduleAndNameGuards } from '@tools/booking/booking-guards.util';
+import {
+  bookingBrandMismatch,
+  runBookingScheduleAndNameGuards,
+} from '@tools/booking/booking-guards.util';
 
 function makeWindowJob(): JobDetail {
   return {
@@ -16,6 +19,125 @@ function makeWindowJob(): JobDetail {
 }
 
 describe('runBookingScheduleAndNameGuards', () => {
+  it('结构化 requestedPeriod 优先于历史草稿文本，按小时区间确定性校对上下午', () => {
+    expect(
+      runBookingScheduleAndNameGuards({
+        job: makeWindowJob(),
+        name: '王丽',
+        interviewTime: '2099-12-31 10:00:00',
+        requestedPeriod: 'morning',
+        savedTimeSelection: '明天下午',
+      }),
+    ).toBeNull();
+    expect(
+      runBookingScheduleAndNameGuards({
+        job: makeWindowJob(),
+        name: '王丽',
+        interviewTime: '2099-12-31 14:00:00',
+        requestedPeriod: 'afternoon',
+        savedTimeSelection: '明天下午2点',
+      }),
+    ).toBeNull();
+    expect(
+      runBookingScheduleAndNameGuards({
+        job: makeWindowJob(),
+        name: '王丽',
+        interviewTime: '2099-12-31 10:00:00',
+        requestedPeriod: 'afternoon',
+        savedTimeSelection: '明天下午',
+      })?.errorType,
+    ).toBe('booking.invalid_interview_time');
+  });
+
+  it('未传结构化 requestedPeriod 时，最小半天词兜底仍拒绝上午代约下午并允许本轮改选上午', () => {
+    expect(
+      runBookingScheduleAndNameGuards({
+        job: makeWindowJob(),
+        name: '王丽',
+        interviewTime: '2099-12-31 10:00:00',
+        timeSelection: '我确认明天上午',
+        savedTimeSelection: '明天下午',
+      }),
+    ).toBeNull();
+    expect(
+      runBookingScheduleAndNameGuards({
+        job: makeWindowJob(),
+        name: '王丽',
+        interviewTime: '2099-12-31 10:00:00',
+        timeSelection: '好的',
+        savedTimeSelection: '明天下午',
+      })?.errorType,
+    ).toBe('booking.invalid_interview_time');
+  });
+
+  it('双方有品牌 ID 时优先比 ID，旧来源缺 ID 时比较规范名', () => {
+    const job = { basicInfo: { jobId: 1, brandId: 42, brandName: '测试品牌' } };
+    expect(bookingBrandMismatch(job, { brandId: 42, canonicalName: '旧品牌名' })).toBeUndefined();
+    expect(bookingBrandMismatch(job, { brandId: 17, canonicalName: '测试品牌' })).toContain(
+      '测试品牌',
+    );
+    expect(bookingBrandMismatch(job, '测试品牌')).toBeUndefined();
+    expect(bookingBrandMismatch(job, { brandId: null, canonicalName: '其他品牌' })).toContain(
+      '其他品牌',
+    );
+  });
+  it('当前13:00，已开始的窗口仅允许从本分钟到结束前提交', () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-05-19T13:00:00+08:00'));
+    try {
+      const job = {
+        basicInfo: { jobId: 1 },
+        interviewProcess: {
+          firstInterview: {
+            fixedInterviewTimes: [
+              {
+                interviewDate: '2026-05-19',
+                interviewTimes: [{ interviewStartTime: '10:00', interviewEndTime: '17:00' }],
+              },
+            ],
+          },
+        },
+      };
+      for (const [clock, past] of [
+        ['10:00', true],
+        ['12:59', true],
+        ['13:00', false],
+        ['16:00', false],
+      ] as const) {
+        const error = runBookingScheduleAndNameGuards({
+          job,
+          name: '王丽',
+          interviewTime: '2026-05-19 ' + clock + ':00',
+        });
+        expect(Boolean(error)).toBe(past);
+      }
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+  it.each([
+    ['下午', '11:00:00', true],
+    ['星期三下午', '11:00:00', true],
+    ['明天下午有空', '11:00:00', true],
+    ['好的，明天下午', '11:00:00', true],
+    ['上午不行，改下午', '11:00:00', true],
+    ['我选明天下午面试 [消息发送时间：12:11 星期三]', '11:00:00', true],
+    ['[引用 小陈：明天下午] 明天上午', '11:00:00', false],
+    ['明天下午', '13:00:00', false],
+    ['上午', '12:00:00', true],
+    ['早上', '11:00:00', false],
+    ['晚上', '17:59:00', true],
+    ['下午面试还有吗？', '11:00:00', false],
+    ['下午没有空', '11:00:00', false],
+    ['上午或下午都可以', '11:00:00', false],
+  ] as const)('只核对明确的半天选择 %s 和 %s', (text, time, conflict) => {
+    const result = runBookingScheduleAndNameGuards({
+      job: makeWindowJob(),
+      name: '兮兮',
+      interviewTime: '2099-12-31 ' + time,
+      timeSelection: text,
+    });
+    expect(Boolean(result)).toBe(conflict);
+  });
   it('rejects a nickname before submission', () => {
     const result = runBookingScheduleAndNameGuards({
       job: makeWindowJob(),

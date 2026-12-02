@@ -32,6 +32,8 @@ export type GroupInvitePipelineOutcome =
 export interface GroupInvitePipelineParams {
   context: ToolBuildContext;
   city: string;
+  /** 仅由已成功报名的运行时调用方提供，模型工具无该参数。 */
+  bookedJobCity?: string | null;
   industry?: string;
   groupInviteService: GroupInviteService;
   sessionService?: SessionStateService;
@@ -141,7 +143,7 @@ export async function runGroupInvitePipeline(
     ],
     turnVisualSheets: context.ledger.visual.factSheets,
     // 已在群城市 / 在途预约门店城市 / 候选人对「你在 X 对吧」的肯定应答（2026-10-19 新增三档）。
-    ...collectCityGateContextInputs(context),
+    ...collectCityGateContextInputs(context, params.bookedJobCity),
   });
   if (cityGateVerdict.decision === 'reject') {
     return { kind: 'city_rejected', verdict: cityGateVerdict };

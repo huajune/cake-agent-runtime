@@ -17,6 +17,7 @@ import {
   BOOKING_SNAPSHOT_CACHE_TTL_SECONDS,
   BOOKING_SNAPSHOT_FETCH_TIMEOUT_MS,
   isSnapshotEligibleWorkOrder,
+  selectRecentPostInterviewEntries,
   toBookingSnapshotEntry,
 } from './booking-snapshot.util';
 
@@ -120,7 +121,17 @@ export class BookingSnapshotService {
           entryCount: record.entries.length,
           supplierCount: countSupplier(record.entries),
         });
-        return { status: 'ok', ...record, fromCache: true };
+        return {
+          status: 'ok',
+          ...record,
+          fromCache: true,
+          recentPostInterviewEntries: selectRecentPostInterviewEntries(
+            record.allWorkOrders ?? [],
+            record.candidateName,
+            input.knownCandidateNames,
+            now,
+          ),
+        };
       }
     }
 
@@ -183,7 +194,17 @@ export class BookingSnapshotService {
       entryCount: entries.length,
       supplierCount: countSupplier(entries),
     });
-    return { status: 'ok', ...record, fromCache: false };
+    return {
+      status: 'ok',
+      ...record,
+      fromCache: false,
+      recentPostInterviewEntries: selectRecentPostInterviewEntries(
+        record.allWorkOrders ?? [],
+        topCandidateName,
+        input.knownCandidateNames,
+        now,
+      ),
+    };
   }
 
   /**

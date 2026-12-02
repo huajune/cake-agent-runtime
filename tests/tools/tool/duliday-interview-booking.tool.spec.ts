@@ -480,6 +480,28 @@ describe('duliday_interview_booking（form → labelList）', () => {
     expect(sponge.bookInterview).not.toHaveBeenCalled();
   });
 
+  it('到店面试的窗口在预检后被清空时，之前取得的时间草稿也不能再提交', async () => {
+    sponge.fetchJobs.mockResolvedValue({
+      jobs: [
+        {
+          ...JOB,
+          interviewProcess: {
+            firstInterview: {
+              ...JOB.interviewProcess.firstInterview,
+              firstInterviewWay: '线下面试',
+            },
+          },
+        },
+      ],
+    });
+    const time = getTomorrowDate() + ' 10:00:00';
+    currentForm.scheduleDraft = { selectedInterviewTime: time, sourceText: '我选明天十点' };
+    const result = await execute({ jobId: 100, interviewTime: time });
+    expect(result.errorType).toBe(TOOL_ERROR_TYPES.BOOKING_INVALID_INTERVIEW_TIME);
+    expect(result._replyInstruction).toContain('转人工');
+    expect(sponge.bookInterview).not.toHaveBeenCalled();
+  });
+
   it('普通岗只接受与草稿一致且实时仍可约的精确 interviewTime', async () => {
     sponge.fetchJobs.mockResolvedValue({ jobs: [JOB_WITH_WINDOWS] });
     const interviewTime = `${getTomorrowDate()} 10:00:00`;
@@ -494,6 +516,41 @@ describe('duliday_interview_booking（form → labelList）', () => {
       expect.objectContaining({ jobId: 100, interviewTime }),
       expect.any(Object),
     );
+  });
+
+  it('同轮预检凭据也不能把候选人报名提交到另一个品牌', async () => {
+    context.turnInput.currentCandidateBrand = '奥乐齐';
+    const result = await execute({ jobId: 100 });
+    expect(result.errorType).toBe(TOOL_ERROR_TYPES.BOOKING_REJECTED);
+    expect(result._replyInstruction).toContain('奥乐齐');
+    expect(sponge.bookInterview).not.toHaveBeenCalled();
+  });
+
+  it('本人选下午时拒绝上午草稿，且不会提交预约', async () => {
+    sponge.fetchJobs.mockResolvedValue({ jobs: [JOB_WITH_WINDOWS] });
+    const time = getTomorrowDate() + ' 10:00:00';
+    currentForm.scheduleDraft = {
+      requestedDate: getTomorrowDate(),
+      selectedInterviewTime: time,
+      sourceText: '明天下午',
+    };
+    const result = await execute({ jobId: 100, interviewTime: time });
+    expect(result.errorType).toBe(TOOL_ERROR_TYPES.BOOKING_INVALID_INTERVIEW_TIME);
+    expect(sponge.bookInterview).not.toHaveBeenCalled();
+  });
+
+  it('已选定 14:00 面试后本轮回答班次偏好「晚上」，不误当成改约晚上面试而拒绝合法预约', async () => {
+    sponge.fetchJobs.mockResolvedValue({ jobs: [JOB_WITH_WINDOWS] });
+    const time = getTomorrowDate() + ' 14:00:00';
+    currentForm.scheduleDraft = {
+      requestedDate: getTomorrowDate(),
+      selectedInterviewTime: time,
+      sourceText: '明天14点',
+    };
+    context.turnInput.currentUserMessage = '晚上';
+    const result = await execute({ jobId: 100, interviewTime: time });
+    expect(result.success).toBe(true);
+    expect(sponge.bookInterview).toHaveBeenCalledTimes(1);
   });
 
   it('外部预填未确认时，即使时间草稿正确也拒绝旁路提交', async () => {
@@ -1257,6 +1314,18 @@ describe('duliday_interview_booking（form → labelList）', () => {
         abortSignal: undefined as never,
       }) as Promise<BookingResultWithInvite>;
     }
+
+    it.each([
+      { cityName: '苏州', storeInfo: { storeName: '南京肯德基', storeCityName: '南京' } },
+      { cityName: '南京', storeInfo: { storeName: '南京肯德基' } },
+    ])('实际报名工具从门店或兼容岗位城市字段邀南京群', async (basicInfo) => {
+      sponge.fetchJobs.mockResolvedValue({
+        jobs: [{ ...JOB, basicInfo: { ...JOB.basicInfo, ...basicInfo } }],
+      });
+      const result = await executeWithInvite();
+      expect(result.success).toBe(true);
+      expect(groupInvite.invite).toHaveBeenCalledWith(expect.objectContaining({ city: '南京' }));
+    });
 
     it('报名成功后直接拉群：结果进回执、回复指令要求只按结果说话、运营事件带口径', async () => {
       const result = await executeWithInvite();

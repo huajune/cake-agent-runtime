@@ -183,13 +183,17 @@ export function selectPromptFactWinner(
 }
 
 /** preparation 装配阶段的唯一裁决入口。 */
-export function adjudicatePromptMemory(memory: TurnStartMemory): PromptMemoryAdjudication {
+export function adjudicatePromptMemory(
+  memory: TurnStartMemory,
+  includeHistoricalJobIntent = true,
+): PromptMemoryAdjudication {
   const profile = memory.longTerm.semantic.profile
     ? ({ ...memory.longTerm.semantic.profile } as UserProfileFacts)
     : null;
-  const jobIntent = memory.longTerm.semantic.jobIntent
-    ? ({ ...memory.longTerm.semantic.jobIntent } as JobIntentFacts)
-    : null;
+  const jobIntent =
+    includeHistoricalJobIntent && memory.longTerm.semantic.jobIntent
+      ? ({ ...memory.longTerm.semantic.jobIntent } as JobIntentFacts)
+      : null;
   const sourceState = memory.shortTerm.sessionState;
   const sessionFacts = sourceState?.facts
     ? ({
