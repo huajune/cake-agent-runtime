@@ -110,6 +110,38 @@ describe('HardRulesService — 封闭确定性输出规则', () => {
     ).toContain('online_interview_location_claim');
   });
 
+  it.each([
+    ['不用到门店面试，通过后再等通知去门店线下面试。', false],
+    ['本轮不需要去门店面试，下一轮等通知再到店面试。', false],
+    ['本轮不必到店面试，复试等通知。', false],
+    ['线上完成。通过后，等通知再去门店面试。', false],
+    ['本轮不用到店面试，通过后会通知你去门店线下面试。', false],
+    ['第一轮通过之后等通知，再去门店线下面试。', false],
+    ['第一轮通过后等通知，先去门店面试。', true],
+    ['复试不用等通知直接去门店面试。', true],
+    ['通知还没来，你先直接去门店面试。', true],
+    ['不用到门店面试，通过后等通知，现在直接去门店面试。', true],
+    ['通过后等通知去门店线下面试，点开定位就能导航。', true],
+    ['不用到门店面试。点开定位，就能导航。', true],
+    ['复试等通知再去门店面试。门店在三楼，别走错。', true],
+  ])('线上面试候选人回复「%s」的到店约束', (reply, shouldBlock) => {
+    const result = ids(reply, {
+      toolCalls: [
+        {
+          toolName: 'send_store_location',
+          status: 'ok',
+          result: {
+            destination: 'interview',
+            interviewMethod: 'AI面试',
+            locationNotRequired: true,
+            processRemark: '线上通过后等通知到店复试',
+          },
+        },
+      ],
+    });
+    expect(result.includes('online_interview_location_claim')).toBe(shouldBlock);
+  });
+
   it('只有结构化无匹配回执才拦截门店状态猜测', () => {
     const noMatchTool = {
       toolName: 'duliday_job_list',

@@ -86,6 +86,8 @@
 
 2026-12-01 WP7（`zhgjj611`、`83awm4fl`、`p9ledrh8`）：AI 首轮与岗位明确的后续复试按阶段说明，已面完则等结果。截止时间只转述岗位或真实通知明确给出的时限，主聊不展示工单登记钟点，也不据此建议最迟完成时间。
 
+通知写“明天”时，按通知发出当日的上海日期换算。岗位原文写“报名次日”时，可依据该工单报名完成时间换算。只有工单登记时段或相对时限缺少参照日期时，提醒按原通知入口完成，省略未经确认的日期和钟点。提前意向确认仍询问是否打算参加。明确说明首轮无需到店、通过后等通知再去门店复试时可直接发送；首轮到店或导航指示仍由输出守卫拦截。
+
 按工具区分AI、电话、视频和线下，线上不可跳过或改到店。AI收到真实通知后可在规定时限内自主完成；线下、电话、视频仍按约定时间。
 
 - 状态：现行基线
@@ -99,6 +101,9 @@
 - 验证：`tests/sponge/interview-method.spec.ts`
 - 验证：`tests/tools/tool/send-store-location.tool.spec.ts`
 - 验证：`tests/agent/guardrail/output/rules/hard-rules.service.spec.ts`
+- 落点：`src/agent/reengagement/ai-interview-deadline.ts#hasAttestedAiDeadline`
+- 验证：`tests/agent/reengagement/ai-interview-deadline.spec.ts`
+- 验证：`tests/agent/reengagement/reengagement.agent.spec.ts`
 - 落点：`src/agent/generator/context/sections/semantic/memory.section.ts#BOOKING_CONTEXT_SHARED_RULES`
 - 验证：`tests/agent/generator/context/sections/memory.section.spec.ts`
 
@@ -240,7 +245,6 @@
 
 ## 未决与冲突
 
-- 工单钟点用于触发 AI 提醒。用户于 2026-12-01 裁定提醒中的截止时间只随本岗位或真实通知，不设统一时点。
 - 换店是否自动取消旧单属于新业务行为；当前按取消工具契约执行，不由重构推导为自动取消。
 
 ## 变更记录

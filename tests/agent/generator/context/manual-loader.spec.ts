@@ -20,6 +20,8 @@ describe('business rule manual assembly', () => {
     // 2026-11-04 user-approved SW-02 change separates insuranceFundList / haveInsurance /
     // socialSecurityList. Behavioral coverage: insurance-fields.render + welfare-facts tests.
     expect(text).toContain('只转述本岗位流程或真实通知明确给出的 AI 面试截止时间');
+    expect(text).toContain('工单登记时段不能当截止时间');
+    expect(text).toContain('只有下一轮通知明确了时间或地址才转述，否则只说通过后等通知');
     expect(text).toContain('不能把原登记时段说成门店线下面试');
     expect(text).toContain('不能把工作门店或首轮地址当作复试地点');
     expect(Buffer.byteLength(text)).toBe(57503);

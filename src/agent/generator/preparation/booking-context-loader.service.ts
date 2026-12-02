@@ -18,7 +18,7 @@ import type {
   BookingSnapshotEntry,
   RecentPostInterviewEntry,
 } from '@tools/booking/booking-snapshot.types';
-import { selectRecentPostInterviewEntries } from '@tools/booking/booking-snapshot.util';
+import { recentPostInterviewEntry } from '@tools/booking/booking-snapshot.util';
 import { isRecentBookingPointer } from '@biz/candidate-progress/policies/legacy-progress.policies';
 import type { GeneratorInvokeParams } from '../generator.types';
 import type {
@@ -58,7 +58,7 @@ export class BookingContextLoaderService {
     // 也走 prepare，写进去会让扫描把真实工单的提醒排到测试会话上。
     if (phone && params.callerKind === CallerKind.WECOM) this.refreshPhoneIndex(phone, params);
     if (!phone || !this.bookingSnapshot) {
-      return this.loadPointer(params, currentUserMessage, knownNames);
+      return this.loadPointer(params, currentUserMessage);
     }
 
     const result = await (
@@ -74,7 +74,7 @@ export class BookingContextLoaderService {
       bypassCache: requiresFreshBookingContext(currentUserMessage),
     });
     if (result.status !== 'ok') {
-      return this.loadPointer(params, currentUserMessage, knownNames);
+      return this.loadPointer(params, currentUserMessage);
     }
 
     const tokenContext = buildSpongeTokenContext(params);
@@ -99,7 +99,6 @@ export class BookingContextLoaderService {
       'snapshot',
       [...entries, ...concurrent],
       false,
-      knownNames,
       result.recentPostInterviewEntries,
     );
   }
@@ -110,7 +109,6 @@ export class BookingContextLoaderService {
   async loadPointer(
     params: GeneratorInvokeParams,
     currentUserMessage: string | undefined,
-    knownNames: readonly string[] = [],
   ): Promise<BookingPromptSnapshot> {
     const tokenContext = buildSpongeTokenContext(params);
     try {
@@ -163,7 +161,6 @@ export class BookingContextLoaderService {
         'active_booking',
         entries,
         requiresFreshLookup && lookups.some((lookup) => lookup.fetchFailed),
-        knownNames,
       );
     } catch (error) {
       this.logger.warn(`加载预约上下文失败: ${toErrorMessage(error)}`);
@@ -282,24 +279,21 @@ function buildBookingView(
   source: 'snapshot' | 'active_booking',
   entries: BookingPromptEntry[],
   syncing: boolean,
-  knownNames: readonly string[],
   recent: readonly RecentPostInterviewEntry[] = [],
 ): BookingPromptSnapshot {
   const active = entries.filter(
     ({ workOrder }) =>
       !POST_INTERVIEW_WORK_ORDER_STATUSES.has(workOrder.currentStatus?.trim() ?? ''),
   );
-  const readOnly = [
-    ...recent,
-    ...selectRecentPostInterviewEntries(
-      entries.map(({ workOrder }) => workOrder),
-      null,
-      knownNames,
-      Date.now(),
-    ),
-  ];
-  const postInterview = readOnly.length ? { recentPostInterviewEntries: readOnly } : {};
-  if (active.length === 0 && !syncing && (source === 'snapshot' || readOnly.length > 0)) {
+  const readOnly = new Map(recent.map((entry) => [entry.workOrderId, entry]));
+  const now = Date.now();
+  for (const { workOrder, ownedByCandidate } of entries) {
+    if (source !== 'active_booking' && ownedByCandidate !== true) continue;
+    const record = recentPostInterviewEntry(workOrder, now);
+    if (record && !readOnly.has(record.workOrderId)) readOnly.set(record.workOrderId, record);
+  }
+  const postInterview = readOnly.size ? { recentPostInterviewEntries: [...readOnly.values()] } : {};
+  if (active.length === 0 && !syncing) {
     return { state: 'none', ...postInterview };
   }
   return { state: 'active', source, entries: active, syncing, ...postInterview };
@@ -307,15 +301,20 @@ function buildBookingView(
 
 export function requiresFreshBookingContext(currentUserMessage: string | undefined): boolean {
   if (!currentUserMessage) return false;
-  return /面试|预约|报名|改约|改期|改到|换(?:个|一)?时间|取消|不去|去不了|来不了|推迟|延期|迟到|到店|报到|入职|地址|位置|定位|导航|怎么走|找不到|搞错/u.test(
-    currentUserMessage,
+  return (
+    currentUserMessage.includes('试工') ||
+    /面试|预约|报名|改约|改期|改到|换(?:个|一)?时间|取消|不去|去不了|来不了|推迟|延期|迟到|到店|报到|入职|地址|位置|定位|导航|怎么走|找不到|搞错/u.test(
+      currentUserMessage,
+    )
   );
 }
 
 function needsBookingLocationDetails(currentUserMessage: string | undefined): boolean {
-  return Boolean(
-    currentUserMessage &&
-      /面试|到店|报到|地址|位置|定位|导航|怎么走|找不到|搞错/u.test(currentUserMessage),
+  if (!currentUserMessage) return false;
+  const text = currentUserMessage.toUpperCase();
+  return (
+    ['AI', '截止', '完成', '链接', '入口', '预约', '试工'].some((field) => text.includes(field)) ||
+    /面试|到店|报到|地址|位置|定位|导航|怎么走|找不到|搞错/u.test(text)
   );
 }
 

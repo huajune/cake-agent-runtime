@@ -28,6 +28,7 @@ import {
 
 /** 快照缓存 TTL（秒）。 */
 export const BOOKING_SNAPSHOT_CACHE_TTL_SECONDS = 5 * 60;
+const POST_INTERVIEW_CLOCK_SKEW_MS = 5 * 60_000;
 
 /** 单次海绵查询超时。 */
 export const BOOKING_SNAPSHOT_FETCH_TIMEOUT_MS = 3_000;
@@ -63,19 +64,32 @@ function parseSpongeTime(value: string | null | undefined): number | null {
   return parsed ? parsed.getTime() : null;
 }
 
+export function recentPostInterviewEntry(
+  order: SignupWorkOrderItem,
+  now: number,
+): RecentPostInterviewEntry | null {
+  if (!POST_INTERVIEW_WORK_ORDER_STATUSES.has(order.currentStatus?.trim() ?? '')) return null;
+  const occurredAt = parseSpongeTime(order.interviewPassTime) ?? parseSpongeTime(order.signUpTime);
+  if (
+    occurredAt === null ||
+    occurredAt > now + POST_INTERVIEW_CLOCK_SKEW_MS ||
+    now - occurredAt > RECENT_PASS_WINDOW_MS
+  )
+    return null;
+  const { workOrderId, brandName, projectName, jobName } = order;
+  return { workOrderId, brandName, projectName, jobName };
+}
+
 export function selectRecentPostInterviewEntries(
   orders: readonly SignupWorkOrderItem[],
   topCandidateName: string | null,
   knownNames: readonly (string | null | undefined)[],
   now: number,
 ): RecentPostInterviewEntry[] {
-  const entries: RecentPostInterviewEntry[] = [];
+  const entries = new Map<number, RecentPostInterviewEntry>();
   for (const order of orders) {
-    if (!POST_INTERVIEW_WORK_ORDER_STATUSES.has(order.currentStatus?.trim() ?? '')) continue;
-    const occurredAt =
-      parseSpongeTime(order.interviewPassTime) ?? parseSpongeTime(order.signUpTime);
-    if (occurredAt === null || occurredAt > now || now - occurredAt > RECENT_PASS_WINDOW_MS)
-      continue;
+    const entry = recentPostInterviewEntry(order, now);
+    if (!entry) continue;
     if (
       !isWorkOrderOwnedByCandidate(
         { rowCandidateName: order.candidateName, topCandidateName },
@@ -83,10 +97,9 @@ export function selectRecentPostInterviewEntries(
       )
     )
       continue;
-    const { workOrderId, brandName, projectName, jobName } = order;
-    entries.push({ workOrderId, brandName, projectName, jobName });
+    entries.set(entry.workOrderId, entry);
   }
-  return entries;
+  return [...entries.values()];
 }
 
 export function toBookingSnapshotEntry(

@@ -17,7 +17,8 @@ import type { FollowUpJob } from './follow-up-scheduler.service';
 import { parseInterviewTimestamp, type FollowUpScenario } from './scenario-registry';
 import type { ReengagementBookingContext } from './booking-context';
 import { parseInterviewMethod, requiresStoreVisit } from '@sponge/interview-method';
-import { stripTimeContext } from '@resolution/signal/markers';
+import { parseTimeContextAt, stripTimeContext } from '@resolution/signal/markers';
+import { hasAttestedAiDeadline } from './ai-interview-deadline';
 import { redactCandidatePhones } from '@resolution/candidate/phone';
 import {
   formatRelativeShanghaiDate,
@@ -97,10 +98,6 @@ export type ReengagementBlockReason = (typeof REENGAGEMENT_BLOCK_REASONS)[number
 
 /** 聊天约定时间与工单时间差异小于该值按同一时间处理（工单精确到分钟）。 */
 const INTERVIEW_TIME_MATCH_TOLERANCE_MS = 60_000;
-
-/** 只对照截止引文内的日期及钟点格式；通知语义和工单归属由本轮结构化决策判定。 */
-const AI_DEADLINE_TIME_PART =
-  /(?:\d{4}[-/年])?\d{1,2}[-/月]\d{1,2}[日号]?|(?:本|下)?(?:周|星期)[一二三四五六日天]|[今明后][天日]|[次当]日|上午|下午|中午|凌晨|晚上|早上|(?:[01]?\d|2[0-3])[:：][0-5]\d|(?:[01]?\d|2[0-3]|[零一二两三四五六七八九十]{1,3})点(?:半|[零一二三四五六七八九十\d]{1,3}分)?/gu;
 
 // 字段顺序即模型生成顺序：判定依据（reason）必须先于 decision 产出，
 // 强制“先摆证据再下结论”。曾有判例：模型推理已识别到候选人放弃岗位，
@@ -267,6 +264,7 @@ export class ReengagementAgent {
             'interviewTimeMismatch=true 时 chatAgreedInterviewTime 必须是对话中明确约定的、与工单面试时间确实不同的时间（YYYY-MM-DD HH:mm）；对话没有明确约定不同时间的，interviewTimeMismatch 必须为 false 且 chatAgreedInterviewTime 留空。',
             'interview_time_mismatch_not_applicable：本场景或本面试形式（入职跟进、AI/电话/视频等不到店面试）不适用时间不一致判定；AI/线上面试的「X 点前完成」是完成时限不是面试时间，interviewTimeMismatch 必须为 false、chatAgreedInterviewTime 留空、blockReason 不得为 chat_interview_time_mismatch。',
             'candidate_message_unanswered 只适用于近期对话以候选人（user）消息结尾的情况；最后一条是 assistant 时，候选人的消息已有人回应。',
+            'ai_completion_outside_ai_reminder：ai_interview_already_completed 只适用于本次 AI 面试提醒。其他面试形式或任务请按本场景的有效停止原因重新判断。',
             '不得以对话正常或主观认为无需跟进等模糊判断，跳过已到点且通过预检的复聊任务。',
           ].join('\n'),
         );
@@ -285,12 +283,10 @@ export class ReengagementAgent {
       const blockReason: ReengagementBlockReason = chatInterviewTimeMismatch
         ? 'chat_interview_time_mismatch'
         : (output.blockReason ?? 'none');
-      const temporalCorrection = this.correctInterviewTemporalFacts(
-        ctx,
-        output,
-        memory,
-        composeNow,
-      );
+      const temporalCorrection: { text: string; reason?: string } =
+        output.decision === 'send' && blockReason === 'none'
+          ? this.correctInterviewTemporalFacts(ctx, output, memory, composeNow)
+          : { text: output.message };
       const text = temporalCorrection.text;
       const usage = this.normalizeUsage(result.usage);
       const responseMessages = this.normalizeResponseMessages(result.response?.messages);
@@ -504,7 +500,7 @@ export class ReengagementAgent {
   ): string {
     const aiReminder = this.isAiInterviewReminder(ctx);
     const remoteReminderClock = aiReminder
-      ? 'AI 面试的工单时段只用于调度。提醒按原通知入口完成，只转述本岗位流程或真实通知明确给出的截止时间；没有明确截止就不报钟点。'
+      ? 'AI 面试的工单时段只用于调度。提醒按原通知入口完成，只转述本岗位流程或真实通知明确给出的截止时间；没有明确截止就不报钟点。按通知的消息发送时间换算上海日期：昨天说的“明天”是今天。岗位如明确写“报名次日”，以本工单报名完成时间换算。相对时限缺少参照日期时，省略具体时间。'
       : '提醒钟点一律按工单时间。';
     return [
       '你是「独立客」的招募经理，正在企业微信上为大型企业开展招聘，帮候选人对接合适的岗位，覆盖蓝领和白领岗位。候选人看到的这个企微账号就是你本人。此刻候选人已经沉默或到了某个关键节点，你要主动发一条简短、自然的消息，把 TA 往前推进一步。',
@@ -941,24 +937,34 @@ export class ReengagementAgent {
       return { text: message };
     }
     if (this.isAiInterviewReminder(ctx)) {
-      const timeParts = message.match(AI_DEADLINE_TIME_PART) ?? [];
-      if (timeParts.length === 0) return { text: message };
-      const quote = output.aiDeadlineQuote?.trim();
-      const sources = [
+      const names = this.collectCandidateNames(ctx, memory);
+      const sources = memory.recentMessages
+        .filter((entry) => entry.role === 'user' || isHumanAgentTextMessage(entry))
+        .map((entry) => ({
+          text: this.redactPersonalIdentifiers(stripTimeContext(entry.content), names),
+          sentAt: parseTimeContextAt(entry.content),
+        }));
+      for (const text of [
         ctx.bookingContext?.aiProcessRemark,
         ctx.bookingContext?.interviewRequirement,
-        ...memory.recentMessages
-          .filter((entry) => entry.role === 'user' || isHumanAgentTextMessage(entry))
-          .map((entry) => stripTimeContext(entry.content)),
-      ];
+      ]) {
+        if (text) sources.push({ text, sentAt: null });
+      }
       if (
-        quote &&
-        timeParts.every((part) => quote.includes(part)) &&
-        sources.some((source) => source?.includes(quote))
+        hasAttestedAiDeadline(
+          message,
+          output.aiDeadlineQuote ?? '',
+          sources,
+          now,
+          ctx.jobData.anchorAt,
+        )
       )
         return { text: message };
       return {
-        text: '记得按本次面试通知里的入口和要求在线完成 AI 面试。',
+        text:
+          ctx.jobData.touchVariant === 'd2_confirm'
+            ? '你还打算参加这次 AI 面试吗？安排有变化或者已经找到工作了，都可以告诉我。'
+            : '记得按本次面试通知里的入口和要求在线完成 AI 面试。',
         reason: 'ai_deadline_unattested',
       };
     }

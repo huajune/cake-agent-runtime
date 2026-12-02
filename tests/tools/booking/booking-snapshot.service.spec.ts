@@ -216,6 +216,44 @@ describe('BookingSnapshotService', () => {
     expect(sponge.fetchSignupWorkOrders).toHaveBeenCalledTimes(1);
   });
 
+  it('本人面后记录允许 5 分钟时钟漂移，超界一秒即排除，重复工单仅展示一次', async () => {
+    const onEdge = {
+      workOrderId: 1,
+      currentStatus: '面试成功',
+      interviewPassTime: '2026-09-22 10:05:00',
+    };
+    sponge.fetchSignupWorkOrders.mockResolvedValue({
+      candidateName: '张三',
+      workOrders: [
+        onEdge,
+        onEdge,
+        { ...onEdge, workOrderId: 2, interviewPassTime: '2026-09-22 10:05:01' },
+      ],
+    });
+    await expect(service().load(baseInput)).resolves.toMatchObject({
+      entries: [],
+      recentPostInterviewEntries: [{ workOrderId: 1 }],
+    });
+  });
+
+  it('缺 allWorkOrders 的旧 Redis 快照正常返回在途工单和空面后记录', async () => {
+    const svc = service();
+    const fresh = await svc.load(baseInput);
+    if (fresh.status !== 'ok') throw Error('expected snapshot');
+    redis.get.mockResolvedValue({
+      fetchedAt: fresh.fetchedAt,
+      candidateName: fresh.candidateName,
+      entries: fresh.entries,
+    });
+    await expect(svc.load(baseInput)).resolves.toMatchObject({
+      status: 'ok',
+      fromCache: true,
+      entries: [{ workOrderId: supplierOrder.workOrderId, ownedByCandidate: true }],
+      recentPostInterviewEntries: [],
+    });
+    expect(sponge.fetchSignupWorkOrders).toHaveBeenCalledTimes(1);
+  });
+
   it('候选人预约快照只读取当前组织的缓存', async () => {
     const cache = new Map<string, unknown>();
     redis.get.mockImplementation(async (key: string) => cache.get(key) ?? null);

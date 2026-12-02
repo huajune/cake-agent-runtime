@@ -1,3 +1,4 @@
+import { detectOnlineInterviewLocationClaim } from '@agent/guardrail/output/rules/online-interview-location.rule';
 import { buildSendStoreLocationTool } from '@tools/send-store-location.tool';
 import type { RecommendedJobSummary } from '@resolution/job';
 import { ToolBuildContext } from '@shared-types/tool.types';
@@ -937,6 +938,20 @@ describe('buildSendStoreLocationTool', () => {
       processRemark: expect.stringContaining('店长线下复试'),
     });
     expect(result._fixedReply).toBeUndefined();
+    const calls = [
+      {
+        toolName: 'send_store_location',
+        args: { jobId: 100, destination: 'interview' },
+        status: 'ok' as const,
+        result,
+      },
+    ];
+    expect(
+      detectOnlineInterviewLocationClaim('不用到门店面试，通过后再等通知去门店线下面试。', calls),
+    ).toBeNull();
+    expect(detectOnlineInterviewLocationClaim('首轮直接去门店面试。', calls)).toMatchObject({
+      ruleId: 'online_interview_location_claim',
+    });
     expect(mockMessageSenderService.sendMessage).not.toHaveBeenCalled();
   });
 

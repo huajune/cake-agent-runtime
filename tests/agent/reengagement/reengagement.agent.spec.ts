@@ -435,7 +435,7 @@ describe('ReengagementAgent', () => {
     memoryRecall.recentMessages = [
       {
         role: 'assistant',
-        content: '本岗位通知要求明天15:30前完成AI面试。',
+        content: '本岗位通知要求明天15:30前完成AI面试。\n[消息发送时间：2026-06-24 08:30 星期三]',
         source: StorageMessageSource.MOBILE_PUSH,
         messageType: StorageMessageType.TEXT,
         isSelf: true,
@@ -466,6 +466,129 @@ describe('ReengagementAgent', () => {
         temporalCorrection: { reason: 'ai_deadline_unattested' },
       });
     }
+  });
+
+  it.each([
+    ['按通知今天１５：３０前在线完成。', true],
+    ['按通知6月24日15:30前在线完成。', true],
+    ['按通知明天15:30前在线完成。', false],
+    ['按通知今天下午四点前完成。', false],
+  ])('按真人通知发出的上海日对齐脱敏引文和钟点：%s', async (message, expected) => {
+    memoryRecall.factLines = ['- 姓名: 李四'];
+    memoryRecall.recentMessages = [
+      {
+        role: 'assistant',
+        source: StorageMessageSource.MOBILE_PUSH,
+        messageType: StorageMessageType.TEXT,
+        isSelf: true,
+        content: '李四，通知明天下午三点半前完成AI面试。\n[消息发送时间：2026-06-23 23:58 星期二]',
+      },
+    ];
+    llm.generateStructured.mockResolvedValueOnce({
+      output: {
+        decision: 'send',
+        blockReason: 'none',
+        message,
+        reason: '岗位真人通知',
+        aiDeadlineQuote: '（姓名已省略），通知明天１５：３０前完成AI面试。',
+      },
+    });
+    const result = await reengagementAgent.compose({
+      sessionRef,
+      scenario: getScenario('interview_reminder')!,
+      jobData: job('interview_reminder'),
+      state: baseState({ terminal: 'booked' }),
+      bookingContext: liveBookingContext(),
+    });
+    expect(result.outcome.kind).toBe('reply');
+    expect(result.outcome.reply?.text).toBe(
+      expected ? message : '记得按本次面试通知里的入口和要求在线完成 AI 面试。',
+    );
+  });
+
+  it.each([
+    ['今天方便可做。', 'today_reminder', true],
+    ['下午方便就按通知做，早一点、快一点都行。', 'today_reminder', true],
+    ['提前确认一下，今天还打算参加这次 AI 面试吗？', 'd2_confirm', true],
+    ['提前确认一下，今天15:30还打算参加 AI 面试吗？', 'd2_confirm', false],
+  ] as const)('AI 提醒保留意向与非时限表达：%s', async (message, touchVariant, retained) => {
+    llm.generateStructured.mockResolvedValueOnce({
+      output: {
+        decision: 'send',
+        blockReason: 'none',
+        message,
+        reason: '跟进面试安排',
+        aiDeadlineQuote: '',
+      },
+    });
+    const result = await reengagementAgent.compose({
+      sessionRef,
+      scenario: getScenario('interview_reminder')!,
+      jobData: job('interview_reminder', touchVariant === 'd2_confirm' ? { touchVariant } : {}),
+      state: baseState({ terminal: 'booked' }),
+      bookingContext: liveBookingContext(),
+    });
+    expect(result.outcome.reply?.text).toBe(
+      retained
+        ? message
+        : '你还打算参加这次 AI 面试吗？安排有变化或者已经找到工作了，都可以告诉我。',
+    );
+  });
+
+  it.each(['skip', 'send'])('有停发原因时保留模型原文，不做提醒时间校正：%s', async (decision) => {
+    const message = '明天15:00前完成。';
+    llm.generateStructured.mockResolvedValueOnce({
+      output: {
+        decision,
+        blockReason: 'interview_result_known',
+        message,
+        reason: '本次结果已出',
+      },
+    });
+    const result = await reengagementAgent.compose({
+      sessionRef,
+      scenario: getScenario('interview_reminder')!,
+      jobData: job('interview_reminder'),
+      state: baseState({ terminal: 'booked' }),
+      bookingContext: liveBookingContext(),
+    });
+    expect(result.outcome.kind).toBe('skipped');
+    expect(result.outcome.generatedText).toBe(message);
+    expect(result.agentRequest).not.toHaveProperty('temporalCorrection');
+  });
+
+  it('线下面试误用 AI 已完成停发码时，现有复聊模型按明确的适用场景指令纠正', async () => {
+    llm.generateStructured
+      .mockResolvedValueOnce({
+        output: {
+          decision: 'skip',
+          blockReason: 'ai_interview_already_completed',
+          message: '',
+          reason: '错误归类',
+        },
+      })
+      .mockResolvedValueOnce({
+        output: {
+          decision: 'send',
+          blockReason: 'none',
+          message: '记得按本次通知去门店参加面试。',
+          reason: '线下在途',
+        },
+      });
+    const result = await reengagementAgent.compose({
+      sessionRef,
+      scenario: getScenario('interview_reminder')!,
+      jobData: job('interview_reminder'),
+      state: baseState({ terminal: 'booked' }),
+      bookingContext: liveBookingContext({ interviewType: '线下面试' }),
+    });
+    expect(llm.generateStructured.mock.calls[1][0].system).toContain(
+      'ai_interview_already_completed 只适用于本次 AI 面试提醒',
+    );
+    expect(result.agentRequest).toMatchObject({
+      outputCorrection: { issue: 'ai_completion_outside_ai_reminder' },
+    });
+    expect(result.outcome.kind).toBe('reply');
   });
 
   it('corrects a reminder time that belongs to another work order', async () => {
