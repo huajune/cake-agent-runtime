@@ -213,6 +213,7 @@ describe('PreparationService orchestration', () => {
       const oldReply = { role: 'assistant', content: '好的\n[消息发送时间：2026-11-28 10:00]' };
       const current = { role: 'user', content: opening };
       const recentSessionSummary = {
+        sessionId: params.sessionId,
         summary: '上次考虑深圳配送',
         endTime: '2026-11-28T10:00:00+08:00',
       };
@@ -242,6 +243,42 @@ describe('PreparationService orchestration', () => {
       });
     },
   );
+
+  describe('缓存和回放的消息边界', () => {
+    const previous = [
+      { role: 'user', content: '有兼职吗\n[消息发送时间：2026-11-28 09:58]' },
+      { role: 'assistant', content: '你想在哪找？\n[消息发送时间：2026-11-28 10:00]' },
+      { role: 'user', content: '想在地铁附近\n[消息发送时间：2026-11-28 10:00]' },
+    ];
+    const incoming = [{ role: 'user', content: '今天还有吗' }];
+    const wecom = CallerKind.WECOM;
+    it.each([
+      ['滞后缓存回落本轮回调', wecom, params.sessionId, incoming, incoming, true],
+      ['跨会话摘要保留当前对话', wecom, 'other-session', previous.slice(-1), previous, false],
+      ['无回调的企微回放保留原窗', wecom, params.sessionId, [], previous, true],
+      ['直传回放保留边界前的消息', CallerKind.TEST_SUITE, params.sessionId, previous, previous, true],
+    ] as const)('%s', async (_label, callerKind, sessionId, passed, expected, isOpening) => {
+      const harness = createHarness();
+      const recentSessionSummary = { sessionId, endTime: '2026-11-28T10:00:00+08:00' };
+      harness.dataLoader.load.mockResolvedValueOnce({
+        ...sourceSnapshot,
+        memory: {
+          ...sourceSnapshot.memory,
+          longTerm: { ...sourceSnapshot.memory.longTerm, recentSessionSummary },
+          shortTerm: { ...sourceSnapshot.memory.shortTerm, messageWindow: previous },
+        },
+      });
+      const prepared = await harness.service.prepare(
+        { ...params, callerKind, messages: [...passed] },
+        'invoke',
+      );
+      expect(prepared.normalizedMessages).toEqual(expected);
+      expect(prepared.conversationCorpusBlocks).toEqual(
+        expected.map((message) => expect.objectContaining({ domain: 'evidence', ...message })),
+      );
+      expect(harness.context.compose.mock.calls[0][0].memory.isOpening).toBe(isOpening);
+    });
+  });
 
   it('结构化图片与短确认同时传入时，空回复信封也不具有确认收尾资格', async () => {
     const harness = createHarness();

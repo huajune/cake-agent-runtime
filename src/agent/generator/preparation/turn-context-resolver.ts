@@ -59,6 +59,7 @@ import type { LoadedGeoAnchor } from './turn-data-loader.service';
 import { resolveBrandMentionKeys } from '@resolution/brand/brand-matcher';
 import { resolveContactCityHint } from './contact-city-hint';
 import {
+  getSessionSummaryEnd,
   resolveCurrentSessionDialogue,
   selectEvidenceDialogueMessages,
 } from '@resolution/signal/corpus';
@@ -107,7 +108,7 @@ export function resolveTurnContext(input: {
   } = input;
   const { dialogue, hasPriorCandidateTurn } = resolveCurrentSessionDialogue(
     selectEvidenceDialogueMessages(conversationCorpusBlocks),
-    sources.memory.longTerm.recentSessionSummary?.endTime,
+    getSessionSummaryEnd(params.sessionId, sources.memory.longTerm.recentSessionSummary),
   );
   const promptMemoryView = adjudicatePromptMemory(sources.memory, hasPriorCandidateTurn);
   const activeLaborForm = resolveActiveLaborForm(sources.memory, normalizedInput.laborFormIntent);

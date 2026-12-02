@@ -152,10 +152,12 @@ export function normalizeConversationWithCorpus(input: NormalizeConversationInpu
   /** 见 resolveHumanTakeoverActive；与 messages 同源同批计算，工具运行时只读。 */
   humanTakeoverActive: boolean;
 } {
-  const source = selectCurrentSessionMessages(
-    input.callerKind === CallerKind.WECOM ? input.memoryWindow : input.passedMessages,
-    input.previousSessionEnd,
-  );
+  const window = input.callerKind === CallerKind.WECOM ? input.memoryWindow : input.passedMessages;
+  let source = selectCurrentSessionMessages(window, input.previousSessionEnd);
+  if (source.length === 0) {
+    // 缓存滞后时保留本轮回调。仅有历史窗口的回放仍需把原消息传给模型。
+    source = input.passedMessages.length > 0 ? input.passedMessages : window;
+  }
   const normalized = toModelMessages(source, input.enableVision);
   if (input.imageUrls?.length && input.enableVision) {
     injectImageParts(normalized, input.imageUrls, input.imageMessageIds, input.visualMessageTypes);

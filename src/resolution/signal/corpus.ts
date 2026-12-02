@@ -54,6 +54,14 @@ export function selectEvidenceDialogueMessages(
   });
 }
 
+/** 最近摘要按候选人和账号召回，只有同一聊天的结束时间可用于裁剪。 */
+export function getSessionSummaryEnd(
+  sessionId: string,
+  summary?: { sessionId: string; endTime: string } | null,
+): string | undefined {
+  return summary && summary.sessionId === sessionId ? summary.endTime : undefined;
+}
+
 /** 按上次会话的结束时间裁剪滚动窗口，生成消息、证据与回复修复共用同一边界。 */
 export function selectCurrentSessionMessages<T extends { role: string; content: unknown }>(
   messages: readonly T[],
