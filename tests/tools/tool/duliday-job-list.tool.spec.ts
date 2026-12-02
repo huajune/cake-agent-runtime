@@ -956,6 +956,7 @@ describe('buildJobListTool', () => {
     } as typeof defaultInput);
     expect(result.errorType).toBe(TOOL_ERROR_TYPES.JOB_LIST_MISSING_CITY_CONTEXT);
     expect(result._replyInstruction).toContain('品牌和城市');
+    expect(result._fixedReply).toBe('你说的龙华店在哪个城市、属于哪个品牌呀？');
     expect(result.noMatchScript).toBeUndefined();
     expect(mockSpongeService.fetchJobs).not.toHaveBeenCalled();
   });

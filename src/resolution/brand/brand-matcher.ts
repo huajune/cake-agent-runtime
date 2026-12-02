@@ -126,14 +126,6 @@ const DISTRICT_SUFFIXES_BY_CITY = listUniqueDistrictCityEntries().reduce(
   new Map<string, string[]>(),
 );
 
-/** 只遮名字槽。自介后的独立求职语句仍由同一个目录匹配入口处理。 */
-export function candidateBrandText(text: string, contactName?: string): string {
-  const content = stripTimeContext(text).trim();
-  if (contactName && normalizeForBrandMatch(content) === normalizeForBrandMatch(contactName))
-    return '';
-  return maskSelfIntroductionValue(content, (value) => SELF_INTRO_JOB_HINT_PATTERN.test(value));
-}
-
 interface ClauseMatch {
   entries: BrandCatalogCandidate[];
   matchType: Extract<BrandMatchType, 'canonical_exact' | 'alias_exact' | 'alias_containment'>;
@@ -143,6 +135,14 @@ interface ClauseMatch {
   negated: boolean;
   /** 处于履历/过往就职语境（见 BrandResolution.historyContext）。 */
   historyContext: boolean;
+}
+
+/** 只遮名字槽。自介后的独立求职语句仍由同一个目录匹配入口处理。 */
+export function candidateBrandText(text: string, contactName?: string): string {
+  const content = stripTimeContext(text).trim();
+  if (contactName && normalizeForBrandMatch(content) === normalizeForBrandMatch(contactName))
+    return '';
+  return maskSelfIntroductionValue(content, (value) => SELF_INTRO_JOB_HINT_PATTERN.test(value));
 }
 
 /**

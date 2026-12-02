@@ -1336,8 +1336,11 @@ export function buildJobListTool(
               errorType: TOOL_ERROR_TYPES.JOB_LIST_MISSING_CITY_CONTEXT,
               outcome: '门店简称尚未确定品牌或城市，未执行查询',
               replyInstruction:
-                '请先问清这一家门店的品牌和城市。候选人确认后再查询并说明岗位和班次。',
-              details: { storeName: storeEvidence.store },
+                '本轮直接回复 _fixedReply，等待候选人确认品牌和城市后再查。不要把未执行的查询参数写进问题或列为选项。',
+              details: {
+                storeName: storeEvidence.store,
+                _fixedReply: `你说的${storeEvidence.store}在哪个城市、属于哪个品牌呀？`,
+              },
             });
           }
           if (
