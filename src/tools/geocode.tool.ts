@@ -445,8 +445,9 @@ function buildUniqueResult(params: {
   requireEchoOf?: string;
   /** 本次是 city=null 的全国搜索（无锚点/无地址行政回显印证）；城市确权只记 medium。 */
   nationwideSearch?: boolean;
-  anchoredByCity?: boolean;
   ignoredCity?: IgnoredCityInput | null;
+  /** 返回候选同时符合适用锚点的城市与区县。 */
+  anchoredByCity?: boolean;
 }) {
   const { context, candidate, queryAddress, extra, requireEchoOf, nationwideSearch, ignoredCity } =
     params;
