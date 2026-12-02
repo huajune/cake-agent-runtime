@@ -22,7 +22,7 @@ src/tools、src/resolution、src/agent/guardrail、src/agent/reengagement
   各自消费的规则与执行逻辑
 docs/business-rules/          业务摘要、来源、实现/测试关联、冲突
 docs/prompt-rule-ledger.md    prompt 的放置纪律、容量与居所索引
-src/skills/maintain-business-rules/SKILL.md   Claude/Codex 共用维护流程
+.agents/skills/maintain-business-rules/SKILL.md   Claude/Codex 共用维护流程
 ```
 
 手册加载器按入口中的 `{{rule:IB-01}}` 展开片段并剥离维护注释，保持原有顺序与空白。七份资产必须完整打包；缺失、重复、未引用或格式错误会阻断启动，避免悄悄丢失规则。原迁移基线 `12090e6f` 的模型可见正文为 55,988 UTF-8 字节；2026-11-04 经批准修改 SW-02 后，`manual-loader.spec.ts` 校验更新后的手册摘要，旧基线保留用于迁移追溯。具体口径与行为测试见 [SW-02](sw.md#sw-02-保险福利与社保准入分开) 和 [Prompt 规则台账](../prompt-rule-ledger.md)。
@@ -31,8 +31,8 @@ src/skills/maintain-business-rules/SKILL.md   Claude/Codex 共用维护流程
 
 ## 如何维护
 
-Claude 和 Codex 都使用 [maintain-business-rules](../../src/skills/maintain-business-rules/SKILL.md)。
-`.claude/skills/maintain-business-rules` 与 `.agents/skills/maintain-business-rules` 均链接到同一源目录。
+Claude 和 Codex 都使用 [maintain-business-rules](../../.agents/skills/maintain-business-rules/SKILL.md)。
+`.agents/skills/maintain-business-rules` 为唯一源目录，`.claude/skills/maintain-business-rules` 软链指向该目录。
 
 每个业务编号稳定，例如 `IB-01`。条目写摘要及 `状态`、`来源`、`落点`、`验证`；落点为仓库路径及 `#符号或规则ID`，验证为真实测试路径。同一规则可以包含多处实现。源码头的 `business-rules` 注释、手册片段标记和目录内 `businessRule` 字段均反向关联主题文档。
 

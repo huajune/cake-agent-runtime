@@ -5,7 +5,7 @@
  * 用法：
  *   node scripts/ops-release-notice/send-notice-card.js <notice.json> [--dry-run] [--json]
  *
- * notice.json 结构（写法与核实流程见 src/skills/ship-release/references/ops-release-notice.md）：
+ * notice.json 结构（写法与核实流程见 .agents/skills/ship-release/references/ops-release-notice.md）：
  *   {
  *     "dateLabel": "10 月 15 日",
  *     "intro": "今天上线了两个版本：14:44 上线 v11.13.1……",

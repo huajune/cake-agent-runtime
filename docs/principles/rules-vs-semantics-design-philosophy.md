@@ -13,7 +13,7 @@
 
 > 当前术语映射（2026-09-10）：单次 Output 的旧 revise / block 均为 repair，严格规则以
 > `allowFailOpen: false` 保留拒发约束；最终处置另记 reply / handoff / skipped。下文历史判例、
-> 数字与当时 SQL 口径保持原样；现行兼容查询见 `src/skills/analyze-guardrail/SKILL.md`。
+> 数字与当时 SQL 口径保持原样；现行兼容查询见 `.agents/skills/analyze-guardrail/SKILL.md`。
 
 ## 0. 一句话版本
 
@@ -352,7 +352,7 @@
 
 ## 7. 度量
 
-以下保留设计基线当时的指标、数字与计算表达式；当前报告需区分审查动作和最终处置，按 `src/skills/analyze-guardrail/SKILL.md` 兼容新旧记录：
+以下保留设计基线当时的指标、数字与计算表达式；当前报告需区分审查动作和最终处置，按 `.agents/skills/analyze-guardrail/SKILL.md` 兼容新旧记录：
 
 1. **静默率**：`final_decision='block'` 次数/天（区分真 P0 拦截与其他）。
    基线：29/天（2026-07-06~07）。目标：非 P0 静默 < 2/天；

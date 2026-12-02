@@ -4,7 +4,7 @@
 
 ## 执行方式
 
-按 `src/skills/analyze-chat-badcases` 工作流导入正式测试集，然后通过 `POST /test-suite/batch` 执行。将每条用例映射到 `TestChatRequestDto`，保留 `memorySetup` / `memoryAssertions`，使用独立测试会话、`strategySource=testing`、`toolMode=readonly`，仅开放 `duliday_job_list` 和 `geocode`。跨轮场景使用已保存的真实记忆结构作为前置状态，不将文字历史当作状态已经写入。
+按 `.agents/skills/analyze-chat-badcases` 工作流导入正式测试集，然后通过 `POST /test-suite/batch` 执行。将每条用例映射到 `TestChatRequestDto`，保留 `memorySetup` / `memoryAssertions`，使用独立测试会话、`strategySource=testing`、`toolMode=readonly`，仅开放 `duliday_job_list` 和 `geocode`。跨轮场景使用已保存的真实记忆结构作为前置状态，不将文字历史当作状态已经写入。
 
 逐条核对主回复、完整工具结果、守卫和轮末记忆，再写业务评审。若岗位停招或排班改变导致检查点未触发，应标记资产不可评估，不能仅凭 runtime success 判通过。查询型用例 007 验证本轮排除夜班，不强制单次问句沉淀为长期偏好。
 
