@@ -117,6 +117,7 @@ const DETAIL_REASON_LABELS: Record<string, string> = {
   interview_done_reported: '候选人已主动告知面试已完成、在等结果，且招募经理已回应过，不再重复追问',
   result_inquiry_already_sent: '招募经理在面试时间之后已经询问过本次面试结果',
   interview_reminder_already_sent: '面试当天招募经理已另行发过本次面试提醒',
+  ai_interview_already_completed: '报名后候选人或真人招募经理已确认本次 AI 面试完成，停止面试提醒',
   confirmation_already_sent: '报名成功之后招募经理已另行确认过候选人是否仍会参加面试，不重复确认',
   candidate_abandoned_onboarding: '候选人在聊天中已明确放弃入职，已停止触达',
   candidate_reported_onboarded: '候选人在聊天中已告知已经上岗，已停止触达',

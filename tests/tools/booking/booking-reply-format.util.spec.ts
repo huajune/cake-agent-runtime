@@ -104,11 +104,11 @@ describe('resolveManualInterviewGroupHandling', () => {
 });
 
 describe('等通知回执按面试方式分支（badcase 2026-10-14 trace batch_6acf1cc3ce406a6aeee8d66c_1791960188741：AI 面试说成电话面试）', () => {
-  it('AI 面试：短信发面试链接，通过后店长联系；不说面试官电话联系', () => {
+  it('AI 面试没有岗位流程时按原通知完成，不推断店长后续安排或统一截止时间', () => {
     const text = describeWaitNoticeForCandidate('AI面试');
     expect(text).toContain('AI 面试');
     expect(text).toContain('短信');
-    expect(text).toContain('店长再联系');
+    expect(text).not.toMatch(/店长|15:00|次日/);
     expect(text).not.toContain('电话联系');
   });
 
@@ -124,7 +124,7 @@ describe('等通知回执按面试方式分支（badcase 2026-10-14 trace batch_
     expect(describeWaitNoticeForCandidate('视频面试')).toContain('视频面试通知');
   });
 
-  it('模型指引：AI 面试采用流程说明首句，不额外承诺通知渠道', () => {
+  it('AI 面试公开流程后续的明确复试与截止时间均可转述', () => {
     const guide = buildWaitNoticeReplyGuide({
       interviewMethod: 'AI面试',
       processRemark:
@@ -133,7 +133,7 @@ describe('等通知回执按面试方式分支（badcase 2026-10-14 trace batch_
     expect(guide).toContain('短信');
     expect(guide).toContain('通知渠道和安排以流程说明为准');
     expect(guide).toContain('「报名后 24 小时内短信发送 AI 面试链接，请在 48 小时内完成」');
-    expect(guide).not.toContain('通过后由店长电话约到店');
+    expect(guide).toContain('通过后由店长电话约到店');
     expect(guide).toContain('禁止编造时间');
   });
 

@@ -61,7 +61,11 @@ import {
   type HardRequirements,
 } from '@tools/job-list/hard-requirements.util';
 import { extractSalaryFacts, renderSalaryFactsBanner } from '@tools/job-list/salary-facts.util';
-import { extractWelfareFacts, renderWelfareFactsBanner } from '@tools/job-list/welfare-facts.util';
+import {
+  buildTrainingPackageGlossaryHint,
+  extractWelfareFacts,
+  renderWelfareFactsBanner,
+} from '@tools/job-list/welfare-facts.util';
 import { renderCandidateCardsBanner } from '@tools/job-list/candidate-card.util';
 
 /**
@@ -642,6 +646,8 @@ function renderWelfareSection(welfareInput: unknown): string {
   }
 
   pushLongText(lines, '备注', welfare.memo);
+  const trainingGlossary = buildTrainingPackageGlossaryHint(welfare.memo);
+  if (trainingGlossary) lines.push(`- **培训包口径提示**: ${trainingGlossary}`);
 
   // 福利速览 banner 放在 section 头部：把"员工自理/不购买"这类易被压缩成"有"的
   // 字面值显式标 ❌ 无；保险是敏感政策，只给内部判断，不能作为普通福利主动引用。

@@ -1,3 +1,9 @@
+import {
+  extractMessageText,
+  parseTimeContextAt,
+  stripFriendVerifyGreeting,
+  stripMessageDecorations,
+} from './markers';
 import type { CorpusBlock, CorpusDomain, CorpusRole } from '@shared-types/corpus.types';
 
 /**
@@ -46,6 +52,61 @@ export function selectEvidenceDialogueMessages(
     domains: ['evidence'],
     roles: ['user', 'assistant'],
   });
+}
+
+/** 最近摘要按候选人和账号召回，只有同一聊天的结束时间可用于裁剪。 */
+export function getSessionSummaryEnd(
+  sessionId: string,
+  summary?: { sessionId: string; endTime: string } | null,
+): string | undefined {
+  return summary && summary.sessionId === sessionId ? summary.endTime : undefined;
+}
+
+/** 按上次会话的结束时间裁剪滚动窗口，生成消息、证据与回复修复共用同一边界。 */
+export function selectCurrentSessionMessages<T extends { role: string; content: unknown }>(
+  messages: readonly T[],
+  previousSessionEnd?: string,
+): readonly T[] {
+  const end = Date.parse(previousSessionEnd ?? '');
+  if (!Number.isFinite(end)) return messages;
+
+  let lastStamped = -1;
+  let afterEnd = false;
+  const current = messages.filter((message, index) => {
+    const at = parseTimeContextAt(extractMessageText(message.content));
+    if (at !== null) {
+      lastStamped = index;
+      afterEnd = at > end;
+    }
+    return afterEnd;
+  });
+  if (lastStamped < 0) return messages;
+  if (current.length > 0) return current;
+  // 旧窗口有时间戳、回调末尾暂未打标时，保留仍待回复的本轮输入。
+  const tail = messages.slice(lastStamped + 1);
+  return tail.slice(tail.map((message) => message.role).lastIndexOf('assistant') + 1);
+}
+
+export function resolveCurrentSessionDialogue<T extends { role: string; content: unknown }>(
+  messages: readonly T[],
+  previousSessionEnd?: string,
+): { dialogue: readonly T[]; hasPriorCandidateTurn: boolean } {
+  const dialogue = selectCurrentSessionMessages(messages, previousSessionEnd);
+
+  // 末尾连发都属本轮；只有经理已回应过本次会话的候选人发言，才展示历史意向。
+  const reply = dialogue.map((message) => message.role).lastIndexOf('assistant');
+  const hasPriorCandidateTurn =
+    reply > 0 &&
+    dialogue
+      .slice(0, reply)
+      .some(
+        (message) =>
+          message.role === 'user' &&
+          stripFriendVerifyGreeting(
+            stripMessageDecorations(extractMessageText(message.content)),
+          ).trim().length > 0,
+      );
+  return { dialogue, hasPriorCandidateTurn };
 }
 
 function classifyMessageRole(role: unknown): { domain: CorpusDomain; role: CorpusRole } {

@@ -1,3 +1,4 @@
+import { detectOnlineInterviewLocationClaim } from '@agent/guardrail/output/rules/online-interview-location.rule';
 import { buildSendStoreLocationTool } from '@tools/send-store-location.tool';
 import type { RecommendedJobSummary } from '@resolution/job';
 import { ToolBuildContext } from '@shared-types/tool.types';
@@ -338,7 +339,7 @@ describe('buildSendStoreLocationTool', () => {
       expect(result._fixedReply.includes('别走错')).toBe(booked && method === '线下面试');
       expect(result._fixedReply.includes('先报名约面')).toBe(!booked);
       if (method && method !== '线下面试') {
-        expect(result._fixedReply).toContain('这岗是' + method + '，不用到店面试');
+        expect(result._fixedReply).toContain('这岗本轮是' + method + '，本轮不用到店面试');
       }
       expect(mockMessageSenderService.sendMessage).toHaveBeenCalledTimes(1);
     },
@@ -370,15 +371,13 @@ describe('buildSendStoreLocationTool', () => {
   it('unresolved location action does not claim sent or call transport again', async () => {
     mockSpongeService.fetchJobs.mockResolvedValue({ jobs: [makeJob()] });
     const actions = {
-      executeMessage: jest
-        .fn()
-        .mockResolvedValue({
-          status: 'unknown',
-          actionId: 'action',
-          requestId: 'request',
-          localSync: 'complete',
-          dispatched: true,
-        }),
+      executeMessage: jest.fn().mockResolvedValue({
+        status: 'unknown',
+        actionId: 'action',
+        requestId: 'request',
+        localSync: 'complete',
+        dispatched: true,
+      }),
     };
     const tool = buildSendStoreLocationTool(
       mockSpongeService as never,
@@ -914,6 +913,65 @@ describe('buildSendStoreLocationTool', () => {
     expect(result.interviewAddress).toBeNull();
     expect(result._fixedReply).toContain('不需要到门店');
     expect(mockGeocodingService.searchCandidates).not.toHaveBeenCalled();
+    expect(mockMessageSenderService.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('本轮 AI 面试不发定位，公开流程保留条件性的线下复试与实际通知截止', async () => {
+    const remark = '先完成线上AI面试。通过后等通知安排店长线下复试，首轮截止以通知为准。';
+    mockSpongeService.fetchJobs.mockResolvedValue({
+      jobs: [
+        {
+          ...makeJob(),
+          interviewProcess: {
+            firstInterview: { firstInterviewWay: 'AI面试', firstInterviewDesc: remark },
+          },
+        },
+      ],
+    });
+    const result = await executeTool(
+      { jobId: 100, destination: 'interview' },
+      { activeBookingJobIds: [100], currentUserMessage: '我要到店面试吗' },
+    );
+    expect(result).toMatchObject({
+      locationNotRequired: true,
+      interviewAddress: null,
+      processRemark: expect.stringContaining('店长线下复试'),
+    });
+    expect(result._fixedReply).toBeUndefined();
+    const calls = [
+      {
+        toolName: 'send_store_location',
+        args: { jobId: 100, destination: 'interview' },
+        status: 'ok' as const,
+        result,
+      },
+    ];
+    expect(
+      detectOnlineInterviewLocationClaim('不用到门店面试，通过后再等通知去门店线下面试。', calls),
+    ).toBeNull();
+    expect(detectOnlineInterviewLocationClaim('首轮直接去门店面试。', calls)).toMatchObject({
+      ruleId: 'online_interview_location_claim',
+    });
+    expect(mockMessageSenderService.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('岗位结构化第二轮明确为线下时，定位回执须说明通过后才通知，不发面试定位', async () => {
+    mockSpongeService.fetchJobs.mockResolvedValue({
+      jobs: [
+        {
+          ...makeJob(),
+          interviewProcess: {
+            firstInterview: { firstInterviewWay: 'AI面试' },
+            secondInterview: { secondInterviewWay: '线下面试' },
+          },
+        },
+      ],
+    });
+    const result = await executeTool(
+      { jobId: 100, destination: 'interview' },
+      { activeBookingJobIds: [100], currentUserMessage: '面试地址呢' },
+    );
+    expect(result._fixedReply).toContain('本轮通过后再等通知参加线下面试');
     expect(mockMessageSenderService.sendMessage).not.toHaveBeenCalled();
   });
 
