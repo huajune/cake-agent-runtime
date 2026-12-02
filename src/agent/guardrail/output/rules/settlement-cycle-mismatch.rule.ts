@@ -78,11 +78,94 @@ function collectSettlementTruth(calls: AgentToolCall[]): SettlementGroundTruth |
   return truth.primary.size > 0 || truth.supplemental.size > 0 ? truth : null;
 }
 
-function readSettlementGroundTruth(
-  toolCalls: AgentToolCall[],
+interface NamedJobSettlement {
+  names: string[];
+  truth: SettlementGroundTruth;
+  isFocus: boolean;
+}
+
+function collectJobNames(record: Record<string, unknown>): string[] {
+  const basicInfo =
+    record.basicInfo && typeof record.basicInfo === 'object'
+      ? (record.basicInfo as Record<string, unknown>)
+      : null;
+  const storeInfo =
+    record.storeInfo && typeof record.storeInfo === 'object'
+      ? (record.storeInfo as Record<string, unknown>)
+      : null;
+  const raw = [
+    record.storeName,
+    basicInfo?.storeName,
+    storeInfo?.storeName,
+    record.jobName,
+    basicInfo?.jobName,
+    record.jobNickName,
+    basicInfo?.jobNickName,
+  ];
+  const names = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (trimmed.length >= 2) names.add(trimmed);
+  }
+  return [...names];
+}
+
+function extractRawJobRecords(value: unknown): Record<string, unknown>[] {
+  if (Array.isArray(value)) {
+    return value.filter((item): item is Record<string, unknown> =>
+      Boolean(item && typeof item === 'object' && !Array.isArray(item)),
+    );
+  }
+  if (!value || typeof value !== 'object') return [];
+  const record = value as Record<string, unknown>;
+  for (const key of ['result', 'list', 'jobs', 'items']) {
+    if (Array.isArray(record[key])) return extractRawJobRecords(record[key]);
+  }
+  if (record.data && typeof record.data === 'object') return extractRawJobRecords(record.data);
+  return [record];
+}
+
+function collectNamedJobSettlements(
+  calls: AgentToolCall[],
   focusJobId: number | undefined,
-  replyText: string,
-): SettlementGroundTruth | null {
+): NamedJobSettlement[] {
+  const entries: NamedJobSettlement[] = [];
+  for (const call of calls) {
+    const result = call.result as Record<string, unknown>;
+    if (!result.rawData) continue;
+    const callIsFocus = isFocusJobCall(call, focusJobId);
+    for (const item of extractRawJobRecords(result.rawData)) {
+      const names = collectJobNames(item);
+      if (names.length === 0) continue;
+      const truth: SettlementGroundTruth = { primary: new Set(), supplemental: new Set() };
+      readStructuredSettlement(item, truth);
+      if (truth.primary.size === 0 && truth.supplemental.size === 0) continue;
+      const basicInfo =
+        item.basicInfo && typeof item.basicInfo === 'object'
+          ? (item.basicInfo as Record<string, unknown>)
+          : null;
+      const itemJobId = Number(item.jobId ?? basicInfo?.jobId);
+      entries.push({
+        names,
+        truth,
+        isFocus: callIsFocus || (focusJobId !== undefined && itemJobId === focusJobId),
+      });
+    }
+  }
+  return entries;
+}
+
+function mergeGroundTruths(truths: SettlementGroundTruth[]): SettlementGroundTruth {
+  const merged: SettlementGroundTruth = { primary: new Set(), supplemental: new Set() };
+  for (const item of truths) {
+    for (const cycle of item.primary) merged.primary.add(cycle);
+    for (const cycle of item.supplemental) merged.supplemental.add(cycle);
+  }
+  return merged;
+}
+
+function resolveSettlementScope(toolCalls: AgentToolCall[], focusJobId: number | undefined) {
   const validCalls = toolCalls.filter(
     (call) =>
       call.toolName === 'duliday_job_list' &&
@@ -91,15 +174,13 @@ function readSettlementGroundTruth(
       callTargetsJob(call, focusJobId),
   );
   if (validCalls.length === 0) return null;
-  if (focusJobId !== undefined) {
-    const focusCalls = validCalls.filter((call) => isFocusJobCall(call, focusJobId));
-    const focusTruth = focusCalls.length > 0 ? collectSettlementTruth(focusCalls) : null;
-    const singularFocusRef =
-      /(?:这家|这个岗|该店|该岗)/u.test(replyText) &&
-      !/(?:另一家|另一个|其他|其它|第[2二]|两家|多家)/u.test(replyText);
-    if (focusTruth && singularFocusRef) return focusTruth;
-  }
-  return collectSettlementTruth(validCalls);
+  const allTruth = collectSettlementTruth(validCalls);
+  if (!allTruth) return null;
+  const focusCalls =
+    focusJobId !== undefined ? validCalls.filter((call) => isFocusJobCall(call, focusJobId)) : [];
+  const focusTruth = focusCalls.length > 0 ? collectSettlementTruth(focusCalls) : null;
+  const namedEntries = collectNamedJobSettlements(validCalls, focusJobId);
+  return { allTruth, focusTruth, namedEntries };
 }
 
 function splitClaimSentences(text: string): string[] {
@@ -165,33 +246,76 @@ function sentenceAssertsCycle(rawSentence: string, cycle: SettlementCycle): bool
   ).test(sentence);
 }
 
+function resolveBoundTruth(
+  clause: string,
+  sentence: string,
+  assertedCycleCount: number,
+  scope: NonNullable<ReturnType<typeof resolveSettlementScope>>,
+): SettlementGroundTruth {
+  const matchedInClause = scope.namedEntries.filter((entry) =>
+    entry.names.some((name) => clause.includes(name)),
+  );
+  if (matchedInClause.length > 0) {
+    return mergeGroundTruths(matchedInClause.map((entry) => entry.truth));
+  }
+  const matchedInSentence = scope.namedEntries.filter((entry) =>
+    entry.names.some((name) => sentence.includes(name)),
+  );
+  if (matchedInSentence.length === 1) {
+    return matchedInSentence[0].truth;
+  }
+  if (
+    scope.focusTruth &&
+    assertedCycleCount <= 1 &&
+    !/(?:另一家|另一个|其他|其它|第[2二]|两家|多家)/u.test(sentence)
+  ) {
+    return scope.focusTruth;
+  }
+  return scope.allTruth;
+}
+
 /** 正式工资结算为主口径；培训/阶梯月补只有在回复写清范围时才能作为“月结”依据。 */
 export function detectSettlementCycleMismatch(
   replyText: string,
   toolCalls: AgentToolCall[],
   focusJobId?: number,
 ): RuleContradiction | null {
-  const truth = readSettlementGroundTruth(toolCalls, focusJobId, replyText);
-  if (!truth) return null;
+  const scope = resolveSettlementScope(toolCalls, focusJobId);
+  if (!scope) return null;
+
+  const sentences = splitClaimSentences(replyText);
+  const assertedCycles = new Set<SettlementCycle>();
+  for (const { cycle } of CYCLE_PATTERNS) {
+    if (sentences.some((sentence) => sentenceAssertsCycle(sentence, cycle))) {
+      assertedCycles.add(cycle);
+    }
+  }
 
   for (const { cycle } of CYCLE_PATTERNS) {
-    const claims = splitClaimSentences(replyText).filter((sentence) =>
-      sentenceAssertsCycle(sentence, cycle),
-    );
+    if (!assertedCycles.has(cycle)) continue;
+    const claims = sentences.filter((sentence) => sentenceAssertsCycle(sentence, cycle));
     for (const sentence of claims) {
-      if (truth.primary.has(cycle)) continue;
-      // 句子已把结算周期限定在阶梯/差价/培训等补充项上时一律豁免，不再要求
-      // truth.supplemental 也收录该周期。本规则的risk goal 是"补充结算不能改写成整份
-      // 工资的结算周期"——已显式限定范围的句子按定义没有犯这个错。
-      // 岗位数据未必编码培训/阶梯方案，因此不要求 supplemental 也命中同一周期；
-      // 否则「基础日结、阶梯差价月结」这类明确分开结算范围的正确写法会被误拦。
-      if (SUPPLEMENTAL_CONTEXT_PATTERN.test(sentence)) continue;
-      return createOutputRuleFinding(
-        'settlement_cycle_mismatch',
-        `回复声称“${cycle}”，但本轮岗位正式工资结算口径是“${[...truth.primary].join(
-          '/',
-        )}”；培训/阶梯等补充结算不能改写成整份工资的结算周期`,
-      );
+      const clauses = sentence
+        .split(/[，,；;]+/u)
+        .map((part) => part.trim())
+        .filter((part) => part.length > 0 && sentenceAssertsCycle(part, cycle));
+      const targets = clauses.length > 0 ? clauses : [sentence];
+      for (const clause of targets) {
+        const truth = resolveBoundTruth(clause, sentence, assertedCycles.size, scope);
+        if (truth.primary.has(cycle)) continue;
+        // 句子已把结算周期限定在阶梯/差价/培训等补充项上时一律豁免，不再要求
+        // truth.supplemental 也收录该周期。本规则的risk goal 是"补充结算不能改写成整份
+        // 工资的结算周期"——已显式限定范围的句子按定义没有犯这个错。
+        // 岗位数据未必编码培训/阶梯方案，因此不要求 supplemental 也命中同一周期；
+        // 否则「基础日结、阶梯差价月结」这类明确分开结算范围的正确写法会被误拦。
+        if (SUPPLEMENTAL_CONTEXT_PATTERN.test(sentence)) continue;
+        return createOutputRuleFinding(
+          'settlement_cycle_mismatch',
+          `回复声称“${cycle}”，但本轮岗位正式工资结算口径是“${[...truth.primary].join(
+            '/',
+          )}”；培训/阶梯等补充结算不能改写成整份工资的结算周期`,
+        );
+      }
     }
   }
   return null;

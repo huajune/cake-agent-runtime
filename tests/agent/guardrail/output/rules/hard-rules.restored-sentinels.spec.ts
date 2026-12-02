@@ -43,6 +43,35 @@ describe('HardRulesService restored sentinels', () => {
       expect(detectSettlementCycleMismatch('这家月结。', [focus, search], 88)?.ruleId).toBe(
         'settlement_cycle_mismatch',
       );
+      const namedSearch = {
+        toolName: 'duliday_job_list',
+        args: {},
+        result: {
+          resultCount: 2,
+          rawData: {
+            result: [
+              { jobId: 88, storeName: '甲店', salaryPeriod: '日结' },
+              { jobId: 89, storeName: '乙店', salaryPeriod: '月结' },
+            ],
+          },
+        },
+      };
+      const namedFocus = {
+        toolName: 'duliday_job_list',
+        args: { jobIdList: [88] },
+        result: { rawData: { jobId: 88, storeName: '甲店', salaryPeriod: '日结' } },
+      };
+      expect(
+        detectSettlementCycleMismatch('甲店是月结。', [namedFocus, namedSearch], 88)?.ruleId,
+      ).toBe('settlement_cycle_mismatch');
+      expect(
+        detectSettlementCycleMismatch('甲店月结，乙店日结。', [namedFocus, namedSearch], 88)
+          ?.ruleId,
+      ).toBe('settlement_cycle_mismatch');
+      expect(
+        detectSettlementCycleMismatch('甲店日结，乙店月结。', [namedFocus, namedSearch], 88),
+      ).toBeNull();
+      expect(detectSettlementCycleMismatch('乙店月结。', [namedFocus, namedSearch], 88)).toBeNull();
     });
 
     it('非点名查岗只返回一个新岗位时，也按工具给出的结算核对', () => {
