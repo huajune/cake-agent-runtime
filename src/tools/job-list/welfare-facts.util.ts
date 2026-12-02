@@ -25,6 +25,8 @@
 import { type WelfareKind } from '@shared-types/welfare.types';
 export { WELFARE_KINDS, type WelfareKind } from '@shared-types/welfare.types';
 
+const TRAINING_WORD = /\btraining\b/giu;
+
 /** 培训包费用的字段可跨行或带编号，明确自付、收费或扣款时保留原文。 */
 export function formatTrainingPackageMemo(memo: unknown): string {
   if (typeof memo !== 'string') return '';
@@ -37,12 +39,15 @@ export function formatTrainingPackageMemo(memo: unknown): string {
       return field;
     }
     const feeIndex = field.indexOf('服务费');
-    const prefix = feeIndex < 0 ? field : field.slice(0, feeIndex);
-    if (prefix.includes('培训包') || /\btraining\b/iu.test(prefix)) inTrainingPackage = true;
+    const prefix = (feeIndex < 0 ? field : field.slice(0, feeIndex)).replace(
+      TRAINING_WORD,
+      '培训包',
+    );
+    if (prefix.includes('培训包')) inTrainingPackage = true;
     if (!inTrainingPackage || feeIndex < 0) return field;
 
     const label = prefix.normalize('NFKC').replace(/[\s:()[\]【】\d.、一二三四五六七八九十]/gu, '');
-    if (label && !label.endsWith('培训包')) return field;
+    if (label && !label.endsWith('培训包') && !label.endsWith('培训包说明')) return field;
     inTrainingPackage = false;
     // 分行的「服务费：」与金额或收费条件属于同一字段。
     const nextLine =
@@ -58,7 +63,7 @@ export function formatTrainingPackageMemo(memo: unknown): string {
     hasTrainingFee = true;
     return field.replace('服务费', '完成培训后公司发给你的补贴') + '（不用交费）';
   });
-  return hasTrainingFee ? rendered.join('').replace(/\btraining\b/giu, '培训') : memo;
+  return hasTrainingFee ? rendered.join('').replace(TRAINING_WORD, '培训') : memo;
 }
 
 export interface WelfareFacts {
