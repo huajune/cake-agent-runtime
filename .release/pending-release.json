@@ -242,6 +242,43 @@
         "推送前执行完整 `pnpm run ci:check`（构建 + 全量单测）。"
       ],
       "level": "patch"
+    },
+    {
+      "number": "1628",
+      "url": "https://github.com/huajune/cake-agent-runtime/pull/1628",
+      "title": "门店统筹轮班匹配、昵称品牌隔离与 geo 唯一真相源门店查询（WP3/WP5）",
+      "author": "huajune",
+      "mergedAt": "2026-12-02",
+      "opsNotes": [
+        "**排班匹配、品牌防误判与门店查询** ✅ 已修复",
+        "- 区分「自主选班」与「服从门店早中晚统筹排班」，避免把只能做单一时段的候选人错推给全天轮班门店；同时统一每周与每月最低出勤天数口径，不再把岗位最低出勤要求答反。",
+        "- 候选人微信昵称或自我介绍里碰巧带品牌词（如「可可」「得闲饮茶佛山」）时，不再误判成求职品牌；候选人发送招聘海报/截图时，即使名称未命中品牌目录也可按岗位名继续补查。",
+        "- 门店定位与门店查岗统一按已锚定城市核对，不再把「南京路店」这类路名门店的前缀误判成南京而覆盖上海。"
+      ],
+      "businessUpdates": [
+        "保留截图补查归属城市并支持完整工作日排他证据"
+      ],
+      "summary": [
+        "门店统筹轮班匹配、昵称品牌隔离与 geo 唯一真相源门店查询（WP3/WP5）",
+        "保留截图补查归属城市并支持完整工作日排他证据",
+        "单句多城或独立提及目标城时不强制按首命中覆盖城市"
+      ],
+      "features": [
+        "保留截图补查归属城市并支持完整工作日排他证据"
+      ],
+      "fixes": [],
+      "optimizations": [],
+      "ops": [
+        "门店统筹轮班匹配、昵称品牌隔离与 geo 唯一真相源门店查询（WP3/WP5）",
+        "单句多城或独立提及目标城时不强制按首命中覆盖城市"
+      ],
+      "config": [],
+      "envFiles": [],
+      "verification": [
+        "`pnpm run business-rules:validate`（55 条规则）、`pnpm run lint:check`、`pnpm run typecheck` 及 13 套关联单测（903 项）全部通过。",
+        "推送前执行完整 `pnpm run ci:check`（构建 + 全量单测）。"
+      ],
+      "level": "patch"
     }
   ],
   "lastRelease": {
@@ -408,5 +445,5 @@
       }
     ]
   },
-  "lastAnalyzedSha": "e15b96c10b2f69b8df783dad0696058a305268c4"
+  "lastAnalyzedSha": "1098bccebd4430fe056187a24602ffaa6255d9be"
 }
