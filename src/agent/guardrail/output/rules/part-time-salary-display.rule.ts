@@ -43,6 +43,25 @@ function resolveBoundJobs(
   return focus ? [focus] : [];
 }
 
+function monthlyPayStatements(clause: string): ReturnType<typeof extractQuantifiedJobFacts> {
+  if (
+    (clause.endsWith('？') || clause.endsWith('?')) &&
+    /(?:你|您)(?:问|说|要|想|找|期望|指|提到)/u.test(clause)
+  )
+    return [];
+  const benefits = ['全勤奖', '房补', '餐补', '补贴', '奖金'];
+  return extractQuantifiedJobFacts(clause).filter((fact) => {
+    if (!isMonthlySalaryFact(fact.normalized)) return false;
+    const before = clause.slice(0, fact.index).trimEnd();
+    const label = before.replace(/(?:[:：]|为|是|每月)\s*$/u, '').trimEnd();
+    const suffix = clause.slice(fact.index + fact.raw.length).trimStart();
+    return (
+      !benefits.some((item) => label.endsWith(item) || suffix.startsWith(item)) &&
+      !['不是', '没有固定', '并非', '没有', '不按'].some((prefix) => before.endsWith(prefix))
+    );
+  });
+}
+
 /**
  * observe 哨兵：回复绑定的兼职岗按月薪金额介绍，而该岗标准展示口径是时薪
  * （PR #1322 兼职先取基础时薪；2026-10-14 用户裁定：兼职岗即使候选人问月收入也只按时薪与阶梯说明）。
@@ -55,9 +74,7 @@ export function detectPartTimeSalaryDisplayMismatch(
   text: string,
   context: PartTimeSalaryDisplayContext = {},
 ): RuleContradiction | null {
-  const monthlyFacts = extractQuantifiedJobFacts(text).filter((fact) =>
-    isMonthlySalaryFact(fact.normalized),
-  );
+  const monthlyFacts = text.split(/(?<=[，,。；;！？!?\n])/u).flatMap(monthlyPayStatements);
   if (monthlyFacts.length === 0) return null;
 
   const boundJobs = resolveBoundJobs(text, context);

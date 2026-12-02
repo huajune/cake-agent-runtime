@@ -1,6 +1,10 @@
 import { formatLocalDate } from '@infra/utils/date.util';
 import { asArray, asRecord, type UnknownRecord } from '@infra/utils/object.util';
-import { parseInterviewMethod, type InterviewMethod } from '@sponge/interview-method';
+import {
+  parseInterviewMethod,
+  requiresStoreVisit,
+  type InterviewMethod,
+} from '@sponge/interview-method';
 import { JobDetail } from '@sponge/sponge.types';
 
 export interface InterviewWindow {
@@ -790,7 +794,7 @@ export function isResumeReviewFirstInterview(address: string | null | undefined)
 
 /**
  * 岗位是否属于"等通知"语义——候选人此刻无需、也无法对齐具体面试时间：
- * - 岗位未配置任何面试时段（interviewWindows 为空，常见于电话面试流程）；或
+ * - 面试方式未要求到店且岗位未配置面试时段（常见于电话面试流程）；或
  * - 岗位配了时段但流程是"先审简历、通过后由面试官另行通知"（isResumeReviewFirstInterview）。
  *
  * 收敛到这一处，确保 precheck（决定 nextAction/是否收"面试时间"）与 booking（决定
@@ -799,7 +803,8 @@ export function isResumeReviewFirstInterview(address: string | null | undefined)
  */
 export function isWaitNoticeInterview(analysis: JobPolicyAnalysis): boolean {
   return (
-    analysis.interviewWindows.length === 0 ||
+    (analysis.interviewWindows.length === 0 &&
+      !requiresStoreVisit(analysis.interviewMeta.method)) ||
     isResumeReviewFirstInterview(analysis.interviewMeta.address)
   );
 }

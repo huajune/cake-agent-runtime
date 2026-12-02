@@ -68,6 +68,31 @@ function run(text: string, overrides: Partial<Parameters<typeof runCollectionCor
 }
 
 describe('deriveCollectionAction · nextAction 唯一派生点', () => {
+  it('本人更正办证意愿只产生一次独立重开审计，重试同一新值不再重开', () => {
+    const rejected = '没有健康证，不接受办理';
+    const accepted = '没有健康证，可以办';
+    const first = run(rejected, {
+      fieldValueProposals: [
+        {
+          labelTitle: HEALTH.labelTitle,
+          value: HEALTH.rejectedOptions[0].optionLabel,
+          quote: rejected,
+        },
+      ],
+    });
+    expect(first.verdict).toBe('disqualified');
+    const correction = {
+      labelTitle: HEALTH.labelTitle,
+      value: HEALTH.acceptedOptions[1].optionLabel,
+      quote: accepted,
+      operation: 'correct' as const,
+    };
+    const second = run(accepted, { form: first.form, fieldValueProposals: [correction] });
+    expect(second.audits.filter((a) => a.kind === 'slot_reopened_by_candidate')).toHaveLength(1);
+    expect(second.form.slots[HEALTH.labelId].value?.optionCodes).toEqual(['2']);
+    const retry = run(accepted, { form: second.form, fieldValueProposals: [correction] });
+    expect(retry.audits.filter((a) => a.kind === 'slot_reopened_by_candidate')).toHaveLength(0);
+  });
   it('五个 verdict 各自对应一个 Agent 动作，语义与既有契约同名', () => {
     expect(deriveCollectionAction('collecting')).toBe('collect_fields');
     expect(deriveCollectionAction('ready')).toBe('ready_to_book');
@@ -90,6 +115,40 @@ describe('runCollectionCore · 先写后问', () => {
     expect(result.template.missingFields).toEqual(['姓名', '有无本地健康证']);
     expect(result.askableFields).toEqual(['姓名', '有无本地健康证']);
     expect(result.action).toBe('collect_fields');
+  });
+
+  it('多行回填中一个意愿问题不能被代填为拒绝，也不丢失其他行已确认的信息', () => {
+    const work: ContractFieldDef = {
+      labelId: 110,
+      labelTitle: '工作内容接受度',
+      fieldType: 'SINGLE_OPTION',
+      required: true,
+      acceptedOptions: [{ optionCode: 'Y', optionLabel: '能接受' }],
+      rejectedOptions: [{ optionCode: 'N', optionLabel: '不能接受' }],
+    };
+    const contract = [AGE, HEALTH, work];
+    const text = '年龄：26岁\n有无本地健康证：没有健康证，可以办\n工作内容接受度：能接受？';
+    const result = run(text, {
+      form: createForm({ jobId: 528962, contract }),
+      contract,
+      fieldValueProposals: [
+        { labelTitle: AGE.labelTitle, value: '26', quote: '年龄：26岁' },
+        {
+          labelTitle: HEALTH.labelTitle,
+          value: HEALTH.acceptedOptions[1].optionLabel,
+          quote: '没有健康证，可以办',
+        },
+        {
+          labelTitle: work.labelTitle,
+          value: work.rejectedOptions[0].optionLabel,
+          quote: '能接受？',
+        },
+      ],
+    });
+    expect(result.form.slots[AGE.labelId].state).toBe('filled');
+    expect(result.form.slots[HEALTH.labelId].state).toBe('filled');
+    expect(result.form.slots[work.labelId].state).toBe('empty');
+    expect(result.askableFields).toEqual([work.labelTitle]);
   });
 
   it('模板一次性列全部字段——分批发清单是明令禁止的漏斗式收资', () => {

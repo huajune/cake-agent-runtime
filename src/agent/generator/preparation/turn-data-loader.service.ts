@@ -17,6 +17,7 @@ import { GeocodingService } from '@infra/geocoding/geocoding.service';
 import { normalizeCityName as normalizeCity } from '@resolution/geo';
 import { parseLocationShareCoordinates } from '@resolution/signal/markers';
 import { produceTurnHints } from '@resolution/turn-hints/producers/rule-track';
+import { projectTurnHints } from '@resolution/turn-hints/reducer';
 import { buildVisualSheetIndex } from '@resolution/signal/self-report';
 import type { FinalizedVisualFactSheet } from '@resolution/signal/visual';
 import { unwrapSessionFacts } from '@memory/short-term/short-term.types';
@@ -70,6 +71,8 @@ export interface TurnSourceSnapshot {
   booking: BookingPromptSnapshot;
   realtimeGroups: RealtimeGroupStatus[];
   groupInventory: GroupInventoryPromptView | undefined;
+  /** 加载成功的本轮群库中有空位的城市。缺省为资源未知。 */
+  availableGroupCities?: ReadonlySet<string>;
   accountIdentity: { nickname: string | null; gender: string | null };
   strategyConfig: StrategyConfigRecord;
   visualSheetsByContent: ReadonlyMap<string, FinalizedVisualFactSheet> | undefined;
@@ -207,7 +210,15 @@ export class TurnDataLoaderService {
         memory,
         booking,
         realtimeGroups,
-        groupInventory: buildGroupInventoryView(memory, groups, this.groupMemberLimit),
+        groupInventory: buildGroupInventoryView(memory, groups, this.groupMemberLimit, geo?.city),
+        availableGroupCities:
+          groups &&
+          new Set(
+            groups
+              .filter((group) => hasGroupCapacity(group, this.groupMemberLimit))
+              .map((group) => normalizeCity(group.city))
+              .filter((city): city is string => Boolean(city)),
+          ),
         accountIdentity,
         strategyConfig,
         visualSheetsByContent: visualSheets,
@@ -459,15 +470,25 @@ function buildEnrichmentIdentity(params: GeneratorInvokeParams): CandidateIdenti
   };
 }
 
-/** 高置信城市门与旧实现一致；groups=undefined 表示源失败，此时不渲染空库存结论。 */
+function hasGroupCapacity(group: GroupContext, memberLimit: number): boolean {
+  return (
+    Boolean(group.imRoomId) && (group.memberCount === undefined || group.memberCount < memberLimit)
+  );
+}
+
+/** 本轮确权城市优先于旧会话城市；资源读取失败时保留未知。 */
 export function buildGroupInventoryView(
   memory: TurnStartMemory,
   groups: GroupContext[] | undefined,
   groupMemberLimit: number,
+  geoCity?: string,
 ): GroupInventoryPromptView | undefined {
-  const city = unwrapSessionFacts(memory.shortTerm.sessionState?.facts ?? null, {
-    minConfidence: 'high',
-  })?.preferences.city?.value?.trim();
+  const city =
+    geoCity?.trim() ||
+    projectTurnHints(memory.turnHints, { minConfidence: 'high' })?.preferences.city?.value ||
+    unwrapSessionFacts(memory.shortTerm.sessionState?.facts ?? null, {
+      minConfidence: 'high',
+    })?.preferences.city?.value?.trim();
   if (!city || !groups) return undefined;
 
   const normalizedTargetCity = normalizeCity(city);
@@ -477,7 +498,7 @@ export function buildGroupInventoryView(
     const industry = group.industry ?? '未分类';
     const entry = byIndustry.get(industry) ?? { groupCount: 0, availableCount: 0 };
     entry.groupCount += 1;
-    if (group.memberCount === undefined || group.memberCount < groupMemberLimit) {
+    if (hasGroupCapacity(group, groupMemberLimit)) {
       entry.availableCount += 1;
     }
     byIndustry.set(industry, entry);

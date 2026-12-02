@@ -1,3 +1,5 @@
+export { selectedInterviewPeriodConflicts } from '@resolution/collection/interview-period';
+
 /**
  * 候选人只是在询问某个面试时段是否仍可约，而没有明确要求提交改约。
  *

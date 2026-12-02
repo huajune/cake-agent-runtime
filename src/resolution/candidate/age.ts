@@ -1,12 +1,14 @@
 import type { CandidateParseResult } from './types';
+import { normalizeNumericText } from './numeric-text';
 
 export function parseAge(text: string): CandidateParseResult<number> | null {
-  const candidateText = text
+  const mask = (value: string) => ' '.repeat(value.length);
+  const candidateText = normalizeNumericText(text)
     .replace(
       /(?:岗位)?(?:年龄)?(?:要求|需要|限|须)[^，。！？；;\n\r]*?\d{2}\s*(?:[-~至到]\s*\d{2})?\s*(?:周?岁|岁以上|岁以下|以上|以下)?/gu,
-      '',
+      mask,
     )
-    .replace(/\d{2}\s*[-~至到]\s*\d{2}\s*(?:周?岁|岁)?/gu, '');
+    .replace(/\d{2}\s*[-~至到]\s*\d{2}\s*(?:周?岁|岁)?/gu, mask);
   // 结构化分支对已剥要求语境的 candidateText 匹配（PR #1000 评审 P1-13）：直接对
   // 原文匹配时，任意空白锚定会把「岗位要求 年龄22以上可做吗」的要求文本当表单回填
   // （vkikct39 族）；先 scrub 再匹配，内联表单「性别男 年龄28」仍可召回。
@@ -17,15 +19,16 @@ export function parseAge(text: string): CandidateParseResult<number> | null {
   const currentAge = /今年\s*(\d{2})/u.exec(candidateText);
   const match = structured ?? ageWithUnit ?? currentAge;
   const raw = match?.[1];
-  if (!raw) return null;
+  if (!raw || !match) return null;
   const age = Number(raw);
+  const start = match.index + match[0].length - match[0].trimStart().length;
   return Number.isInteger(age) && age >= 14 && age <= 70
-    ? { value: age, excerpt: match[0].trim() }
+    ? { value: age, excerpt: text.slice(start, match.index + match[0].length).trim() }
     : null;
 }
 
 export function isPlausibleAgeValue(value: unknown): boolean {
-  const age = Number(String(value ?? '').replace(/岁$/u, ''));
+  const age = Number(normalizeNumericText(String(value ?? '')).replace(/岁$/u, ''));
   return Number.isInteger(age) && age >= 14 && age <= 70;
 }
 

@@ -46,15 +46,17 @@
 
 ## ID-04 不补造候选人资料
 
-未提供的字段留空或追问，不能把岗位年龄范围、默认值或他人信息写成候选人资料。
+未提供的字段留空或追问，不能把岗位年龄范围、默认值或他人信息写成候选人资料。候选人分条补充社会身份时，紧邻的本人回答一并用于本岗预检，已答字段直接提交并继续收集缺项。
 
 - 状态：现行基线
-- 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
+- 来源：`docs/prompt-rule-ledger.md`；2026-12-01 WP6（`9fqs5ikr`）；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/generator/context/sections/procedural/rules/id.md#ID-04`
 - 落点：`src/tools/collection/collection-form.service.ts#CollectionFormService`
+- 落点：`src/resolution/collection/form-writes.ts#applyFieldValueProposal`
 - 落点：`src/resolution/candidate/identity-attribution.ts#evaluateBookingNameGate`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/collection/collection-form.service.spec.ts`
+- 验证：`tests/resolution/collection/form-writes.spec.ts`
 - 验证：`tests/resolution/candidate/identity-attribution.spec.ts`
 - 落点：`src/agent/guardrail/tool/tool-guardrail.catalog.ts#TOOL_GATE.BOOKING_NAME_AUTHORITY`
 - 验证：`tests/agent/guardrail/catalog.spec.ts`
@@ -78,15 +80,20 @@
 
 已知身份、年龄或性别不符时不推荐或收资；身份未知时先确认身份再发其余资料。年龄边界依预检结论处理，内部筛选数值不对外披露。
 
+候选人本轮主动明确改变办健康证或接受岗位工作条件的意愿时，允许按其新原话重新预检并重开该项筛选；客观硬条件（年龄、性别、学历、学生身份等）和内部敏感条件筛退后仍沿用本岗终态结论，且严禁引导候选人改答。
+
 - 状态：现行基线
-- 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
+- 来源：`docs/prompt-rule-ledger.md`；2026-12-01 WP6（`gpfb0ri5`、`9e2w2xqz`）；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/generator/context/sections/procedural/rules/id.md#ID-06`
 - 落点：`src/tools/collection/collection-form.service.ts#CollectionFormService`
+- 落点：`src/resolution/collection/form-writes.ts#applyFieldValueProposal`
 - 落点：`src/tools/duliday-interview-precheck.tool.ts#buildInterviewPrecheckTool`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#student_acceptance_contradiction`
 - 落点：`src/agent/guardrail/output/rules/student-acceptance.rule.ts#detectStudentAcceptanceContradiction`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/collection/collection-form.service.spec.ts`
+- 验证：`tests/resolution/collection/form-writes.spec.ts`
+- 验证：`tests/tools/tool/duliday-interview-precheck.tool.spec.ts`
 - 验证：`tests/tools/tool/duliday-interview-precheck.age-boundary.spec.ts`
 - 验证：`tests/agent/guardrail/output/rules/student-acceptance.rule.spec.ts`
 
@@ -104,15 +111,17 @@
 
 ## ID-08 敏感筛选与拒绝终态
 
-内部敏感条件不主动询问或披露；正式筛选拒绝后当前岗位保持终态，参数或证据错误可补正。现存中性拒绝与状态证据冲突见本主题未决项。
+内部敏感条件不主动询问或披露；内部敏感条件及客观硬门槛正式筛选拒绝后当前岗位保持终态，参数或证据错误可补正。仅当被拒项属于办健康证或接受岗位工作条件等本人意愿类字段，且候选人本轮主动明确改变意愿时，可按 ID-06 重新预检（不引导改答，且不放开敏感或客观条件筛退）。现存中性拒绝与状态证据冲突见本主题未决项。
 
 公开工期、班次要求归可明说属性族；契约显式 RESTRICTED 和敏感红线仍优先于公开字段分类，未知字段继续保守处理。
 
 - 状态：现行基线
-- 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
+- 来源：`docs/prompt-rule-ledger.md`；2026-12-01 WP6（`gpfb0ri5`、`9e2w2xqz`）；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/generator/context/sections/procedural/rules/id.md#ID-08`
+- 落点：`src/resolution/collection/form-writes.ts#applyFieldValueProposal`
 - 落点：`src/resolution/collection/disclosure-policy.ts#disclosureLevelOf`
 - 验证：`tests/tools/collection/collection-template.renderer.spec.ts`
+- 验证：`tests/resolution/collection/form-writes.spec.ts`
 - 验证：`tests/tools/tool/duliday-interview-precheck.tool.spec.ts`
 - 落点：`src/tools/collection/collection-form.service.ts#CollectionFormService`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#discriminatory_screening_leak`
@@ -146,6 +155,8 @@
 - 学生身份改口是否永久锁定，历史积压仍有收紧诉求；当前按本人陈述与既有核实流程执行，不自动升级为锁定。
 
 ## 变更记录
+
+- 2026-12-02：同步 WP6 收资与筛退口径到 ID-04、ID-06、ID-08——明确分条补充社会身份的合并预检，以及仅限候选人本轮主动改变办健康证或岗位工作条件意愿时的重开边界（客观与敏感筛退仍保持终态且禁止引导改答）。
 
 - 2026-12-01 WP4 按 `eswsfqxn` 修订 ID-01 首轮位置问法。
 

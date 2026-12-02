@@ -170,7 +170,11 @@ export class OutputGuardrailService {
     userId: string | undefined,
     sessionId: string | undefined,
     turnFacts: Pick<TurnFactsSnapshot, 'turnHints' | 'laborFormIntent'> | undefined,
-  ): Promise<{ jobs: RecommendedJobSummary[]; studentAcceptance?: StudentAcceptanceEvidence }> {
+  ): Promise<{
+    jobs: RecommendedJobSummary[];
+    studentAcceptance?: StudentAcceptanceEvidence;
+    previousJobQuerySignature?: string;
+  }> {
     if (!this.sessionFacts || !corpId || !userId || !sessionId) return { jobs: [] };
     try {
       const state = await this.sessionFacts.getSessionState(corpId, userId, sessionId);
@@ -187,6 +191,7 @@ export class OutputGuardrailService {
       const visibleJobs = (jobs: readonly RecommendedJobSummary[]) =>
         selectVisibleSessionJobs(jobs, activeLaborForm, laborFormIntent);
       return {
+        previousJobQuerySignature: state.lastJobListQuery?.signature,
         jobs: [
           ...(state.presentedJobs ?? []),
           ...(state.lastCandidatePool ?? []),
@@ -285,7 +290,7 @@ export class OutputGuardrailService {
         this.readAdditionalCandidateBooking(input),
       ]);
     const sessionJobs = sessionJobEvidence.jobs;
-    const sessionJobFactTexts = formatJobFactProvenanceTexts(sessionJobs);
+    const sessionJobFactTexts = formatJobFactProvenanceTexts(sessionJobs, reply);
     const pruned = OutboundReplySanitizer.pruneRepeatedSegments(
       reply,
       recent.assistantTexts,
@@ -308,6 +313,7 @@ export class OutputGuardrailService {
       priorAssistantTexts: recent.agentAssistantTexts,
       humanRecruiterTexts: recent.humanRecruiterTexts,
       sessionJobFactTexts,
+      previousJobQuerySignature: sessionJobEvidence.previousJobQuerySignature,
       sessionJobs,
       turnJobs: this.readTurnJobs(input.turnLedger),
       studentAcceptance: sessionJobEvidence.studentAcceptance,

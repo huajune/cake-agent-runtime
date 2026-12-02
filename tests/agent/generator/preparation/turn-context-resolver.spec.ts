@@ -2,6 +2,7 @@ import type { TurnSourceSnapshot } from '@agent/generator/preparation/turn-data-
 import type { BrandItem } from '@sponge/sponge.types';
 import type { CorpusBlock } from '@shared-types/corpus.types';
 import type { RecommendedJobSummary } from '@resolution/job/types';
+import { bookingBrandMismatch } from '@tools/booking/booking-guards.util';
 import { finalizeVisualFactSheet } from '@resolution/signal/visual';
 import { cityFixture, sessionFactsOf } from '../../../helpers/session-facts.fixture';
 import { testTurnHint, testTurnHints } from '../../../helpers/turn-hints.fixture';
@@ -64,6 +65,44 @@ function buildResolverInput(paramsOverride: Record<string, unknown> = {}) {
 }
 
 describe('resolveTurnContext', () => {
+  it.each([
+    ['我要报奥乐齐', '奥乐齐'],
+    ['不要KFC，要奥乐齐', '奥乐齐'],
+    ['我不做奥乐齐', undefined],
+    ['不干奥乐齐', undefined],
+    ['不报奥乐齐', undefined],
+    ['我不是学生，要奥乐齐', '奥乐齐'],
+    ['姓名：王丽，另外肯德基薪资多少？', undefined],
+    ['奥乐齐和肯德基都想看看', undefined],
+    ['[引用 小陈：奥乐齐] 帮我登记', undefined],
+    ['换成肯德基', '肯德基'],
+    ['我以前在肯德基工作过', undefined],
+  ])('只投影候选人本轮唯一的意向品牌 %s', (text, expected) => {
+    const input = buildResolverInput();
+    (input.sources as TurnSourceSnapshot).brandCatalog = [
+      { name: '奥乐齐', aliases: [] },
+      { name: '肯德基', aliases: ['KFC'] },
+    ];
+    input.normalizedInput.currentTurnTexts = [text!];
+    expect(resolveTurnContext(input).toolModel.turnInput.currentCandidateBrand).toEqual(
+      expected ? { canonicalName: expected, brandId: null } : undefined,
+    );
+  });
+  it.each([
+    ['得闲饮茶佛山', undefined],
+    ['我是得闲饮茶佛山', undefined],
+    ['我就想应聘得闲饮茶', 21],
+    ['我是想看肯德基', 22],
+  ])('当前报名品牌绕开昵称、保留候选人指名的品牌 ID %s', (text, expected) => {
+    const input = buildResolverInput({ contactName: '得闲饮茶佛山' });
+    (input.sources as TurnSourceSnapshot).brandCatalog = [
+      { id: 21, name: '得闲饮茶', aliases: [] },
+      { id: 22, name: '肯德基', aliases: [] },
+    ];
+    input.normalizedInput.currentTurnTexts = [String(text)];
+    const brand = resolveTurnContext(input).toolModel.turnInput.currentCandidateBrand;
+    expect(typeof brand === 'object' ? brand.brandId : undefined).toBe(expected);
+  });
   it('keeps earlier-session preferences and summary out of an opening, and shows them as history on return', () => {
     const input = buildResolverInput();
     const memory = (input.sources as TurnSourceSnapshot).memory;
@@ -104,6 +143,27 @@ describe('resolveTurnContext', () => {
     expect(followup.adjudication.jobIntent?.brands?.value).toEqual(['肯德基']);
     expect(followup.recentSessionSummary?.summary).toContain('曾在南京');
   });
+
+
+  it.each([
+    ['得闲饮茶佛山', 82, '其他品牌', false],
+    ['我是得闲饮茶佛山', 82, '其他品牌', false],
+    ['我就想应聘得闲饮茶', 82, '得闲饮茶', true],
+    ['我就想应聘得闲饮茶', 21, '更新后的展示名', false],
+    ['姓名：王丽，得闲饮茶还招人吗？', 82, '其他品牌', false],
+  ] as const)(
+    '报名品牌从候选人原话经 resolver 到预检守卫：%s / %s',
+    (text, jobBrandId, jobBrandName, blocked) => {
+      const input = buildResolverInput({ contactName: '得闲饮茶佛山' });
+      (input.sources as TurnSourceSnapshot).brandCatalog = [
+        { id: 21, name: '得闲饮茶', aliases: [] },
+      ];
+      input.normalizedInput.currentTurnTexts = [text];
+      const selected = resolveTurnContext(input).toolModel.turnInput.currentCandidateBrand;
+      const job = { basicInfo: { jobId: 1, brandId: jobBrandId, brandName: jobBrandName } };
+      expect(Boolean(bookingBrandMismatch(job, selected))).toBe(blocked);
+    },
+  );
 
   it('按上次会话结束时间隔离滚动窗口，直到本次真实发言得到回应', () => {
     const input = buildResolverInput({ sessionId: 'session' });

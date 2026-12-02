@@ -13,6 +13,35 @@ function failedCall(toolName: string): AgentToolCall {
 }
 
 describe('detectBookingDoneClaimWithoutSubmission', () => {
+  it.each(['资料', '信息', '简历', '表单', '基本信息'])(
+    '登记%s与成功预约可在同一条消息分别核验',
+    (object) => {
+      const received = `${object}已经帮你登记好了，选个面试时间吧。`;
+      expect(
+        detectBookingDoneClaimWithoutSubmission(received, [], { activeBookings: [] }),
+      ).toBeNull();
+      expect(
+        detectBookingDoneClaimWithoutSubmission(received + '预约成功。', [], { activeBookings: [] })
+          ?.action,
+      ).toBe('replan');
+    },
+  );
+  it.each(['资料这边已经帮你登记好了', '你的信息刚才已经帮你登记好了'])(
+    '仅回执材料登记：%s',
+    (reply) => {
+      expect(detectBookingDoneClaimWithoutSubmission(reply, [], { activeBookings: [] })).toBeNull();
+    },
+  );
+
+  it.each(['资料已收到，面试已经帮你登记好了', '你的资料和预约已经帮你登记好了'])(
+    '仍核验面试或预约回执：%s',
+    (reply) => {
+      expect(
+        detectBookingDoneClaimWithoutSubmission(reply, [], { activeBookings: [] })?.action,
+      ).toBe('replan');
+    },
+  );
+
   it('零 booking 调用却宣称"已帮你报好"时命中 observe', () => {
     const hit = detectBookingDoneClaimWithoutSubmission('已帮你报好名啦，明天下午2点到店面试', []);
     expect(hit?.ruleId).toBe('booking_done_claim_without_submission');

@@ -47,7 +47,10 @@ import { extractDialogueTurns, extractUserTexts } from '@resolution/signal/dialo
 import { selectEvidenceDialogueMessages } from '@resolution/signal/corpus';
 import { extractCandidateTextsFromCorpus } from '@resolution/signal/self-report';
 import { HUMAN_AGENT_MESSAGE_MARKER } from '@shared-types/corpus.types';
-import { evaluateGeocodeAddressProvenance } from '@tools/geocode/address-provenance.util';
+import {
+  evaluateGeocodeAddressProvenance,
+  isConfirmedByCandidate,
+} from '@tools/geocode/address-provenance.util';
 
 const logger = new Logger('geocode');
 
@@ -296,7 +299,10 @@ function buildCityIgnoredNotice(ignored: IgnoredCityInput): string {
 /** 明示 city 被忽略的原因；搜索结果不能反过来给被拒绝的城市参数作证。 */
 function withCityIgnoredNotice(result: Record<string, unknown>, ignored: IgnoredCityInput) {
   return {
-    _cityIgnored: buildCityIgnoredNotice(ignored),
+    _cityIgnored:
+      result.resolution === 'unique'
+        ? `传入的 city=「${ignored.requestedCity}」已忽略。本轮以候选人实际确认的城市为准。`
+        : buildCityIgnoredNotice(ignored),
     _cityIgnoredReason: ignored.reason,
     ...result,
   };
@@ -451,6 +457,53 @@ function buildUniqueResult(params: {
 }) {
   const { context, candidate, queryAddress, extra, requireEchoOf, nationwideSearch, ignoredCity } =
     params;
+  const messages = geoDialogueMessages(context);
+  const districtStart = candidate.district
+    ? candidate.formattedAddress.indexOf(candidate.district)
+    : -1;
+  const districtAddress = districtStart >= 0 ? candidate.formattedAddress.slice(districtStart) : '';
+  const normalizedCandidateCity = normalizeCityName(candidate.city);
+  const placeKeys = [
+    candidate.poiName?.trim(),
+    candidate.formattedAddress,
+    districtAddress !== candidate.district ? districtAddress : '',
+  ].filter(
+    (key): key is string => Boolean(key) && normalizeCityName(key) !== normalizedCandidateCity,
+  );
+  const cityQualifiedKeys = placeKeys.filter(
+    (key) => normalizedCandidateCity && key.includes(normalizedCandidateCity),
+  );
+  const placeConfirmed = isConfirmedByCandidate(placeKeys, messages, true);
+  const cityQualifiedPlaceConfirmed = isConfirmedByCandidate(cityQualifiedKeys, messages, true);
+  const cityProof = evaluateCityProvenance(context, candidate.city, true);
+  const cityConfirmed =
+    cityProof.decision === 'allow' && cityProof.matchedBy === 'confirmed_question';
+  const ignoredMatchesCandidate =
+    !ignoredCity || normalizeCityName(ignoredCity.requestedCity) === normalizedCandidateCity;
+  const confirmedPlaceMatchesCity = placeConfirmed && ignoredMatchesCandidate;
+  const confirmedCityQualifiedPlace = cityQualifiedPlaceConfirmed && ignoredMatchesCandidate;
+  const confirmationArgs = {
+    confirmedAddress: candidate.formattedAddress,
+    confirmedCity: candidate.city,
+  };
+  const hasCrossCityConflict = Boolean(
+    (ignoredCity && normalizeCityName(ignoredCity.requestedCity) !== normalizedCandidateCity) ||
+      (normalizedCandidateCity &&
+        collectContextCities(context).length > 0 &&
+        !collectContextCities(context).includes(normalizedCandidateCity)) ||
+      (() => {
+        const sessionCity = normalizeCityName(readArchiveCity(context));
+        return Boolean(
+          sessionCity &&
+            sessionCity !== normalizedCandidateCity &&
+            isRecognizedCityName(sessionCity),
+        );
+      })() ||
+      hasConflictingContactRegion(context.session.contactName, candidate),
+  );
+  const canBypassCityConfirmation = hasCrossCityConflict
+    ? cityConfirmed || confirmedCityQualifiedPlace
+    : cityConfirmed || confirmedPlaceMatchesCity;
   if (ignoredCity || nationwideSearch) {
     const confirmation = resolveNationwideCityConfirmation({
       context,
@@ -459,22 +512,33 @@ function buildUniqueResult(params: {
       ignored: ignoredCity ?? null,
       anchoredByCity: params.anchoredByCity,
     });
-    if (confirmation) return confirmation;
+    if (confirmation && !canBypassCityConfirmation) {
+      return {
+        ...confirmation,
+        ...confirmationArgs,
+        _replyInstruction:
+          confirmation._replyInstruction +
+          '候选人确认解析到的城市后，以 confirmedAddress、confirmedCity 分别作为 address、city 重调 geocode。',
+      };
+    }
   }
   const echoTarget = requireEchoOf ?? queryAddress;
   const mustEcho = requireEchoOf !== undefined || candidate.confidence !== 'high';
-  if (mustEcho && !candidateEchoesQuery(candidate, echoTarget)) {
+  if (mustEcho && !candidateEchoesQuery(candidate, echoTarget) && !confirmedPlaceMatchesCity) {
     return {
       resolution: 'needs_confirmation' as const,
       candidateLabel: candidate.poiName?.trim() || candidate.formattedAddress,
+      ...confirmationArgs,
       _replyInstruction:
         `“${echoTarget}”与解析结果“${candidate.poiName?.trim() || candidate.formattedAddress}”不是逐字同一地点。` +
-        '先把解析到的标准地点回显给候选人确认；确认前禁止采用坐标查岗。候选人确认后再按该标准地点重调 geocode。',
+        '先回显标准地点并询问“你说的是这个地点，对吗？”，把“这个地点”换成候选地点全名。确认前禁止采用坐标查岗。候选人确认后以 confirmedAddress、confirmedCity 分别作为 address、city 重调 geocode。',
       ...(extra ?? {}),
     };
   }
   recordResolvedAnchor(context, candidate, queryAddress, nationwideSearch === true);
-  const conflictNotice = buildSessionCityConflictNotice(context, candidate);
+  const conflictNotice = cityConfirmed
+    ? undefined
+    : buildSessionCityConflictNotice(context, candidate);
   return {
     _cityConfirmed: buildCityDisclosure(candidate, queryAddress),
     ...(conflictNotice ? { _cityConflictNotice: conflictNotice } : {}),
@@ -687,7 +751,18 @@ export function buildGeocodeTool(geocodingService: GeocodingService): ToolBuilde
       }
 
       // 真歧义兜底：未传 city + 命中通用后缀黑名单 → 不打高德，直接让 Agent 反问
-      if (!normalizedCity && hasGenericAmbiguousSuffix(trimmedAddress)) {
+      // 标准地址重调可能带有「吾悦广场」等通名。显式市名只允许发起搜索，落账仍需核对本轮具体地点。
+      const embeddedCity = cityProvenance.ignored
+        ? scanGeoSignalsFromText(trimmedAddress).city
+        : null;
+      const retryWithFullAddress =
+        embeddedCity &&
+        (embeddedCity.evidence === 'explicit_city' ||
+          embeddedCity.evidence === 'municipality_compact') &&
+        isRecognizedCityName(embeddedCity.value) &&
+        normalizeCityName(embeddedCity.value) ===
+          normalizeCityName(cityProvenance.ignored?.requestedCity);
+      if (!normalizedCity && !retryWithFullAddress && hasGenericAmbiguousSuffix(trimmedAddress)) {
         return buildToolError({
           errorType: TOOL_ERROR_TYPES.GEOCODE_AMBIGUOUS_SUFFIX,
           replyInstruction:
@@ -883,12 +958,17 @@ export function buildGeocodeTool(geocodingService: GeocodingService): ToolBuilde
   };
 }
 
+function geoDialogueMessages(context: ToolBuildContext): readonly unknown[] {
+  const corpusBlocks = context.turnInput.corpusBlocks ?? [];
+  return corpusBlocks.length
+    ? selectEvidenceDialogueMessages(corpusBlocks)
+    : (context.turnInput.messages ?? []);
+}
+
 /** 汇总本轮可作为地址出处的外生语料，交给纯函数判定。 */
 function buildAddressProvenance(context: ToolBuildContext, address: string) {
   const corpusBlocks = context.turnInput.corpusBlocks ?? [];
-  const dialogueMessages = corpusBlocks.length
-    ? selectEvidenceDialogueMessages(corpusBlocks)
-    : (context.turnInput.messages ?? []);
+  const dialogueMessages = geoDialogueMessages(context);
   const candidateTexts = corpusBlocks.length
     ? extractCandidateTextsFromCorpus(corpusBlocks)
     : extractUserTexts(context.turnInput.messages ?? []);

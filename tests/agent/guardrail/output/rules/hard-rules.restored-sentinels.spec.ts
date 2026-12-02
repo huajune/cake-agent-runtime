@@ -1,4 +1,6 @@
 import { HardRulesService } from '@agent/guardrail/output/rules/hard-rules.service';
+import { detectSettlementCycleMismatch } from '@agent/guardrail/output/rules/settlement-cycle-mismatch.rule';
+import { detectProactiveInsurancePolicyMention } from '@agent/guardrail/output/rules/insurance-policy-claims.rule';
 import { GUARDRAIL_ACTION } from '@shared-types/guardrail.contract';
 
 /**
@@ -17,6 +19,68 @@ describe('HardRulesService restored sentinels', () => {
   });
 
   describe('settlement cycle scope', () => {
+    it('多岗搜索按当前返回的结算方式对账，单岗详情保持岗位绑定', () => {
+      const search = {
+        toolName: 'duliday_job_list',
+        args: {},
+        result: {
+          resultCount: 2,
+          rawData: { result: [{ salaryPeriod: '日结' }, { salaryPeriod: '月结' }] },
+        },
+      };
+      const focus = {
+        toolName: 'duliday_job_list',
+        args: { jobIdList: [88] },
+        result: { rawData: { salaryPeriod: '日结' } },
+      };
+      expect(detectSettlementCycleMismatch('甲店日结，乙店月结。', [focus, search], 88)).toBeNull();
+      expect(detectSettlementCycleMismatch('乙店周结。', [focus, search], 88)?.ruleId).toBe(
+        'settlement_cycle_mismatch',
+      );
+      expect(detectSettlementCycleMismatch('这家月结。', [focus], 88)?.ruleId).toBe(
+        'settlement_cycle_mismatch',
+      );
+    });
+
+    it('非点名查岗只返回一个新岗位时，也按工具给出的结算核对', () => {
+      const search = {
+        toolName: 'duliday_job_list',
+        args: {},
+        result: { resultCount: 1, rawData: { salaryPeriod: '月结' } },
+      };
+      expect(detectSettlementCycleMismatch('这家月结。', [search], 88)).toBeNull();
+      expect(detectSettlementCycleMismatch('这家日结。', [search], 88)?.ruleId).toBe(
+        'settlement_cycle_mismatch',
+      );
+      expect(
+        detectSettlementCycleMismatch(
+          '这家日结。',
+          [{ ...search, result: { ...search.result, resultCount: 0 } }],
+          88,
+        ),
+      ).toBeNull();
+      expect(
+        detectSettlementCycleMismatch('这家日结。', [{ ...search, args: { jobIdList: [99] } }], 88),
+      ).toBeNull();
+    });
+
+    it('只豁免真实预检模板逐行回显，另行作出的保险承诺仍需观察', () => {
+      const field = '是否有社保：在缴 / 未缴';
+      const call = {
+        toolName: 'duliday_interview_precheck',
+        args: {},
+        result: { success: true, bookingChecklist: { templateText: '请填写\n' + field } },
+      };
+      const detect = (text: string) =>
+        detectProactiveInsurancePolicyMention(text, '怎么报名', [], [call]);
+      expect(detect('请填写\n' + field)).toBeNull();
+      expect(detect(field + '\n这个岗位会给你交五险一金。')?.ruleId).toBe(
+        'proactive_insurance_policy_mention',
+      );
+      expect(detectProactiveInsurancePolicyMention(field, '怎么报名', [], [])?.ruleId).toBe(
+        'proactive_insurance_policy_mention',
+      );
+    });
     const hybridSettlementCall = {
       toolName: 'duliday_job_list',
       args: { jobIdList: [524579] },

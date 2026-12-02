@@ -36,13 +36,16 @@
 候选人坚持另一个城市时停止旧城市流程，确认实际位置后重新查岗，不能当作笔误继续收资。
 全国搜索与已知城市、备注中明确省市冲突时，先求证。一次搜索不能将转写成异地的地名写为新城市。来源为 2026-12-01 WP4，BadCase `dutl5apx`、`zyx5vp51`。
 候选人亲口给出的带城市地址优先于旧会话和联系人备注。省级备注只核对所在省。
+候选人与真人经理或助手已明确同一家门店时按该店继续推进，仅在换店、查附近岗位或位置与当前门店冲突时再核实位置。来源为 2026-12-01 WP2（`qf5lz36d`）。
 
 - 状态：现行基线
-- 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
+- 来源：`docs/prompt-rule-ledger.md`；2026-12-01 WP2（`qf5lz36d`）；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/generator/context/sections/procedural/rules/geo.md#GEO-03`
 - 落点：`src/tools/geocode.tool.ts#buildGeocodeTool`
+- 落点：`src/tools/geocode/address-provenance.util.ts#evaluateGeocodeAddressProvenance`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/tool/geocode.tool.spec.ts`
+- 验证：`tests/tools/geocode/address-provenance.util.spec.ts`
 
 ## GEO-04 城市来源与定位可信度
 
@@ -69,6 +72,8 @@
 - 地名、城市来源与字段信任等级由地理解析域维护；本主题不新增词表或把昵称城市升级为已确认位置。
 
 ## 变更记录
+
+- 2026-12-02：同步 WP2 已明确门店继续推进与跨城确认边界到 GEO-03。
 
 - 2026-12-01 WP4 补充短地名、全国定位冲突及品牌内置地名的处理，关联 GEO-01、GEO-03、GEO-04。
 

@@ -4,10 +4,32 @@ import {
   formatJobFactProvenanceTexts,
 } from '@agent/guardrail/output/rules/job-fact-reconciliation.rule';
 import type { RecommendedJobSummary } from '@resolution/job/types';
+import { formatJobShiftTime } from '@tools/job-list/format-shift-time.util';
+import { flexibleJob } from '../../../../helpers/job-schedule.fixture';
 
 const jobListCall = { toolName: 'duliday_job_list', args: {}, result: { resultCount: 1 } } as never;
 
 describe('job_query_claim_without_query（零工具轮宣称查过）', () => {
+  it('只允许有结构化零结果查询签名时复述同一范围，有会话岗位或换地点/品牌仍须调用', () => {
+    const zeroResult = { hasSessionJobs: false, querySignature: 'city=上海|region=临港|brand=必胜客' };
+    const same = '临港附近暂时没查到必胜客的兼职。';
+    expect(detectJobQueryClaimWithoutQuery(same, [], zeroResult)).toBeNull();
+    for (const text of [
+      same.replace('临港', '徐汇'),
+      same.replace('必胜客', '肯德基'),
+      '刚刚帮你重新查了，还是没有。',
+      '我又查到了两家门店。',
+    ]) {
+      expect(detectJobQueryClaimWithoutQuery(text, [], zeroResult)?.action).toBe('replan');
+    }
+    expect(
+      detectJobQueryClaimWithoutQuery(same, [], {
+        hasSessionJobs: true,
+        querySignature: zeroResult.querySignature,
+        assistantTexts: ['必胜客的门店离临港比较远'],
+      })?.action,
+    ).toBe('replan');
+  });
   it.each([
     '帮你查了下，附近还有这两家',
     '目前系统里暂时没查到香樟苑附近具体的门店岗位信息',
@@ -351,6 +373,32 @@ describe('job_fact_without_provenance 出处按事实种类比对（2026-09-10~1
     expect(
       hit('奥乐齐晚班补货，约7km，30元/时', formatJobFactProvenanceTexts([memoryJob(7)])),
     ).toBeNull();
+  });
+
+  it('复述全角波浪号与已预检时段，但不能扩展面试窗口', () => {
+    expect(hit('你可以上 09:00-20:00', ['9～20点'])).toBeNull();
+    expect(hit('你可以上 08:00-20:00', ['9～20点'])?.action).toBe('replan');
+    const texts = formatJobFactProvenanceTexts([
+      { ...memoryJob(2), interviewTimeRanges: ['09:00-19:00'] },
+    ]);
+    expect(hit('AI面试窗口09:00～19:00', texts)).toBeNull();
+    expect(hit('AI面试窗口08:00～20:00', texts)?.action).toBe('replan');
+  });
+
+  it('使用工具产生的灵活排班窗口核验示例，固定班、窗口外或不足一班不作证', () => {
+    const job = {
+      ...memoryJob(2),
+      shiftSummary: formatJobShiftTime(flexibleJob(2, '09:30', '22:30', '4')),
+    };
+    const check = (text: string, source = job) =>
+      detectJobFactWithoutProvenance(text, [], [], { sessionJobs: [source] });
+    expect(check('可以排09:30-13:30')).toBeNull();
+    expect(check('比如14:00-17:30')).toBeNull();
+    expect(check('每班14:00-17:30')?.action).toBe('replan');
+    expect(check('例如08:00-12:00')?.action).toBe('replan');
+    expect(
+      check('比如14:00-18:00', { ...job, shiftSummary: '固定排班：09:30-22:30' })?.action,
+    ).toBe('replan');
   });
 
   it('整数公里落在来源距离的取整区间内算有出处，区间外仍判', () => {

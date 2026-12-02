@@ -5,6 +5,7 @@ import {
 } from '@agent/generator/preparation/turn-data-loader.service';
 import { GroupInventorySection } from '@agent/generator/context/sections/working/group-inventory.section';
 import { sessionFactsOf } from '../../../helpers/session-facts.fixture';
+import { testTurnHint, testTurnHints } from '../../../helpers/turn-hints.fixture';
 
 describe('TurnDataLoaderService', () => {
   it('shares the loaded brand catalog and keeps catalog failures distinct from an empty mention set', async () => {
@@ -65,6 +66,10 @@ describe('TurnDataLoaderService', () => {
       city: '上海',
       industries: [{ industry: '餐饮', groupCount: 2, availableCount: 1 }],
     });
+    expect(buildGroupInventoryView(memory, [], 200, '柳州')).toEqual({
+      city: '柳州',
+      industries: [],
+    });
     expect(
       new GroupInventorySection().build({ groupInventory: view } as never)[0]?.content,
     ).toContain('可用 1/2');
@@ -83,6 +88,14 @@ describe('TurnDataLoaderService', () => {
       },
     } as never;
     expect(buildGroupInventoryView(memory, undefined, 200)).toBeUndefined();
+  });
+
+  it('uses a high-confidence city first supplied in the current turn for group inventory', () => {
+    const memory = {
+      shortTerm: {},
+      turnHints: testTurnHints(testTurnHint('preferences.city', '柳州', 'explicit_city')),
+    } as never;
+    expect(buildGroupInventoryView(memory, [], 200)).toEqual({ city: '柳州', industries: [] });
   });
 
   it('loads one shared source snapshot and derives its dependent views from it', async () => {
@@ -177,6 +190,7 @@ describe('TurnDataLoaderService', () => {
         memory,
         booking: { state: 'none' },
         realtimeGroups: [{ groupName: '上海餐饮群', city: '上海' }],
+        availableGroupCities: new Set(['上海']),
         groupInventory: {
           city: '上海',
           industries: [{ industry: '餐饮', groupCount: 1, availableCount: 1 }],
@@ -254,6 +268,7 @@ describe('TurnDataLoaderService', () => {
     );
 
     expect(snapshot.groupInventory).toBeUndefined();
+    expect(snapshot.availableGroupCities).toBeUndefined();
     expect(snapshot.accountIdentity).toEqual({ nickname: null, gender: null });
     expect(snapshot.turnBrandContext).toEqual({
       state: { currentBrand: null, excludedBrands: [] },
