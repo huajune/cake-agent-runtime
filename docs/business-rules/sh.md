@@ -6,6 +6,8 @@
 
 固定、组合、灵活排班按本轮岗位数据解释；完整班次、每天工时与每周出勤分别核对，不把时间跨度当工作时长或把组合档位相加。
 
+若固定班次明确分日轮换，或工时备注明确要求服从门店轮班，推荐与岗位卡都须按门店指派核对。品牌和营业窗口不足以判断门店是否轮班。
+
 - 状态：现行基线
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/generator/context/sections/procedural/rules/sh.md#SH-01`
@@ -18,6 +20,8 @@
 ## SH-02 不改写班次
 
 同轮回复须与工作时间字段一致；候选人提出新的时间窗时重新核对，不自行截短班次、承诺未列出的时段或把推断和工具结果并列。
+
+只能上单一时段的候选人须能覆盖全部必需班次。可自选的完整班次保留窗口内匹配能力。
 
 - 状态：现行基线
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
@@ -32,11 +36,17 @@
 
 班次或周出勤约束导致无匹配时说明实际冲突，按约束重查后决定后续。收资前确认每周出勤要求，固定轮休不等于任意少上班。
 
+岗位卡按原周期说明周、月最低出勤，按天数比较候选人上限。做几休几按轮换周期计算，按小时的要求不换算成天数；缺少周频时告知门店尚未明确。周末可出勤或想找周末岗位只记录意向，明确声明排他条件才按只能周末过滤。
+
 2026-11-04 用户裁定：公开工期/班次字段只有真实拒绝项或数值门槛才属于筛选要求；必填、选项数量和字段标题不能单独证明硬门槛。模板先告知已配置的公开要求，仍保留所有真实回答选项。仅选择某个门店班次不等于排他性可工作时间，周末可在岗不等于只能周末。
 
 - 状态：现行基线
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/generator/context/sections/procedural/rules/sh.md#SH-03`
+- 来源：2026-12-01 WP3（74i5azf9、p43zzrtc、deg0nja5、rsq4e7rt、recvw6MBWFZAtS）及同日架构验收第四节。
+- 落点：`src/tools/job-list/schedule-semantic.util.ts#resolveEffectiveWeeklyWorkDays`
+- 验证：`tests/tools/job-list/search.util.spec.ts`
+- 验证：`tests/resolution/turn-hints/producers/rule-track-preferences.spec.ts`
 - 落点：`src/tools/duliday-job-list.tool.ts#buildJobListTool`
 - 落点：`src/resolution/collection/disclosure-policy.ts#isPublicWorkConditionField`
 - 落点：`src/tools/collection/collection-template.renderer.ts#renderCollectionTemplate`
@@ -108,6 +118,10 @@
 - 岗位 529230 的展示最短工期与标签筛选范围不一致，交独立数据核对会话与运营确认，本次不改海绵数据。
 
 ## 变更记录
+
+- 2026-12-02：核对周末可出勤与周末双休、月出勤约数、零休息天和明确轮班备注。查岗回执在周末证据不足时指出需去掉的条件。
+
+- 2026-12-01：WP3 统一周、月出勤换算与卡片展示，按门店轮班约束匹配，排他周末条件单独核验候选人证据。
 
 - 2026-11-04：按用户反馈修复确认/合同咨询回合重复输出旧偏好的问题；统一增量填 null 口径，先识别等价旧条件，再校验真实更新的证据。班次告警列出同轮所有被拒字段、原因和长度，不再宣称其他字段已保存。证据准入与招聘口径保持。
 

@@ -19,6 +19,7 @@ export {
   sanitizeVisualDescription,
   parseStoredVisualFactSheet,
   fieldValues,
+  visualJobNames,
   isResumeImageDescription,
   isSelfReportedVisualMessage,
 } from './visual-fact.util';

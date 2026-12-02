@@ -397,10 +397,10 @@ describe('turn-hints rule track', () => {
       expect(readProjectedValue(constraint)?.includeAnyTags).toEqual(['evening']);
     });
 
-    it('「做一休一」是隔天轮换（≈每周3-4天），保守取 3——绝不是每周 1 天', () => {
+    it('「做一休一」按周期折算为每周平均 3.5 天', () => {
       const constraint = extractTurnHints(['我只能做一休一'], brandData)?.preferences
         .schedule_constraint;
-      expect(readProjectedValue(constraint)?.maxDaysPerWeek).toBe(3);
+      expect(readProjectedValue(constraint)?.maxDaysPerWeek).toBe(3.5);
     });
 
     it('N+M=7 的「做三休四」周频恰为 N', () => {
@@ -421,10 +421,10 @@ describe('turn-hints rule track', () => {
       expect(readProjectedValue(constraint)?.maxDaysPerWeek).toBe(2);
     });
 
-    it('「做二休一」= 3 天循环，周频 7×2/3 ≈ 4 天（保守下取整）', () => {
+    it('做二休一按轮换周期计算平均周频', () => {
       const constraint = extractTurnHints(['可以做二休一'], brandData)?.preferences
         .schedule_constraint;
-      expect(readProjectedValue(constraint)?.maxDaysPerWeek).toBe(4);
+      expect(readProjectedValue(constraint)?.maxDaysPerWeek).toBe(4.67);
     });
 
     it('combines multiple constraints in one message', () => {
@@ -443,10 +443,10 @@ describe('turn-hints rule track', () => {
 
     // badcase batch_6a4e430dce406a6aee7a3421：候选人说"周六"而非"周末"，
     // 约束整轮丢失，模型反手把"七点才下班"译成 onlyEvenings
-    it('extracts onlyWeekends from 周六求职意图"帮我找黄浦区周六嘛兼职"', () => {
+    it('保留周六求职意图为普通偏好，不设排他约束', () => {
       const facts = extractTurnHints(['帮我找黄浦区周六嘛兼职'], brandData);
       const constraint = readProjectedValue(facts?.preferences.schedule_constraint);
-      expect(constraint?.onlyWeekends).toBe(true);
+      expect(constraint?.onlyWeekends).toBeUndefined();
       expect(constraint?.onlyEvenings).toBeUndefined();
       expect(readProjectedValue(facts?.preferences.schedule)).toContain('周末');
     });
@@ -458,12 +458,12 @@ describe('turn-hints rule track', () => {
     });
 
     // 「周末有没有活」是在问岗位，不是声明只能周末；询问不产出持久班次条件，
-    // 「想找周末的活」这类求职陈述仍记只周末。
+    // 「想找周末的活」这类求职陈述可记普通求职意愿。
     it('does not read "周末有没有活" as an onlyWeekends constraint', () => {
       const asked = extractTurnHints(['周末有没有活'], brandData)?.preferences.schedule_constraint;
       expect(readProjectedValue(asked)?.onlyWeekends ?? null).toBeNull();
       const stated = extractTurnHints(['想找周末的活'], brandData)?.preferences.schedule_constraint;
-      expect(readProjectedValue(stated)?.onlyWeekends).toBe(true);
+      expect(readProjectedValue(stated)?.onlyWeekends).toBeUndefined();
     });
 
     it('does not treat 周六面试时间安排 as weekend constraint', () => {

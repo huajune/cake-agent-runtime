@@ -23,9 +23,9 @@ describe('business rule manual assembly', () => {
       '只有昵称、运营备注或群名里的地名时，问“你想在哪个城市、哪个区找工作呀？”',
     );
     expect(text).not.toContain('可带这个城市向候选人求证');
-    expect(Buffer.byteLength(text)).toBe(58111);
+    expect(Buffer.byteLength(text)).toBe(58679);
     expect(createHash('sha256').update(text).digest('hex')).toBe(
-      '49ae7a8c766a0621f3d3546c72528b13036bb4faddbd977f445e61fba76a59ea',
+      'a54ad48c7d941b014a431369cca050de7e3d5366f607642946f4fb2c4c012d90',
     );
     expect(text).not.toContain('{{rule:');
     expect(text).not.toContain('<!--');

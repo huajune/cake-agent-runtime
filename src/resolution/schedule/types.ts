@@ -49,7 +49,7 @@ export const CandidateScheduleConstraintFields = {
     .describe(
       '仅在候选人明确说只能周末上班、工作日不能上班时设 true。回答周末两天都能在岗/接受门店排班只说明周末可出勤，不说明工作日不可出勤，禁止据此设 true；未声明排他限制则省略。',
     ),
-  maxDaysPerWeek: z.number().int().min(1).max(7).nullable().optional(),
+  maxDaysPerWeek: z.number().positive().max(7).nullable().optional(),
   includeAnyTags: z.array(z.enum(SHIFT_TAGS)).optional(),
   excludeTags: z.array(z.enum(SHIFT_TAGS)).optional(),
   availableWindow: ScheduleWindowSchema.nullable().optional(),
@@ -86,9 +86,16 @@ export interface ShiftSlot extends TimeRange {
  * 灵活排班的 window 是排班区间，minimumMinutes 是每班时长：门店按候选人可上班时间在区间内安排一个
  * 完整班次；tags 按排班区间计算，表示区间内可排的班次类型，与固定／组合的班次标签同一定义。
  */
-export type JobSchedule =
+export enum ScheduleRotationMode {
+  StoreAssigned = 'store_assigned_rotation',
+  CandidatePick = 'candidate_pick',
+  Fixed = 'fixed',
+}
+
+export type JobSchedule = { rotationMode: ScheduleRotationMode } & (
   | { arrangementType: '固定排班' | '组合排班制'; slots: ShiftSlot[]; tags: ShiftTag[] }
-  | { arrangementType: '灵活排班'; window: TimeRange; minimumMinutes: number; tags: ShiftTag[] };
+  | { arrangementType: '灵活排班'; window: TimeRange; minimumMinutes: number; tags: ShiftTag[] }
+);
 export interface ScheduleMatchResult {
   status: 'matched' | 'unmatched' | 'unknown';
   mode: 'tag' | 'time' | 'none';
