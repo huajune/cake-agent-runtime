@@ -109,4 +109,19 @@ describe('part_time_salary_display_mismatch（兼职岗按月薪介绍）', () =
     ).toBeNull();
     expect(detectPartTimeSalaryDisplayMismatch('月薪3000-4000', {})).toBeNull();
   });
+
+  it('顾问以问句口吻报月薪仍命中观察，仅复述候选人发问才豁免', () => {
+    expect(
+      detectPartTimeSalaryDisplayMismatch('这个岗位月薪4000元可以接受吗？', {
+        sessionJobs: [partTimeJob],
+        focusJobId: partTimeJob.jobId,
+      })?.ruleId,
+    ).toBe('part_time_salary_display_mismatch');
+    expect(
+      detectPartTimeSalaryDisplayMismatch('你问的月薪4000元是问全职还是兼职？', {
+        sessionJobs: [partTimeJob],
+        focusJobId: partTimeJob.jobId,
+      }),
+    ).toBeNull();
+  });
 });

@@ -10,7 +10,7 @@ describe('ReplyRepairContextProvider', () => {
     const snapshot = {
       shortTerm: { messageWindow: messages, sessionState: null, stage: {} },
       longTerm: {
-        recentSessionSummary: { endTime: '2026-09-01T10:00:00+08:00' },
+        recentSessionSummary: { sessionId: 'session', endTime: '2026-09-01T10:00:00+08:00' },
         semantic: {
           profile: null,
           jobIntent: { city: { value: '天津' } },
@@ -23,6 +23,8 @@ describe('ReplyRepairContextProvider', () => {
       { get: jest.fn() } as never,
     );
     const input = { corpId: 'corp', userId: 'user', sessionId: 'session' };
+    const otherSession = await provider.build({ ...input, sessionId: 'other-session' });
+    expect(otherSession.recentMessages[0]?.content).toBe('想在天津上班');
     const first = await provider.build(input);
     expect(first.longTermPreferenceLines).toEqual([]);
     expect(first.recentMessages).toEqual([{ role: 'user', content: '你好' }]);

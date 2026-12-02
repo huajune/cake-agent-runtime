@@ -54,34 +54,52 @@ function readStructuredSettlement(value: unknown, truth: SettlementGroundTruth):
   for (const child of Object.values(record)) readStructuredSettlement(child, truth);
 }
 
-function callTargetsJob(call: AgentToolCall, focusJobId: number | undefined): boolean {
-  if (focusJobId === undefined) return true;
+function isFocusJobCall(call: AgentToolCall, focusJobId: number | undefined): boolean {
+  if (focusJobId === undefined) return false;
   const jobIdList = call.args.jobIdList;
-  const result = call.result as { resultCount?: number } | null;
-  if ((!Array.isArray(jobIdList) || jobIdList.length === 0) && (result?.resultCount ?? 0) >= 1)
-    return true;
   return Array.isArray(jobIdList) && jobIdList.some((value) => Number(value) === focusJobId);
 }
 
-function readSettlementGroundTruth(
-  toolCalls: AgentToolCall[],
-  focusJobId: number | undefined,
-): SettlementGroundTruth | null {
+function callTargetsJob(call: AgentToolCall, focusJobId: number | undefined): boolean {
+  if (focusJobId === undefined) return true;
+  if (isFocusJobCall(call, focusJobId)) return true;
+  const jobIdList = call.args.jobIdList;
+  const result = call.result as { resultCount?: number } | null;
+  return (!Array.isArray(jobIdList) || jobIdList.length === 0) && (result?.resultCount ?? 0) >= 1;
+}
+
+function collectSettlementTruth(calls: AgentToolCall[]): SettlementGroundTruth | null {
   const truth: SettlementGroundTruth = { primary: new Set(), supplemental: new Set() };
-  for (const call of toolCalls) {
-    if (
-      call.toolName !== 'duliday_job_list' ||
-      call.status === 'error' ||
-      !call.result ||
-      !callTargetsJob(call, focusJobId)
-    ) {
-      continue;
-    }
+  for (const call of calls) {
     const result = call.result as Record<string, unknown>;
     if (typeof result.markdown === 'string') readMarkdownSettlement(result.markdown, truth);
     if (result.rawData) readStructuredSettlement(result.rawData, truth);
   }
   return truth.primary.size > 0 || truth.supplemental.size > 0 ? truth : null;
+}
+
+function readSettlementGroundTruth(
+  toolCalls: AgentToolCall[],
+  focusJobId: number | undefined,
+  replyText: string,
+): SettlementGroundTruth | null {
+  const validCalls = toolCalls.filter(
+    (call) =>
+      call.toolName === 'duliday_job_list' &&
+      call.status !== 'error' &&
+      Boolean(call.result) &&
+      callTargetsJob(call, focusJobId),
+  );
+  if (validCalls.length === 0) return null;
+  if (focusJobId !== undefined) {
+    const focusCalls = validCalls.filter((call) => isFocusJobCall(call, focusJobId));
+    const focusTruth = focusCalls.length > 0 ? collectSettlementTruth(focusCalls) : null;
+    const singularFocusRef =
+      /(?:这家|这个岗|该店|该岗)/u.test(replyText) &&
+      !/(?:另一家|另一个|其他|其它|第[2二]|两家|多家)/u.test(replyText);
+    if (focusTruth && singularFocusRef) return focusTruth;
+  }
+  return collectSettlementTruth(validCalls);
 }
 
 function splitClaimSentences(text: string): string[] {
@@ -153,7 +171,7 @@ export function detectSettlementCycleMismatch(
   toolCalls: AgentToolCall[],
   focusJobId?: number,
 ): RuleContradiction | null {
-  const truth = readSettlementGroundTruth(toolCalls, focusJobId);
+  const truth = readSettlementGroundTruth(toolCalls, focusJobId, replyText);
   if (!truth) return null;
 
   for (const { cycle } of CYCLE_PATTERNS) {

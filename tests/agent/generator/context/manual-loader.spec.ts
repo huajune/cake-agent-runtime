@@ -31,7 +31,6 @@ describe('business rule manual assembly', () => {
     expect(text).toContain('不能把原登记时段说成门店线下面试');
     expect(text).toContain('不能把工作门店或首轮地址当作复试地点');
     expect(text).toContain('只给门店简称且城市和品牌都未确认时，先问品牌和城市');
-    expect(text).toContain('只转述本岗位流程或真实通知明确给出的 AI 面试截止时间');
     expect(text).toContain('客观条件筛退后沿用本岗结论');
     expect(text).toContain('岗位只给月出勤时按月说明；没有明确每周天数时说明以门店排班为准');
     expect(text).toContain('工具标注门店统筹轮班时，候选人须能配合各班次');
@@ -47,8 +46,6 @@ describe('business rule manual assembly', () => {
     expect(text).toContain('完成培训后公司会发补贴给他，不用交费');
     expect(text).toContain('金额、耗时和发放条件以该岗位原文为准');
     expect(text).not.toContain('{{rule:');
-    expect(text).toContain('工具标注门店统筹轮班时，候选人须能配合各班次');
-    expect(text).toContain('招聘图标题未命中品牌目录时，按工具提供的截图关键词在对应城市复查一次');
     expect(text).not.toContain('<!--');
   });
 

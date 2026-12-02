@@ -6,7 +6,7 @@ import type { GroupContext } from '@biz/group-task/group-task.types';
 import { normalizeCityName as normalizeCity } from '@resolution/geo';
 import { formatExtractionFactLines } from '@memory/fact-lines.formatter';
 import { MemoryService } from '@memory/memory.service';
-import { resolveCurrentSessionDialogue } from '@resolution/signal/corpus';
+import { getSessionSummaryEnd, resolveCurrentSessionDialogue } from '@resolution/signal/corpus';
 import { stripTimeContext } from '@resolution/signal/markers';
 import type { InvitedGroupRecord, SessionFacts } from '@memory/short-term/short-term.types';
 import type { RecommendedJobSummary } from '@resolution/job/types';
@@ -91,7 +91,7 @@ export class ReplyRepairContextProvider {
 
     const { dialogue, hasPriorCandidateTurn } = resolveCurrentSessionDialogue(
       memory.shortTerm.messageWindow,
-      memory.longTerm.recentSessionSummary?.endTime,
+      getSessionSummaryEnd(input.sessionId, memory.longTerm.recentSessionSummary),
     );
     const session = memory.shortTerm.sessionState;
     const factLines = session?.facts

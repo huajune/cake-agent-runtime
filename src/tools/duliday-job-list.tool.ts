@@ -222,10 +222,32 @@ function storeLookupEvidence(
       value.endsWith('店') &&
       !generic.includes(value) &&
       !value.endsWith('的店') &&
-      !['附近', '换一家', '第一家', '第二家', '第三家', '刚才', '刚刚', '别家', '哪家'].some(
-        (term) => value.includes(term),
-      ) &&
-      !['我', '去', '想', '找', '有没有', '看看', '在', '请'].some((prefix) =>
+      ![
+        '附近',
+        '换一家',
+        '换个',
+        '第一家',
+        '第二家',
+        '第三家',
+        '刚才',
+        '刚刚',
+        '别家',
+        '别的',
+        '其他',
+        '其它',
+        '哪家',
+        '什么店',
+        '这家店',
+        '那家店',
+        '不想',
+        '不去',
+        '不要',
+        '不考虑',
+        '还有',
+        '有没有',
+        '吗',
+      ].some((term) => value.includes(term)) &&
+      !['我', '去', '想', '找', '有没有', '看看', '在', '请', '不', '没'].some((prefix) =>
         value.startsWith(prefix),
       ),
   );
@@ -1468,7 +1490,8 @@ export function buildJobListTool(
             ...context.ledger.visual.factSheets.map((entry) => entry.sheet),
             ...(context.turnInput.visualSheetsByContent?.values() ?? []),
           ];
-          const pictured = picturedJobSearchTerm(brandPlan, sheets);
+          const pictured =
+            brandPlan.filterMode !== 'exclude' ? picturedJobSearchTerm(brandPlan, sheets) : null;
           if (pictured) {
             const pictureCities = new Set(
               sheets

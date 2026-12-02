@@ -178,7 +178,29 @@ export function detectJobQueryClaimWithoutQuery(
           .split(negative)[1]
           .replace(/(?:的)?(?:岗位|门店|工作|兼职|职位)$/u, '');
         const anchors = [place, subject].filter(Boolean);
-        const evidence = [previous.querySignature ?? '', ...(previous.assistantTexts ?? [])];
+        const negativeMarkers = [
+          '没查到',
+          '没有查到',
+          '未查到',
+          '没搜到',
+          '没有搜到',
+          '未搜到',
+          '暂无',
+          '没找到',
+          '没有找到',
+          '没有合适',
+          '比较远',
+          '太远',
+          '较远',
+          '不合适',
+        ];
+        const negativeAssistantTexts = (previous.assistantTexts ?? []).filter((text) =>
+          negativeMarkers.some((marker) => text.includes(marker)),
+        );
+        const evidence = [
+          ...(previous.hasSessionJobs ? [] : [previous.querySignature ?? '']),
+          ...negativeAssistantTexts,
+        ].filter(Boolean);
         if (
           anchors.length &&
           evidence.some((source) => anchors.every((anchor) => source.includes(anchor)))
@@ -279,7 +301,11 @@ export function detectJobFactWithoutProvenance(
     if (/km|公里/i.test(fact.raw) && DISTANCE_PREFERENCE_SUFFIX.test(following)) continue;
     if (/[:：]\d{2}$/.test(fact.raw) && CANDIDATE_TIME_REFERENCE_PATTERN.test(sentence)) continue;
     const example = ['比如', '例如', '举例'].some((marker) => sentence.includes(marker));
-    if (isJobFactSupported(fact.raw, history, flexibleWindows, example)) continue;
+    const interviewTimeOnly =
+      sentence.includes('面试') &&
+      !/(?:上班|排班|班次|工时|早班|中班|晚班|夜班|轮班)/u.test(sentence);
+    if (isJobFactSupported(fact.raw, history, interviewTimeOnly ? [] : flexibleWindows, example))
+      continue;
     // 真人经理消息只为距离/时段作证；薪资必须来自工具、记忆岗位摘要或 Agent 自己说过的话。
     if (!salary && isJobFactSupported(fact.raw, humanHistory)) continue;
     orphanFacts.push(fact.raw);

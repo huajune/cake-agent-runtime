@@ -956,7 +956,7 @@ export class ReengagementAgent {
           output.aiDeadlineQuote ?? '',
           sources,
           now,
-          ctx.jobData.anchorAt,
+          parseInterviewTimestamp(ctx.bookingContext?.signUpTime),
         )
       )
         return { text: message };

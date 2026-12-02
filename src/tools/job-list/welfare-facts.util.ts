@@ -25,6 +25,8 @@
 import { type WelfareKind } from '@shared-types/welfare.types';
 export { WELFARE_KINDS, type WelfareKind } from '@shared-types/welfare.types';
 
+const TRAINING_WORD = /\btraining\b/giu;
+
 /** 培训包费用的字段可跨行或带编号，明确自付、收费或扣款时保留原文。 */
 export function formatTrainingPackageMemo(memo: unknown): string {
   if (typeof memo !== 'string') return '';
@@ -37,28 +39,40 @@ export function formatTrainingPackageMemo(memo: unknown): string {
       return field;
     }
     const feeIndex = field.indexOf('服务费');
-    const prefix = feeIndex < 0 ? field : field.slice(0, feeIndex);
-    if (prefix.includes('培训包') || /\btraining\b/iu.test(prefix)) inTrainingPackage = true;
+    const prefix = (feeIndex < 0 ? field : field.slice(0, feeIndex)).replace(
+      TRAINING_WORD,
+      '培训包',
+    );
+    if (prefix.includes('培训包')) inTrainingPackage = true;
     if (!inTrainingPackage || feeIndex < 0) return field;
 
     const label = prefix.normalize('NFKC').replace(/[\s:()[\]【】\d.、一二三四五六七八九十]/gu, '');
-    if (label && !label.endsWith('培训包')) return field;
+    if (label && !label.endsWith('培训包') && !label.endsWith('培训包说明')) return field;
     inTrainingPackage = false;
-    // 分行的「服务费：」与金额或收费条件属于同一字段。
-    const nextLine =
-      /服务费\s*[:：]?\s*$/u.test(field) && !/[；;。]/u.test(fields[index + 1] ?? '')
-        ? (fields[index + 2] ?? '')
-        : '';
+    // 同句逗号或紧邻换行常补充付费方与扣款条件（如「服务费50元，候选人自付」「服务费50元\n从工资扣除」）。
+    let trailing = '';
+    for (let cursor = index + 1; cursor < fields.length; cursor += 2) {
+      const sep = fields[cursor] ?? '';
+      const nextPart = fields[cursor + 1] ?? '';
+      if (/[；;。]/u.test(sep)) break;
+      if (!nextPart.trim()) continue;
+      trailing += sep + nextPart;
+      if (cursor >= index + 3) break;
+    }
+    const paymentClause = field + trailing;
     if (
-      ['自理', '自付', '代扣', '收取', '扣除', '承担', '另收'].some((word) =>
-        (field + nextLine).includes(word),
+      ['自理', '自付', '代扣', '收取', '扣除', '承担', '另收', '自费', '扣款', '缴纳'].some(
+        (word) => paymentClause.includes(word),
+      ) ||
+      /(?:候选人|员工|本人|个人|自行|工资|薪资)[^。；;\n]{0,8}(?:支付|承担|交|付|扣)/u.test(
+        paymentClause,
       )
     )
       return field;
     hasTrainingFee = true;
     return field.replace('服务费', '完成培训后公司发给你的补贴') + '（不用交费）';
   });
-  return hasTrainingFee ? rendered.join('').replace(/\btraining\b/giu, '培训') : memo;
+  return hasTrainingFee ? rendered.join('').replace(TRAINING_WORD, '培训') : memo;
 }
 
 export interface WelfareFacts {

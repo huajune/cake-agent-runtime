@@ -499,4 +499,32 @@ describe('job_fact_without_provenance 出处按事实种类比对（2026-09-10~1
       '在招的，这家哈根达斯有兼职岗：\n20元/时，月结\n班次：早班06:00-14:00、中班11:00-19:00';
     expect(hit(reply, sources)?.label).toContain('06:00-14:00');
   });
+
+  it('前文是肯定在招答复时不能给零工具否定查岗作证，灵活班次窗口也不给无依据面试时间作证', () => {
+    expect(
+      detectJobQueryClaimWithoutQuery('临港附近暂时没查到必胜客的兼职。', [], {
+        hasSessionJobs: true,
+        assistantTexts: ['临港附近有必胜客的兼职岗位，可以报名。'],
+      })?.action,
+    ).toBe('replan');
+
+    const sessionJobs: RecommendedJobSummary[] = [
+      {
+        jobId: 901,
+        brandName: '哈根达斯',
+        jobName: '门店兼职',
+        storeName: '徐汇店',
+        cityName: '上海市',
+        regionName: '徐汇区',
+        laborForm: '兼职',
+        salaryDesc: '24元/时',
+        shiftSummary: formatJobShiftTime(flexibleJob(901, '09:30', '22:30', '4')),
+        jobCategoryName: '店员',
+        distanceKm: 1.5,
+      },
+    ];
+    expect(
+      detectJobFactWithoutProvenance('面试时间是14:00-18:00。', [], [], { sessionJobs })?.action,
+    ).toBe('replan');
+  });
 });

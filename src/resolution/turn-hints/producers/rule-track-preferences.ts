@@ -217,12 +217,15 @@ export function hasDeclarativeClause(message: string): boolean {
   return keepDeclarativeClauses(message).replace(/[，。！？；;\n?!\s]/g, '').length > 0;
 }
 
+const WEEKDAY_EXCLUSION =
+  /(?:工作日|周一(?:到|至|-|—|~|～)周五)[^，。！？；;\n]{0,6}(?:不能|没法|没办法|没空|上不了|不行|不上班|做不了|干不了|不能上)/u;
+
 function exclusiveWeekendClause(clause: string, trailing: string): boolean {
   if (isInquiryClause(clause, trailing)) return false;
   const value = clause.trim();
-  const match = EXCLUSIVE_WEEKEND.exec(value);
+  const match = EXCLUSIVE_WEEKEND.exec(value) ?? WEEKDAY_EXCLUSION.exec(value);
   if (!match) return false;
-  return !/(?:不(?:是|仅|止|光)?|并非|并非我|不是我|不要|没有说|不代表)$/u.test(
+  return !/(?:不(?:是|仅|止|光)?|并非|并非我|不是我|不要|(?:没(?:有)?说|不是说)我?|不代表)$/u.test(
     value.slice(0, match.index).trimEnd(),
   );
 }
@@ -435,11 +438,9 @@ export function extractScheduleConstraintStructured(
       result.maxDaysPerWeek = Math.min(result.maxDaysPerWeek ?? 7, monthlyCap);
     }
   }
-  if (result.maxDaysPerWeek === undefined) {
-    const weeklyDayConstraint = matchWeeklyDayConstraint(message);
-    if (weeklyDayConstraint?.isUpperBound && weeklyDayConstraint.value !== null) {
-      result.maxDaysPerWeek = weeklyDayConstraint.value;
-    }
+  const weeklyDayConstraint = matchWeeklyDayConstraint(message);
+  if (weeklyDayConstraint?.isUpperBound && weeklyDayConstraint.value !== null) {
+    result.maxDaysPerWeek = Math.min(result.maxDaysPerWeek ?? 7, weeklyDayConstraint.value);
   }
   return hasScheduleConstraint(result) ? result : null;
 }

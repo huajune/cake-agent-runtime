@@ -40,6 +40,9 @@ describe('HardRulesService restored sentinels', () => {
       expect(detectSettlementCycleMismatch('这家月结。', [focus], 88)?.ruleId).toBe(
         'settlement_cycle_mismatch',
       );
+      expect(detectSettlementCycleMismatch('这家月结。', [focus, search], 88)?.ruleId).toBe(
+        'settlement_cycle_mismatch',
+      );
     });
 
     it('非点名查岗只返回一个新岗位时，也按工具给出的结算核对', () => {

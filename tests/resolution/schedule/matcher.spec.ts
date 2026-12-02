@@ -835,4 +835,24 @@ describe('超过12小时的班次按灵活排班兜底，在时段内排6-8小�
       matchDailySchedule(twelve, { availableWindow: { start: '09:00', end: '18:00' } }).status,
     ).toBe('unmatched');
   });
+
+  it('门店统筹灵活轮班检查区间内所有可排班次的排除与允许标签', () => {
+    const nightInput = flexibleJob(21, '08:00', '23:00', '2');
+    const nightRotation = getJobSchedule({
+      ...nightInput,
+      workTime: { ...nightInput.workTime, workTimeRemark: '需服从门店排班' },
+    });
+    expect(nightRotation?.rotationMode).toBe(ScheduleRotationMode.StoreAssigned);
+    expect(matchDailySchedule(nightRotation, { excludeTags: ['night'] }).status).toBe('unmatched');
+
+    const disjointInput = flexibleJob(22, '09:00', '22:00', '4');
+    const disjointRotation = getJobSchedule({
+      ...disjointInput,
+      workTime: { ...disjointInput.workTime, workTimeRemark: '需服从门店排班' },
+    });
+    expect(disjointRotation?.rotationMode).toBe(ScheduleRotationMode.StoreAssigned);
+    expect(
+      matchDailySchedule(disjointRotation, { includeAnyTags: ['morning', 'evening'] }).status,
+    ).toBe('unmatched');
+  });
 });

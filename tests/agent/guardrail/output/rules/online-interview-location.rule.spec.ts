@@ -87,5 +87,18 @@ describe('detectOnlineInterviewLocationClaim', () => {
     it('passes when send_store_location was never called', () => {
       expect(detectOnlineInterviewLocationClaim('点开就能看导航。', [])).toBeNull();
     });
+
+    it('catches cross-comma unconditional store-visit instructions', () => {
+      expect(
+        detectOnlineInterviewLocationClaim('今天直接去门店，面试找店长就行。', [
+          loc({
+            success: true,
+            destination: 'interview',
+            interviewMethod: 'AI 面试',
+            locationNotRequired: true,
+          }),
+        ])?.ruleId,
+      ).toBe('online_interview_location_claim');
+    });
   });
 });

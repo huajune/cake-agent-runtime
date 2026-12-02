@@ -166,7 +166,7 @@ describe('resolveTurnContext', () => {
   );
 
   it('按上次会话结束时间隔离滚动窗口，直到本次真实发言得到回应', () => {
-    const input = buildResolverInput();
+    const input = buildResolverInput({ sessionId: 'session' });
     const memory = (input.sources as TurnSourceSnapshot).memory;
     const archived = {
       value: '天津',
@@ -177,6 +177,7 @@ describe('resolveTurnContext', () => {
     };
     memory.longTerm.semantic.jobIntent = { city: archived };
     memory.longTerm.recentSessionSummary = {
+      sessionId: 'session',
       endTime: '2026-09-01T10:00:00+08:00',
       summary: '天津旧岗位',
     } as typeof memory.longTerm.recentSessionSummary;

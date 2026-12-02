@@ -51,12 +51,29 @@ function confirmedSelection(messages: readonly unknown[]): string | undefined {
     : undefined;
 }
 
+function flexibleWindowCoversPeriod(
+  slot: LiveBookableInterviewSlot | undefined,
+  selected: 'morning' | 'afternoon' | 'evening' | number,
+): boolean {
+  if (!slot?.interviewTimeFlexible) return false;
+  const start = toMinutes(slot.startTime);
+  const end = toMinutes(slot.endTime);
+  if (start === null || end === null || end < start) return false;
+  if (selected === 'morning') return start < 12 * 60;
+  if (selected === 'afternoon') return start < 18 * 60 && end >= 12 * 60;
+  if (selected === 'evening') return end >= 18 * 60;
+  const candidates =
+    selected > 0 && selected < 12 ? [selected * 60, (selected + 12) * 60] : [selected * 60];
+  return candidates.some((minute) => start <= minute && minute <= end);
+}
+
 /** 本轮明确的新选择优先。仅在本轮没有选时时比对草稿中候选人自己的原话。 */
 export function selectedInterviewPeriodConflicts(
   time?: string,
   current?: string,
   saved?: string,
   messages: readonly unknown[] = [],
+  slot?: LiveBookableInterviewSlot,
 ): boolean {
   const hour = time?.match(/\s(\d{2}):\d{2}/u)?.[1];
   if (!hour) return false;
@@ -64,6 +81,7 @@ export function selectedInterviewPeriodConflicts(
     selectedPeriod(current) ??
     selectedPeriod(confirmedSelection(messages)) ??
     selectedPeriod(saved);
+  if (selected !== undefined && flexibleWindowCoversPeriod(slot, selected)) return false;
   if (typeof selected === 'number')
     return selected > 0 && selected < 12
       ? selected !== Number(hour) % 12

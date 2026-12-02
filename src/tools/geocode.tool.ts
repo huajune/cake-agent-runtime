@@ -462,26 +462,48 @@ function buildUniqueResult(params: {
     ? candidate.formattedAddress.indexOf(candidate.district)
     : -1;
   const districtAddress = districtStart >= 0 ? candidate.formattedAddress.slice(districtStart) : '';
+  const normalizedCandidateCity = normalizeCityName(candidate.city);
   const placeKeys = [
     candidate.poiName?.trim(),
     candidate.formattedAddress,
     districtAddress !== candidate.district ? districtAddress : '',
   ].filter(
-    (key): key is string =>
-      Boolean(key) && normalizeCityName(key) !== normalizeCityName(candidate.city),
+    (key): key is string => Boolean(key) && normalizeCityName(key) !== normalizedCandidateCity,
+  );
+  const cityQualifiedKeys = placeKeys.filter(
+    (key) => normalizedCandidateCity && key.includes(normalizedCandidateCity),
   );
   const placeConfirmed = isConfirmedByCandidate(placeKeys, messages, true);
+  const cityQualifiedPlaceConfirmed = isConfirmedByCandidate(cityQualifiedKeys, messages, true);
   const cityProof = evaluateCityProvenance(context, candidate.city, true);
   const cityConfirmed =
     cityProof.decision === 'allow' && cityProof.matchedBy === 'confirmed_question';
-  const confirmedPlaceMatchesCity =
-    placeConfirmed &&
-    (!ignoredCity ||
-      normalizeCityName(ignoredCity.requestedCity) === normalizeCityName(candidate.city));
+  const ignoredMatchesCandidate =
+    !ignoredCity || normalizeCityName(ignoredCity.requestedCity) === normalizedCandidateCity;
+  const confirmedPlaceMatchesCity = placeConfirmed && ignoredMatchesCandidate;
+  const confirmedCityQualifiedPlace = cityQualifiedPlaceConfirmed && ignoredMatchesCandidate;
   const confirmationArgs = {
     confirmedAddress: candidate.formattedAddress,
     confirmedCity: candidate.city,
   };
+  const hasCrossCityConflict = Boolean(
+    (ignoredCity && normalizeCityName(ignoredCity.requestedCity) !== normalizedCandidateCity) ||
+      (normalizedCandidateCity &&
+        collectContextCities(context).length > 0 &&
+        !collectContextCities(context).includes(normalizedCandidateCity)) ||
+      (() => {
+        const sessionCity = normalizeCityName(readArchiveCity(context));
+        return Boolean(
+          sessionCity &&
+            sessionCity !== normalizedCandidateCity &&
+            isRecognizedCityName(sessionCity),
+        );
+      })() ||
+      hasConflictingContactRegion(context.session.contactName, candidate),
+  );
+  const canBypassCityConfirmation = hasCrossCityConflict
+    ? cityConfirmed || confirmedCityQualifiedPlace
+    : cityConfirmed || confirmedPlaceMatchesCity;
   if (ignoredCity || nationwideSearch) {
     const confirmation = resolveNationwideCityConfirmation({
       context,
@@ -490,7 +512,7 @@ function buildUniqueResult(params: {
       ignored: ignoredCity ?? null,
       anchoredByCity: params.anchoredByCity,
     });
-    if (confirmation && !cityConfirmed && !confirmedPlaceMatchesCity) {
+    if (confirmation && !canBypassCityConfirmation) {
       return {
         ...confirmation,
         ...confirmationArgs,
@@ -730,13 +752,16 @@ export function buildGeocodeTool(geocodingService: GeocodingService): ToolBuilde
 
       // 真歧义兜底：未传 city + 命中通用后缀黑名单 → 不打高德，直接让 Agent 反问
       // 标准地址重调可能带有「吾悦广场」等通名。显式市名只允许发起搜索，落账仍需核对本轮具体地点。
+      const embeddedCity = cityProvenance.ignored
+        ? scanGeoSignalsFromText(trimmedAddress).city
+        : null;
       const retryWithFullAddress =
-        cityProvenance.ignored &&
-        scanGeoSignalsFromText(trimmedAddress).cityHits.some(
-          (hit) =>
-            trimmedAddress.startsWith('市', hit.end) ||
-            trimmedAddress.slice(hit.start, hit.end).endsWith('市'),
-        );
+        embeddedCity &&
+        (embeddedCity.evidence === 'explicit_city' ||
+          embeddedCity.evidence === 'municipality_compact') &&
+        isRecognizedCityName(embeddedCity.value) &&
+        normalizeCityName(embeddedCity.value) ===
+          normalizeCityName(cityProvenance.ignored?.requestedCity);
       if (!normalizedCity && !retryWithFullAddress && hasGenericAmbiguousSuffix(trimmedAddress)) {
         return buildToolError({
           errorType: TOOL_ERROR_TYPES.GEOCODE_AMBIGUOUS_SUFFIX,

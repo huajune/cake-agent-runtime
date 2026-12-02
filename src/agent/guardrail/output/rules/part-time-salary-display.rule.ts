@@ -44,7 +44,11 @@ function resolveBoundJobs(
 }
 
 function monthlyPayStatements(clause: string): ReturnType<typeof extractQuantifiedJobFacts> {
-  if (clause.endsWith('？') || clause.endsWith('?')) return [];
+  if (
+    (clause.endsWith('？') || clause.endsWith('?')) &&
+    /(?:你|您)(?:问|说|要|想|找|期望|指|提到)/u.test(clause)
+  )
+    return [];
   const benefits = ['全勤奖', '房补', '餐补', '补贴', '奖金'];
   return extractQuantifiedJobFacts(clause).filter((fact) => {
     if (!isMonthlySalaryFact(fact.normalized)) return false;

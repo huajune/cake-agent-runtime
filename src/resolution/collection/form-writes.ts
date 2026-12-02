@@ -936,6 +936,7 @@ export function reconcileScheduleDraft(
     candidateTexts: readonly string[];
     requestedDate?: string;
     selectedInterviewTime?: string;
+    hasExplicitClockRequest?: boolean;
     sourceText?: string;
   },
 ): BookingCollectionForm {
@@ -946,6 +947,10 @@ export function reconcileScheduleDraft(
       .filter((slot) => slot.bookingAllowed && slot.interviewTime)
       .map((slot) => slot.interviewTime as string),
   );
+  const findLiveSlot = (time?: string): LiveBookableInterviewSlot | undefined =>
+    time
+      ? input.liveSlots.find((slot) => slot.bookingAllowed && slot.interviewTime === time)
+      : undefined;
   let previous = revalidateExistingScheduleDraft(
     form.scheduleDraft,
     liveSelectedTimes,
@@ -962,7 +967,13 @@ export function reconcileScheduleDraft(
 
   if (
     previous?.selectedInterviewTime &&
-    selectedInterviewPeriodConflicts(previous.selectedInterviewTime, sourceText)
+    selectedInterviewPeriodConflicts(
+      previous.selectedInterviewTime,
+      sourceText,
+      undefined,
+      [],
+      findLiveSlot(previous.selectedInterviewTime),
+    )
   ) {
     const { selectedInterviewTime: _superseded, ...dateOnly } = previous;
     previous = dateOnly;
@@ -974,6 +985,7 @@ export function reconcileScheduleDraft(
 
   if (
     !explicitSelected &&
+    !input.hasExplicitClockRequest &&
     requestedDate &&
     requestedDate === previous?.requestedDate &&
     previous.selectedInterviewTime
@@ -995,7 +1007,15 @@ export function reconcileScheduleDraft(
     if (onDate.length === 1) selectedInterviewTime = onDate[0];
   }
 
-  if (selectedInterviewPeriodConflicts(selectedInterviewTime, sourceText))
+  if (
+    selectedInterviewPeriodConflicts(
+      selectedInterviewTime,
+      sourceText,
+      undefined,
+      [],
+      findLiveSlot(selectedInterviewTime),
+    )
+  )
     selectedInterviewTime = undefined;
 
   const next: BookingScheduleDraft | undefined =

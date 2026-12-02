@@ -691,6 +691,9 @@ export function buildInterviewPrecheckTool(
             candidateTexts,
             ...(explicitRequestedDate ? { requestedDate: explicitRequestedDate } : {}),
             ...(selectedInterviewTime ? { selectedInterviewTime } : {}),
+            ...(rawScheduleRequest && /\d{1,2}:\d{2}/u.test(rawScheduleRequest)
+              ? { hasExplicitClockRequest: true }
+              : {}),
             ...(rawScheduleRequest && candidateTexts.at(-1)
               ? { sourceText: candidateTexts.at(-1) }
               : {}),

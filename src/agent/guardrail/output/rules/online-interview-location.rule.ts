@@ -116,17 +116,21 @@ export function detectOnlineInterviewLocationClaim(
   for (const { kind, pattern } of INTERVIEW_LOCATION_CLAIM_PATTERNS) {
     const isStoreVisit = kind === '指引到店面试' || kind === '面试当天到店';
     const violation = isStoreVisit
-      ? replyText
-          .split(/[。！？；;\n]/u)
-          .some((sentence) =>
-            sentence
-              .split(/[，,]/u)
-              .some((clause, index, clauses) =>
-                [...clause.matchAll(new RegExp(pattern, 'gu'))].some(
-                  (match) => !isQualifiedStoreVisit(clause, clauses[index - 1] ?? '', match),
-                ),
-              ),
-          )
+      ? replyText.split(/[。！？；;\n]/u).some((sentence) =>
+          [...sentence.matchAll(new RegExp(pattern, 'gu'))].some((match) => {
+            const matchStart = match.index ?? 0;
+            const before = sentence.slice(0, matchStart);
+            const parts = before.split(/[，,]/u);
+            const currentPrefix = parts.at(-1) ?? '';
+            const previousClause = parts.length >= 2 ? (parts.at(-2) ?? '') : '';
+            const clauseStart = matchStart - currentPrefix.length;
+            const localMatch = Object.assign([...match], {
+              index: matchStart - clauseStart,
+              input: sentence.slice(clauseStart),
+            }) as RegExpMatchArray;
+            return !isQualifiedStoreVisit(sentence.slice(clauseStart), previousClause, localMatch);
+          }),
+        )
       : pattern.test(replyText);
     if (!violation) continue;
     const method = interviewMethod ?? '无需到店';
