@@ -3,8 +3,31 @@ import {
   readOrdinaryReplyEffects,
 } from '@channels/wecom/message/application/ordinary-reply-effects';
 import { TurnFinalizer } from '@agent/runner/turn-finalizer';
+import { blocksReplay } from '@agent/generator/tool-call-analysis';
 
 describe('ordinary reply local facts', () => {
+  it.each(['duliday_cancel_work_order', 'duliday_modify_interview_time'])(
+    'preserves the replay decision for %s when recovering persisted effects',
+    (toolName) => {
+      for (const success of [true, false]) {
+        const effects = ordinaryReplyEffects(
+          [{ toolName, args: { workOrderId: 42 }, result: { success } }],
+          {
+            traceId: 'trace',
+            logicalTurnId: 'turn',
+            inputOccurredAt: '2026-11-06T01:00:00Z',
+            corpId: 'corp',
+            userId: 'user',
+            chatId: 'chat',
+          },
+        );
+        const { toolCalls } = readOrdinaryReplyEffects(JSON.parse(JSON.stringify(effects)));
+        expect(toolCalls).toEqual([{ toolName, args: {}, result: { success, workOrderId: 42 } }]);
+        expect(blocksReplay(toolCalls[0])).toBe(success);
+      }
+    },
+  );
+
   it('keeps work-order outcomes without persisting reply text, arguments or unrelated tools', () => {
     const effects = ordinaryReplyEffects(
       [
