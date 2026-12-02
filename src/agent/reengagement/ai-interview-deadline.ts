@@ -7,7 +7,7 @@ const CLOCK =
 const DATE =
   '(?:(?:\\d{4}[-/年])?\\d{1,2}[-/月]\\d{1,2}[日号]?|(?:本|下)?(?:周|星期)[一二三四五六日天]|[今明后][天日]|[次当]日|当天)';
 const DEADLINE_FACT = new RegExp(
-  `(?:(?<day>${DATE})?(?<clock>\\d{2}:\\d{2})|(?<dateOnly>${DATE}))`,
+  `(?:(?:(?<day>${DATE})[,、]?(?:的|最晚|最迟|截止时间是|截止时间为)?)?(?<clock>\\d{2}:\\d{2})|(?<dateOnly>${DATE}))`,
   'gu',
 );
 
