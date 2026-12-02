@@ -207,6 +207,41 @@
       "envFiles": [],
       "verification": [],
       "level": "patch"
+    },
+    {
+      "number": "1626",
+      "url": "https://github.com/huajune/cake-agent-runtime/pull/1626",
+      "title": "面后工单隔离、首轮记忆边界与培训包非篡改术语提示（WP7/WP8/WP9）",
+      "author": "huajune",
+      "mergedAt": "2026-12-02",
+      "opsNotes": [
+        "**面后跟进、记忆隔离与候选人表述** ✅ 已修复",
+        "- 候选人已面试或入职后咨询结果、试工或报到改期时，系统会区分当前状态并及时转真人跟进，不再倒退重新推荐岗位或重新报名；AI 面试截止提醒统一按真实报名时间核对。",
+        "- 老客重新发起咨询时，首轮回复不再错带历史旧对话里的话题或把旧记录当成当前意向；明确查询不到岗位时，按实际查询范围如实说明。",
+        "- 开场只报招聘经理身份，不主动展开个人微信；岗位福利里涉及培训包「服务费」时保留原文并向模型补充术语口径说明，防止把培训补贴误说成收费，同时杜绝把自付条款误改写成补贴。"
+      ],
+      "businessUpdates": [
+        "面后工单隔离、首轮记忆边界与培训包非篡改术语提示（WP7/WP8/WP9）",
+        "保留 AI 面试截止句中的相对日期并与后续钟点绑定校验"
+      ],
+      "summary": [
+        "面后工单隔离、首轮记忆边界与培训包非篡改术语提示（WP7/WP8/WP9）",
+        "保留 AI 面试截止句中的相对日期并与后续钟点绑定校验"
+      ],
+      "features": [],
+      "fixes": [],
+      "optimizations": [],
+      "ops": [
+        "面后工单隔离、首轮记忆边界与培训包非篡改术语提示（WP7/WP8/WP9）",
+        "保留 AI 面试截止句中的相对日期并与后续钟点绑定校验"
+      ],
+      "config": [],
+      "envFiles": [],
+      "verification": [
+        "`pnpm run quality-ledger:validate`、`pnpm run business-rules:validate`（55 条规则通过）、`pnpm run lint:check`、`pnpm run typecheck` 通过。",
+        "推送前执行完整 `pnpm run ci:check`（构建 + 全量单测）。"
+      ],
+      "level": "patch"
     }
   ],
   "lastRelease": {
@@ -373,5 +408,5 @@
       }
     ]
   },
-  "lastAnalyzedSha": "ab345a4b20f4c142a63b6fece2cf1773edf2b40d"
+  "lastAnalyzedSha": "e15b96c10b2f69b8df783dad0696058a305268c4"
 }
