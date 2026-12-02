@@ -26,6 +26,22 @@ describe('detectBookingDoneClaimWithoutSubmission', () => {
       ).toBe('replan');
     },
   );
+  it.each(['资料这边已经帮你登记好了', '你的信息刚才已经帮你登记好了'])(
+    '仅回执材料登记：%s',
+    (reply) => {
+      expect(detectBookingDoneClaimWithoutSubmission(reply, [], { activeBookings: [] })).toBeNull();
+    },
+  );
+
+  it.each(['资料已收到，面试已经帮你登记好了', '你的资料和预约已经帮你登记好了'])(
+    '仍核验面试或预约回执：%s',
+    (reply) => {
+      expect(
+        detectBookingDoneClaimWithoutSubmission(reply, [], { activeBookings: [] })?.action,
+      ).toBe('replan');
+    },
+  );
+
   it('零 booking 调用却宣称"已帮你报好"时命中 observe', () => {
     const hit = detectBookingDoneClaimWithoutSubmission('已帮你报好名啦，明天下午2点到店面试', []);
     expect(hit?.ruleId).toBe('booking_done_claim_without_submission');

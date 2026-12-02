@@ -42,6 +42,28 @@ describe('HardRulesService restored sentinels', () => {
       );
     });
 
+    it('非点名查岗只返回一个新岗位时，也按工具给出的结算核对', () => {
+      const search = {
+        toolName: 'duliday_job_list',
+        args: {},
+        result: { resultCount: 1, rawData: { salaryPeriod: '月结' } },
+      };
+      expect(detectSettlementCycleMismatch('这家月结。', [search], 88)).toBeNull();
+      expect(detectSettlementCycleMismatch('这家日结。', [search], 88)?.ruleId).toBe(
+        'settlement_cycle_mismatch',
+      );
+      expect(
+        detectSettlementCycleMismatch(
+          '这家日结。',
+          [{ ...search, result: { ...search.result, resultCount: 0 } }],
+          88,
+        ),
+      ).toBeNull();
+      expect(
+        detectSettlementCycleMismatch('这家日结。', [{ ...search, args: { jobIdList: [99] } }], 88),
+      ).toBeNull();
+    });
+
     it('只豁免真实预检模板逐行回显，另行作出的保险承诺仍需观察', () => {
       const field = '是否有社保：在缴 / 未缴';
       const call = {

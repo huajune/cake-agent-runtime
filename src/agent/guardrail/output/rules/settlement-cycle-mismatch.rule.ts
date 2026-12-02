@@ -58,7 +58,7 @@ function callTargetsJob(call: AgentToolCall, focusJobId: number | undefined): bo
   if (focusJobId === undefined) return true;
   const jobIdList = call.args.jobIdList;
   const result = call.result as { resultCount?: number } | null;
-  if ((!Array.isArray(jobIdList) || jobIdList.length === 0) && (result?.resultCount ?? 0) > 1)
+  if ((!Array.isArray(jobIdList) || jobIdList.length === 0) && (result?.resultCount ?? 0) >= 1)
     return true;
   return Array.isArray(jobIdList) && jobIdList.some((value) => Number(value) === focusJobId);
 }
