@@ -539,6 +539,20 @@ describe('duliday_interview_booking（form → labelList）', () => {
     expect(sponge.bookInterview).not.toHaveBeenCalled();
   });
 
+  it('已选定 14:00 面试后本轮回答班次偏好「晚上」，不误当成改约晚上面试而拒绝合法预约', async () => {
+    sponge.fetchJobs.mockResolvedValue({ jobs: [JOB_WITH_WINDOWS] });
+    const time = getTomorrowDate() + ' 14:00:00';
+    currentForm.scheduleDraft = {
+      requestedDate: getTomorrowDate(),
+      selectedInterviewTime: time,
+      sourceText: '明天14点',
+    };
+    context.turnInput.currentUserMessage = '晚上';
+    const result = await execute({ jobId: 100, interviewTime: time });
+    expect(result.success).toBe(true);
+    expect(sponge.bookInterview).toHaveBeenCalledTimes(1);
+  });
+
   it('外部预填未确认时，即使时间草稿正确也拒绝旁路提交', async () => {
     sponge.fetchJobs.mockResolvedValue({ jobs: [JOB_WITH_WINDOWS] });
     const interviewTime = `${getTomorrowDate()} 10:00:00`;

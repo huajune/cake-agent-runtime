@@ -407,9 +407,7 @@ export function buildInterviewBookingTool(
             interviewTime,
             currentCandidateBrand: context.turnInput.currentCandidateBrand,
             requestedPeriod: form.scheduleDraft?.requestedPeriod,
-            timeSelection: context.turnInput.currentUserMessage,
             savedTimeSelection: form.scheduleDraft?.sourceText,
-            messages: context.turnInput.messages,
           });
           if (guardFailure) return fail(guardFailure);
 
