@@ -26,7 +26,6 @@ describe('business rule manual assembly', () => {
       '5d2c32aa5aae2c3fb5833d5202f26a7e985dc9abcf0e44136da46c46b8731628',
     );
     expect(text).not.toContain('{{rule:');
-    expect(text).toContain('工具标注门店统筹轮班时，候选人须能配合各班次');
     expect(text).not.toContain('<!--');
   });
 

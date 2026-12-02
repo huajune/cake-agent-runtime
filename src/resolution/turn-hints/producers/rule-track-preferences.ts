@@ -222,7 +222,7 @@ function exclusiveWeekendClause(clause: string, trailing: string): boolean {
   const value = clause.trim();
   const match = EXCLUSIVE_WEEKEND.exec(value);
   if (!match) return false;
-  return !/(?:不(?:是|仅|止|光)?|并非|并非我|不是我|不要|没有说|不代表)$/u.test(
+  return !/(?:不(?:是|仅|止|光)?|并非|并非我|不是我|不要|(?:没(?:有)?说|不是说)我?|不代表)$/u.test(
     value.slice(0, match.index).trimEnd(),
   );
 }

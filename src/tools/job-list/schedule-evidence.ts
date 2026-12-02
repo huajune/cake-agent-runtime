@@ -35,12 +35,14 @@ export function verifyScheduleCitation(
 function hasExclusiveAnswer(answer: VerifiedCollectionAnswer): boolean {
   const stripNumber = (text: string) => text.trim().replace(/^(?:\(\d+\)|\d+[、.)])\s*/u, '');
   const quote = stripNumber(answer.quote.normalize('NFKC'));
-  const separator = quote.indexOf(':');
+  const title = stripNumber(answer.labelTitle.normalize('NFKC'));
+  const afterTitle = quote.startsWith(title) ? quote.slice(title.length).trimStart() : '';
   let value = quote;
-  if (separator >= 0) {
-    if (quote.slice(0, separator).trim() !== stripNumber(answer.labelTitle.normalize('NFKC')))
-      return false;
-    value = stripNumber(quote.slice(separator + 1));
+  if (afterTitle.startsWith(':')) {
+    value = stripNumber(afterTitle.slice(1));
+  } else if (quote.replace(/\d{1,2}:\d{2}/gu, '').includes(':')) {
+    // 时刻属于答案，其他字段的标题不能为本题提供证据。
+    return false;
   }
   if (value.startsWith('(') && value.endsWith(')')) value = value.slice(1, -1).trim();
   return hasExclusiveWeekendEvidence(value);

@@ -191,6 +191,14 @@ describe('extractScheduleConstraintStructured', () => {
     expect(extractScheduleConstraintStructured(text)?.onlyWeekends).toBe(true);
     expect(verifyScheduleQuote(text, [text], true)).toBe(true);
   });
+  it.each([
+    ['我没说只能周末上班', false],
+    ['我不是说我只能周末上班', false],
+    ['我说我只能周末上班', true],
+  ] as const)('按原话核对是否确认只能周末上班 %s', (text, expected) => {
+    expect(extractScheduleConstraintStructured(text)?.onlyWeekends === true).toBe(expected);
+    expect(verifyScheduleQuote('只能周末上班', [text], true)).toBe(expected);
+  });
   it.each([['一个月最多上两三天', 0.7], ['一个月最多上一两天', 0.47]])('月天数约数取上界 %s', (text, cap) => {
     expect(extractScheduleConstraintStructured(String(text))?.maxDaysPerWeek).toBe(cap);
   });
