@@ -1,4 +1,5 @@
 import { MemorySection } from '@agent/generator/context/sections/semantic/memory.section';
+import { resolveContactCityHint } from '@agent/generator/preparation/contact-city-hint';
 import type { MemoryPromptView } from '@agent/generator/context/sections/semantic/memory.section';
 import {
   hasCurrentBookingInformation,
@@ -67,7 +68,7 @@ describe('MemorySection', () => {
       booking: { state: 'none' },
       realtimeGroups: [],
       contactBrandAliases: [],
-      contactCityHint: '佛山',
+      contactCityHint: resolveContactCityHint('招聘 佛山', null),
       currentLaborFormIntent: { kind: 'ignore' },
       activeLaborForm: null,
     } as unknown as MemoryPromptView;
@@ -78,7 +79,10 @@ describe('MemorySection', () => {
       '企微显示名称/备注含城市：佛山（来自昵称或运营备注，不是候选人陈述）',
     );
     expect(
-      section.build({ ...baseCtx, memory: { ...memory, contactCityHint: null } }),
+      section.build({
+        ...baseCtx,
+        memory: { ...memory, contactCityHint: resolveContactCityHint('江西KFC', null) },
+      }),
     ).not.toContain('城市线索');
   });
 

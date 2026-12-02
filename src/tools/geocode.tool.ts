@@ -316,19 +316,31 @@ function collectContextCities(context: ToolBuildContext): string[] {
   return [...cities];
 }
 
-const provinceHints = getAvailableSpongeProvinces().map(normalizeProvinceName);
+const provinceByHint = new Map(
+  getAvailableSpongeProvinces().map((name) => [normalizeProvinceName(name), name]),
+);
 
 /** 联系人备注只做反证；不能据此确权城市或向候选人披露备注。 */
 function hasConflictingContactRegion(contactName: string | undefined, candidate: GeocodeCandidate) {
   if (!contactName) return false;
   const name = maskCityPrefixedBusinessNames(contactName);
   const city = scanGeoSignalsFromText(name).city;
+  const candidateCity = normalizeCityName(candidate.city);
   if (city?.evidence === 'explicit_city' || city?.evidence === 'municipality_compact') {
-    if (normalizeCityName(city.value) !== normalizeCityName(candidate.city)) return true;
+    const hint = normalizeCityName(city.value);
+    const province = hint && provinceByHint.get(hint);
+    if ((!province || province.endsWith('市')) && hint !== candidateCity) return true;
   }
-  const province = candidate.province || resolveProvinceFromAdministrativeArea(candidate.city);
+  const municipalProvince = candidateCity && provinceByHint.get(candidateCity);
+  const province =
+    candidate.province ||
+    (municipalProvince?.endsWith('市')
+      ? municipalProvince
+      : resolveProvinceFromAdministrativeArea(candidate.city));
   if (!province) return false;
-  const hints = provinceHints.filter((hint) => mentionsPlaceNameStandalone(name, hint));
+  const hints = [...provinceByHint.keys()].filter((hint) =>
+    mentionsPlaceNameStandalone(name, hint),
+  );
   return hints.length > 0 && !hints.includes(normalizeProvinceName(province));
 }
 
@@ -343,6 +355,7 @@ function resolveNationwideCityConfirmation(params: {
   candidate: GeocodeCandidate;
   queryAddress: string;
   ignored: IgnoredCityInput | null;
+  anchoredByCity?: boolean;
 }) {
   const { context, candidate, queryAddress, ignored } = params;
   const resolvedCity = normalizeCityName(candidate.city);
@@ -366,6 +379,7 @@ function resolveNationwideCityConfirmation(params: {
   const contextCities = collectContextCities(context);
   const compact = queryAddress.replace(/\s+/gu, '');
   const shortUnscopedPlace =
+    !params.anchoredByCity &&
     /^\p{Script=Han}{1,3}$/u.test(compact) &&
     !(isRecognizedCityName(compact) && normalizeCityName(compact) === resolvedCity) &&
     !isUniqueDistrictMatch(compact, candidate.district);
@@ -383,12 +397,7 @@ function resolveNationwideCityConfirmation(params: {
   if (evidence.decision === 'allow') {
     if (evidence.matchedBy === 'confirmed_question' || evidence.matchedBy === 'turn_map_screenshot')
       return null;
-    if (
-      !shortUnscopedPlace &&
-      evidence.matchedBy === 'user_text' &&
-      !mentionsPlaceNameStandalone(compact, resolvedCity)
-    )
-      return null;
+    if (!shortUnscopedPlace && evidence.matchedBy === 'user_text') return null;
     if (
       !shortUnscopedPlace &&
       !sessionConflict &&
@@ -436,16 +445,18 @@ function buildUniqueResult(params: {
   requireEchoOf?: string;
   /** 本次是 city=null 的全国搜索（无锚点/无地址行政回显印证）；城市确权只记 medium。 */
   nationwideSearch?: boolean;
+  anchoredByCity?: boolean;
   ignoredCity?: IgnoredCityInput | null;
 }) {
   const { context, candidate, queryAddress, extra, requireEchoOf, nationwideSearch, ignoredCity } =
     params;
-  if (ignoredCity) {
+  if (ignoredCity || nationwideSearch) {
     const confirmation = resolveNationwideCityConfirmation({
       context,
       candidate,
       queryAddress,
-      ignored: ignoredCity,
+      ignored: ignoredCity ?? null,
+      anchoredByCity: params.anchoredByCity,
     });
     if (confirmation) return confirmation;
   }
@@ -630,7 +641,19 @@ export function buildGeocodeTool(geocodingService: GeocodingService): ToolBuilde
   return (context) => {
     const runGeocode = async ({ address, city }: z.infer<typeof inputSchema>) => {
       const trimmedAddress = address?.trim() ?? '';
-      const requestedCity = city?.trim() || null;
+      let requestedCity = city?.trim() || null;
+      if (!requestedCity && hasGenericAmbiguousSuffix(trimmedAddress)) {
+        const embedded = scanGeoSignalsFromText(trimmedAddress).city;
+        if (
+          embedded &&
+          (embedded.evidence === 'explicit_city' || embedded.evidence === 'municipality_compact') &&
+          isRecognizedCityName(embedded.value)
+        ) {
+          const evidence = evaluateCityProvenance(context, embedded.value, true);
+          if (evidence.decision === 'allow' && evidence.matchedBy === 'user_text')
+            requestedCity = embedded.value;
+        }
+      }
       const cityProvenance = resolveProvenancedCity(context, requestedCity);
       const result = await resolveAddress(trimmedAddress, cityProvenance);
       // 被出处门忽略的 city 必须回执：静默全国搜后模型会把别城结果当「已确认城市」。
@@ -695,6 +718,7 @@ export function buildGeocodeTool(geocodingService: GeocodingService): ToolBuilde
               queryAddress: trimmedAddress,
               ignoredCity: cityProvenance.ignored,
               nationwideSearch: !normalizedCity,
+              anchoredByCity: Boolean(applicableAnchor.city),
             });
           }
 
@@ -750,6 +774,7 @@ export function buildGeocodeTool(geocodingService: GeocodingService): ToolBuilde
               queryAddress: contextualAddress,
               ignoredCity: cityProvenance.ignored,
               nationwideSearch: !contextualCity,
+              anchoredByCity: Boolean(applicableAnchor.city),
               ...(crossCityCorrection ? { requireEchoOf: trimmedAddress } : {}),
               extra: {
                 contextCorrection: {
@@ -810,16 +835,6 @@ export function buildGeocodeTool(geocodingService: GeocodingService): ToolBuilde
                 },
               });
             }
-
-            // 全国搜 unique 的城市交叉核对：模型传的 city 被忽略却落到别城、或与候选人所在群/
-            // 在途预约门店城市不一致时，先让候选人确认，不写锚点、不宣称已确认城市。
-            const confirmation = resolveNationwideCityConfirmation({
-              context,
-              candidate: anchor,
-              queryAddress: trimmedAddress,
-              ignored: cityProvenance.ignored,
-            });
-            if (confirmation) return confirmation;
           }
 
           return buildUniqueResult({

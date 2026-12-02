@@ -19,6 +19,7 @@
 import { createHash } from 'crypto';
 import { readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
+import { nationalDistrictStem } from '../../src/resolution/geo/geo-name.normalizer';
 
 interface CityRecord {
   code: string;
@@ -138,7 +139,9 @@ export function buildNationalCountyMapping(): GeneratedMappingResult {
   const seenStems = new Set<string>();
   const ambiguousStems = new Set<string>();
   for (const area of areas) {
-    const stem = area.name.replace(/[区县市]$/u, '');
+    const stem = area.name.endsWith('市')
+      ? area.name.slice(0, -1)
+      : nationalDistrictStem(area.name);
     if (stem.length < 2 || DISTRICT_NAME_EXCLUSIONS.has(area.name)) continue;
     if (seenStems.has(stem)) ambiguousStems.add(stem);
     seenStems.add(stem);
