@@ -9,9 +9,9 @@ const {
   parseArgs,
   validateNotice,
 } = require('../../scripts/ops-release-notice/send-notice-card');
-const example = require('../../src/skills/ship-release/references/ops-release-notice-example.json');
+const example = require('../../.agents/skills/ship-release/references/ops-release-notice-example.json');
 
-const EXAMPLE_PATH = 'src/skills/ship-release/references/ops-release-notice-example.json';
+const EXAMPLE_PATH = '.agents/skills/ship-release/references/ops-release-notice-example.json';
 
 type CardElement = { tag: string; content?: string; text?: { content: string } };
 
