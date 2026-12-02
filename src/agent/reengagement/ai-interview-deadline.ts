@@ -53,7 +53,7 @@ function calendarDay(text: string, at: number | null): string | null {
   return formatLocalDate(new Date(at + offset * DAY_MS));
 }
 
-function deadlineFacts(text: string, at: number | null, signupAt?: number) {
+function deadlineFacts(text: string, at: number | null, now: number, signupAt?: number) {
   return Array.from(text.matchAll(DEADLINE_FACT)).flatMap((match) => {
     const { day, clock, dateOnly } = match.groups!;
     const date = day ?? dateOnly;
@@ -69,7 +69,11 @@ function deadlineFacts(text: string, at: number | null, signupAt?: number) {
     const relativeToSignup =
       (date === '次日' || date === '当日' || date === '当天') &&
       (prefix.endsWith('报名') || prefix.endsWith('报名后'));
-    const referenceAt = relativeToSignup && Number.isFinite(signupAt) ? signupAt! : at;
+    // “报名次日”只按报名事件换算；无时间戳岗位的纯月日可使用当前日历年。
+    let referenceAt = at;
+    if (relativeToSignup)
+      referenceAt = signupAt !== undefined && Number.isFinite(signupAt) ? signupAt : null;
+    else if (date && /^\d/u.test(date) && referenceAt === null) referenceAt = now;
     return [{ day: date ? calendarDay(date, referenceAt) : undefined, clock }];
   });
 }
@@ -82,17 +86,18 @@ export function hasAttestedAiDeadline(
   now: number,
   signupAt?: number,
 ): boolean {
-  const facts = deadlineFacts(normalizeNotice(message), now);
+  const facts = deadlineFacts(normalizeNotice(message), now, now, signupAt);
   if (!facts.length) return true;
   const cited = normalizeNotice(quote);
   if (!cited) return false;
   return sources.some(({ text, sentAt }) => {
     if (!normalizeNotice(text).includes(cited)) return false;
-    const evidence = deadlineFacts(cited, sentAt, signupAt);
+    const evidence = deadlineFacts(cited, sentAt, now, signupAt);
     return facts.every((fact) =>
       evidence.some((source) => {
-        if (source.day === null || (fact.day && fact.day !== source.day)) return false;
-        if (!fact.day && source.day && source.day < formatLocalDate(new Date(now))) return false;
+        if (fact.day === null || source.day === null || (fact.day && fact.day !== source.day))
+          return false;
+        if (!fact.day && source.day && source.day !== formatLocalDate(new Date(now))) return false;
         return !fact.clock || fact.clock === source.clock;
       }),
     );
