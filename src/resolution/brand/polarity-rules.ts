@@ -64,11 +64,12 @@ export function detectGlobalBrandControls(text: string): GlobalBrandControl[] {
  * 品牌前置否定词（作用于归一化子句里品牌片段之前的窗口）。
  * "要不要/去不去/想不想"是疑问式（查询即意向，positive），须先排除。
  */
-const PRECEDING_NEGATION_TAIL = /(?:不要|不想去|不去|别推|排除|除了|不考虑)$/;
-const PRECEDING_INTERROGATIVE_TAIL = /(?:要不要|去不去|想不想|做不做|干不干)$/;
+const PRECEDING_NEGATION_TAIL = /(?:不要|不想去|不去|不做|不干|不报|别推|排除|除了|不考虑)$/;
+const PRECEDING_INTERROGATIVE_TAIL = /(?:要不要|去不去|想不想|做不做|干不干|报不报)$/;
 
 /** 品牌后置否定头（作用于品牌片段之后的窗口）。 */
-const FOLLOWING_NEGATION_HEAD = /^(?:就|也|都|我)?(?:不要了?|不去了?|不考虑|不行|算了|就算了)/;
+const FOLLOWING_NEGATION_HEAD =
+  /^(?:就|也|都|我)?(?:不要了?|不去了?|不做|不干|不报|不考虑|不行|算了|就算了)/;
 
 /** “品牌不要人嘛 / 不招人吗”是在问招聘状态，不是表达品牌排斥。 */
 const FOLLOWING_HIRING_QUESTION_HEAD =
@@ -156,7 +157,7 @@ export function isBrandSpanHistoryContext(
  * （"不要全家" → "全家"）。只服务匹配通道，极性判定仍在原子句上进行。
  */
 const POLARITY_CONTROL_STRIP_REGEX =
-  /不要|不想去|不去|别推|排除|除了|不考虑|不行|就算了|算了|都可以|都行|都能/g;
+  /不要|不想去|不去|不做|不干|不报|别推|排除|除了|不考虑|不行|就算了|算了|都可以|都行|都能/g;
 
 export function stripPolarityControlWords(normalizedText: string): string {
   return normalizedText.replace(POLARITY_CONTROL_STRIP_REGEX, '');

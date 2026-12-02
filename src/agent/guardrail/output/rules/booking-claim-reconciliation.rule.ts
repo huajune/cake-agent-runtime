@@ -101,7 +101,22 @@ export function detectBookingDoneClaimWithoutSubmission(
   context: BookingClaimContext = {},
 ): RuleContradiction | null {
   if (!text.trim()) return null;
-  if (!BOOKING_DONE_CLAIM_PATTERN.test(text)) return null;
+  const claims = text.matchAll(new RegExp(BOOKING_DONE_CLAIM_PATTERN.source, 'gu'));
+  const hasBookingClaim = [...claims].some((claim) => {
+    if (!claim[0].endsWith('登记好')) return true;
+    const clauseBoundary = /[，,。.!！？?；;\n]/u;
+    const before = text.slice(0, claim.index).split(clauseBoundary).pop() ?? '';
+    const after = text
+      .slice(claim.index + claim[0].length)
+      .split(clauseBoundary, 1)[0]
+      .replace(/^了/u, '')
+      .trimStart();
+    if (['报名', '预约', '面试'].some((object) => before.includes(object))) return true;
+    return !['资料', '信息', '简历', '表单'].some(
+      (object) => before.includes(object) || after.startsWith(object),
+    );
+  });
+  if (!hasBookingClaim) return null;
   if (context.pendingAdditionalCandidateJobId !== undefined) {
     return createOutputRuleFinding(
       'booking_done_claim_no_work_order',

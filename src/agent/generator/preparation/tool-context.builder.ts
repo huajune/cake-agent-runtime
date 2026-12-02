@@ -19,7 +19,7 @@ import type {
   ToolBookingWorkOrderRef,
 } from '@shared-types/tool.types';
 import type { GeocodeLocationAnchor, TurnLedger } from '@shared-types/turn.types';
-import type { SessionBrandState } from '@resolution/brand/brand-resolution.types';
+import type { SessionBrandRef, SessionBrandState } from '@resolution/brand/brand-resolution.types';
 import { type LaborFormIntentDecision } from '@resolution/labor-form';
 import type { CandidatePrefillField, CandidatePrefillHints } from '@resolution/candidate/types';
 import { unwrapUserProfileFacts } from '@memory/long-term/long-term.types';
@@ -189,10 +189,12 @@ export function resolveToolContextModel(input: {
   bookingWorkOrders?: ToolBookingWorkOrderRef[];
   /** 剥时间后缀内容 → 视觉事实 sheet；出处公证据此认简历/证件类自陈材料。 */
   visualSheetsByContent?: ReadonlyMap<string, FinalizedVisualFactSheet>;
+  currentCandidateBrand?: SessionBrandRef | string;
   /** 与 normalizedMessages 同批计算的「真人正在沟通」态；缺省 false（见 ToolTurnInputContext）。 */
   humanTakeoverActive?: boolean;
   /** 候选人当前已在的兼职群城市（实时核验结果；见 ToolArchiveContext.realtimeGroupCities）。 */
   realtimeGroupCities?: string[];
+  availableGroupCities?: ReadonlySet<string>;
 }): ToolContextModel {
   const {
     params,
@@ -280,6 +282,8 @@ export function resolveToolContextModel(input: {
     },
     turnInput: {
       messages: normalizedMessages,
+      availableGroupCities: input.availableGroupCities,
+      currentCandidateBrand: input.currentCandidateBrand,
       humanTakeoverActive: input.humanTakeoverActive ?? false,
       corpusBlocks: conversationCorpusBlocks,
       currentUserMessage,

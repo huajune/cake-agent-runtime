@@ -2,7 +2,10 @@ import { normalizeHealthCertificateState } from '@resolution/candidate/health-ce
 import { inferCitiesFromGeoSignals } from '@resolution/geo/city-adjudicator';
 import { isConcreteCityScope } from '@resolution/geo';
 import { parseCandidateFieldsFromText } from '@resolution/candidate';
-import { extractCandidateTextsFromCorpus } from '@resolution/signal/self-report';
+import {
+  extractCandidateTexts,
+  extractCandidateTextsFromCorpus,
+} from '@resolution/signal/self-report';
 import {
   isUserProfileFactValue,
   unwrapUserProfileFactValue,
@@ -16,8 +19,10 @@ import type {
 import { unwrapSessionFacts, unwrapSessionFactValue } from '@memory/short-term/short-term.types';
 import type { RecommendedJobSummary } from '@resolution/job/types';
 import { classifyStudentEligibility } from '@resolution/job';
+import { declarativeOptionSegments } from '@resolution/collection/option-matching';
 import type {
   BrandResolutionSource,
+  SessionBrandRef,
   SessionBrandState,
 } from '@resolution/brand/brand-resolution.types';
 import {
@@ -56,7 +61,8 @@ import { selectVisibleSessionJobs } from '@resolution/labor-form';
 import { extractTextFromContent, HUMAN_AGENT_MESSAGE_MARKER } from './conversation-normalizer';
 import { resolveToolContextModel, type ToolContextModel } from './tool-context.builder';
 import type { LoadedGeoAnchor } from './turn-data-loader.service';
-import { resolveBrandMentionKeys } from '@resolution/brand/brand-matcher';
+import { resolveBrands, resolveBrandMentionKeys } from '@resolution/brand/brand-matcher';
+import { adjudicateBrandState, initBrandState } from '@resolution/brand/state-policy';
 import { resolveContactCityHint } from './contact-city-hint';
 import {
   getSessionSummaryEnd,
@@ -253,6 +259,11 @@ export function resolveTurnContext(input: {
       }
     : null;
   const toolModel = resolveToolContextModel({
+    currentCandidateBrand: currentBookingBrand(
+      normalizedInput.currentTurnTexts,
+      sources,
+      params.contactName,
+    ),
     params,
     memory: sources.memory,
     normalizedMessages,
@@ -272,6 +283,7 @@ export function resolveTurnContext(input: {
     realtimeGroupCities: sources.realtimeGroups
       .map((group) => group.city)
       .filter(isConcreteCityScope),
+    availableGroupCities: sources.availableGroupCities,
   });
 
   return {
@@ -282,6 +294,23 @@ export function resolveTurnContext(input: {
     initialGeoResolution: sources.geoAnchor,
     memorySnapshot: buildMemorySnapshot(sources.memory, entryStage),
   };
+}
+
+/** 当前候选人文本做一次独立品牌裁决，排除否定、履历、品类和歧义，不读历史主品牌。 */
+function currentBookingBrand(
+  messages: readonly string[],
+  sources: TurnSourceSnapshot,
+  contactName?: string,
+): SessionBrandRef | undefined {
+  const texts = extractCandidateTexts(messages.map((content) => ({ role: 'user', content })));
+  const signals = texts.flatMap((text) =>
+    declarativeOptionSegments(text).flatMap((statement) =>
+      resolveBrands(statement, 'user_text', sources.brandCatalog ?? [], contactName),
+    ),
+  );
+  if (signals.some((signal) => signal.ambiguous)) return undefined;
+  const grounded = signals.filter((signal) => !signal.historyContext);
+  return adjudicateBrandState(initBrandState({}), grounded).currentBrand ?? undefined;
 }
 
 /**

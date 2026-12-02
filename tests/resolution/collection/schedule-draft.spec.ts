@@ -20,6 +20,64 @@ const liveSlots = [
 ];
 
 describe('reconcileScheduleDraft', () => {
+  it.each([
+    ['明天下午', undefined],
+    ['好的，明天下午有空', undefined],
+    ['明天上午', SLOT_C],
+  ])('唯一上午的场次核对候选人声明 %s', (sourceText, expected) => {
+    const input = {
+      waitNotice: false,
+      liveSlots,
+      candidateTexts: [sourceText!],
+      requestedDate: '2026-09-02',
+      sourceText,
+    };
+    expect(
+      reconcileScheduleDraft(createForm({ jobId: 100, contract: [FIELD] }), input).scheduleDraft
+        ?.selectedInterviewTime,
+    ).toBe(expected);
+  });
+  it('重提同一日期并改半天时清除旧上午预约，等可用下午场次', () => {
+    const form = createForm({ jobId: 100, contract: [FIELD] });
+    form.scheduleDraft = {
+      requestedDate: '2026-09-02',
+      selectedInterviewTime: SLOT_C,
+      sourceText: '明天上午',
+    };
+    const sourceText = '改下午';
+    const draft = reconcileScheduleDraft(form, {
+      waitNotice: false,
+      liveSlots,
+      requestedDate: '2026-09-02',
+      sourceText,
+      candidateTexts: [sourceText],
+    }).scheduleDraft;
+    expect(draft).toEqual({ requestedDate: '2026-09-02', sourceText });
+  });
+
+  it('同一在途窗口跨分钟时刷新默认时刻，保留候选人选窗的真实出处', () => {
+    const form = createForm({ jobId: 100, contract: [FIELD] });
+    form.scheduleDraft = {
+      requestedDate: '2026-09-02',
+      selectedInterviewTime: '2026-09-02 13:00:00',
+      sourceText: '两号可以',
+    };
+    const liveSlots = [
+      {
+        date: '2026-09-02',
+        startTime: '10:00',
+        endTime: '17:00',
+        interviewTime: '2026-09-02 13:01:00',
+        interviewTimeFlexible: true,
+        bookingAllowed: true,
+      },
+    ];
+    expect(
+      reconcileScheduleDraft(form, { waitNotice: false, liveSlots, candidateTexts: [] })
+        .scheduleDraft,
+    ).toEqual({ ...form.scheduleDraft, selectedInterviewTime: '2026-09-02 13:01:00' });
+  });
+
   it('只从可回查的候选人原话建立草稿，精确 slot 必须实时可约', () => {
     const form = reconcileScheduleDraft(createForm({ jobId: 100, contract: [FIELD] }), {
       waitNotice: false,
@@ -77,6 +135,28 @@ describe('reconcileScheduleDraft', () => {
     expect(persisted.scheduleDraft).toEqual(initial.scheduleDraft);
   });
 
+  it('重复给同一天承接已选 slot 和出处，改了日期重新选时', () => {
+    const form = createForm({ jobId: 100, contract: [FIELD] });
+    form.scheduleDraft = {
+      requestedDate: '2026-09-01',
+      selectedInterviewTime: SLOT_B,
+      sourceText: '一号下午两点',
+    };
+    const input = {
+      waitNotice: false,
+      liveSlots,
+      candidateTexts: ['日期确认'],
+      sourceText: '日期确认',
+    };
+    expect(
+      reconcileScheduleDraft(form, { ...input, requestedDate: '2026-09-01' }).scheduleDraft,
+    ).toEqual(form.scheduleDraft);
+    expect(
+      reconcileScheduleDraft(form, { ...input, requestedDate: '2026-09-02' }).scheduleDraft
+        ?.selectedInterviewTime,
+    ).toBe(SLOT_C);
+  });
+
   it('已选 slot 失效时只清 selectedInterviewTime，保留日期与已收资料', () => {
     const form = createForm({ jobId: 100, contract: [FIELD] });
     form.slots[1] = {
@@ -117,5 +197,76 @@ describe('reconcileScheduleDraft', () => {
       }).scheduleDraft,
     ).toBeUndefined();
     expect(createForm({ jobId: 200, contract: [FIELD] }).scheduleDraft).toBeUndefined();
+  });
+
+  it('灵活长窗口仅在有明确窗口内钟点时放行下午锚点，只说半天或无效钟点不落上午默认时刻', () => {
+    const flexibleSlots = [
+      {
+        date: '2026-09-01',
+        interviewTime: '2026-09-01 10:00:00',
+        startTime: '10:00',
+        endTime: '18:00',
+        interviewTimeFlexible: true,
+        bookingAllowed: true,
+      },
+    ];
+    expect(
+      reconcileScheduleDraft(createForm({ jobId: 100, contract: [FIELD] }), {
+        waitNotice: false,
+        liveSlots: flexibleSlots,
+        candidateTexts: ['明天下午2点'],
+        requestedDate: '2026-09-01',
+        requestedPeriod: 'afternoon',
+        selectedInterviewTime: '2026-09-01 10:00:00',
+        hasExplicitClockRequest: true,
+        sourceText: '明天下午2点',
+      }).scheduleDraft,
+    ).toEqual({
+      requestedDate: '2026-09-01',
+      requestedPeriod: 'afternoon',
+      selectedInterviewTime: '2026-09-01 10:00:00',
+      sourceText: '明天下午2点',
+    });
+    expect(
+      reconcileScheduleDraft(createForm({ jobId: 100, contract: [FIELD] }), {
+        waitNotice: false,
+        liveSlots: flexibleSlots,
+        candidateTexts: ['明天下午可以'],
+        requestedDate: '2026-09-01',
+        requestedPeriod: 'afternoon',
+        sourceText: '明天下午可以',
+      }).scheduleDraft,
+    ).toEqual({
+      requestedDate: '2026-09-01',
+      requestedPeriod: 'afternoon',
+      sourceText: '明天下午可以',
+    });
+    expect(
+      reconcileScheduleDraft(createForm({ jobId: 100, contract: [FIELD] }), {
+        waitNotice: false,
+        liveSlots: flexibleSlots,
+        candidateTexts: ['明天上午9点'],
+        requestedDate: '2026-09-01',
+        hasExplicitClockRequest: true,
+        sourceText: '明天上午9点',
+      }).scheduleDraft,
+    ).toEqual({ requestedDate: '2026-09-01', sourceText: '明天上午9点' });
+
+    const fixedForm = createForm({ jobId: 100, contract: [FIELD] });
+    fixedForm.scheduleDraft = {
+      requestedDate: '2026-09-01',
+      selectedInterviewTime: SLOT_A,
+      sourceText: '选9月1日10点',
+    };
+    expect(
+      reconcileScheduleDraft(fixedForm, {
+        waitNotice: false,
+        liveSlots,
+        candidateTexts: ['改到14:01'],
+        requestedDate: '2026-09-01',
+        hasExplicitClockRequest: true,
+        sourceText: '改到14:01',
+      }).scheduleDraft?.selectedInterviewTime,
+    ).toBeUndefined();
   });
 });

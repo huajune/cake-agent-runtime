@@ -20,15 +20,14 @@ export function isAssistantQuestionConfirmedInDialogue(
   if (!question || !answer || !CONFIRMATION_QUESTION_RE.test(question)) return false;
 
   const turns = extractDialogueTurns(messages);
-  for (let i = 0; i < turns.length; i += 1) {
+  for (let i = turns.length - 1; i >= 0; i -= 1) {
     if (turns[i].role !== 'assistant' || !normalizedIncludes(turns[i].text, question)) continue;
-    for (let j = i + 1; j < turns.length; j += 1) {
-      if (turns[j].role !== 'user') continue;
-      return (
-        normalizedIncludes(turns[j].text, answer) &&
-        isAffirmativeAnswer(normalizeShortAnswer(turns[j].text))
-      );
-    }
+    const reply = turns[i + 1];
+    return Boolean(
+      reply?.role === 'user' &&
+        normalizedIncludes(reply.text, answer) &&
+        isAffirmativeAnswer(normalizeShortAnswer(reply.text)),
+    );
   }
   return false;
 }

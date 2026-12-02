@@ -9,7 +9,7 @@ import type { RecommendedJobSummary } from '@resolution/job/types';
 import type { UserProfile } from '@memory/long-term/long-term.types';
 import type { MessageType } from '@enums/message-callback.enum';
 import type { LaborFormIntentDecision } from '@resolution/labor-form';
-import type { SessionBrandState } from '@resolution/brand/brand-resolution.types';
+import type { SessionBrandRef, SessionBrandState } from '@resolution/brand/brand-resolution.types';
 import type { GeocodeLocationAnchor, TurnLedger } from './turn.types';
 import type { CorpusBlock } from './corpus.types';
 import type { FinalizedVisualFactSheet } from '@resolution/signal/visual';
@@ -98,6 +98,8 @@ export interface ToolArchiveContext {
 
 export interface ToolTurnInputContext {
   messages: unknown[];
+  /** 本轮兼职群资源快照。空集合表示确实无可用群，undefined 表示未核实。 */
+  availableGroupCities?: ReadonlySet<string>;
   /**
    * 候选人当前消息块之前最近一条经理侧消息是否为真人手动发送（见
    * conversation-normalizer.resolveHumanTakeoverActive）。skip_reply(scene=human_takeover)
@@ -107,6 +109,8 @@ export interface ToolTurnInputContext {
   /** 事实相关消费方优先用此结构化旁路；messages 仅保留给对话语义判定与模型 transport。 */
   corpusBlocks?: CorpusBlock[];
   currentUserMessage?: string;
+  /** 本轮候选人本人唯一、无歧义且逐字命中目录的正向品牌。 */
+  currentCandidateBrand?: SessionBrandRef | string;
   currentLaborFormIntent?: LaborFormIntentDecision;
   imageMessageIds?: string[];
   imageUrls?: string[];

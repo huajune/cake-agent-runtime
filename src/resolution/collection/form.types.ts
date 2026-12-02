@@ -194,9 +194,13 @@ export interface RecapRecord {
  * 岗位级预约草稿。它与 `slots` 平级，不属于 Sponge collection contract，永不进入
  * `FormSlot`、booking `labelList` 或候选人长期档案。
  */
+export type InterviewPeriod = 'morning' | 'afternoon' | 'evening';
+
 export interface BookingScheduleDraft {
   /** 候选人明确提出的日期；尚未唯一落到具体可约 slot 时仍保留。 */
   requestedDate?: string;
+  /** 候选人明确提出的半天偏好（morning/afternoon/evening）；由结构化入参落账。 */
+  requestedPeriod?: InterviewPeriod;
   /** 只能逐字取自最近一次 precheck 返回且 bookingAllowed=true 的 slot。 */
   selectedInterviewTime?: string;
   /** 候选人表达该选择的完整原话，由可信消息语料回查。 */

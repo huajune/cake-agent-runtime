@@ -1,5 +1,6 @@
 # 程序性知识索引 · Prompt 规则台账（Procedural Knowledge Index）
 
+
 > **本文件是程序性知识（procedural knowledge）的唯一总目录**——手册、procedural sections、工具 description、
 > DB 策略文本、条件式规则块与守卫 hard-rules 的全量登记处，也是三项治理的挂载点：
 > **容量**（台账+膨胀哨兵）、**沉淀**（批次删减循环，即 procedural refinement）、**放置**（判定树）。
@@ -844,6 +845,8 @@ observe 哨兵（只落档不拦截，8 条）：`requested_brand_mismatch`、`s
   （`resolution/labor-form` 的 `selectVisibleSessionJobs`，自 generator 下沉，守卫不再反向依赖 generator），
   本轮意向切到兼职后被隐藏的全职岗不进证据——模型本轮看不到它们，回复不可能指它们。catalog `exogenousSignal` 同批更新。
 
+2026-12-01，GP-01、IB-10、SW-05 出站对账复用同岗位的排班窗口和预检钟点；旧查询概括须有同范围出处，提交成功后不再校验已消费的预检。收资登记、逐字收资模板、补贴和多岗位结果根据其对象及工具证据判定。对应反例见各守卫回归测试，风险档位沿用原设置。
+
 2026-10-15 `job_fact_without_provenance`（replan 不变）出处对账由逐字子串改为按事实种类比对（`job-fact-provenance.util`，
 建在 `job-fact-signals` 共享规范形之上；证据工具、岗位绑定与真人经理薪资不作证等 2026-10-14 兼职薪资批口径不变）：
 2026-09-10 ~ 10-14 生产 138 次命中、抽检 16 条全为误判，32 次转人工/拦截里多数是同一事实换了写法——"约 7km"↔记忆
@@ -1017,6 +1020,12 @@ b1ccff8f3 / 2d29d2a76 / cdd065947）；同批删除「真人手打过就停」�
 5. **删除也要留痕**：删规则时不删台账行，改标 `~~已下线（日期+原因）~~`，保留证据链。
 6. **可导出规则 ID 必须全量入账**：测试会逐项核对 `FINAL_CHECK_RULES` 与 `OUTPUT_RULE_IDS`；
    不得用 `foo`(+`_bar`) 这类缩写代替真实 ID。
+
+### 2026-12-01 相邻确认与无岗承接（WP2）
+
+- GEO-03 承接已明确的同一门店，ID-04 承接分条提交的本人社会身份。依据 qf5lz36d、2ezwzhsw、vos10zhe，常设。具体地址确认由 geocode 核验，无岗城市的群资源由查岗回执提供。
+
+- 2026-12-02 复核 qf5lz36d、nba91hkb、i2fkg6mx。地点确认绑定紧邻的地点核对问句及整组本人答复；即使品牌或路名与 POI 同名，询问兼职意愿也不能确权位置。索取本人姓名允许带句号的裸姓名。同日重复日期沿用仍可约的原时段。
 
 ### 2026-10-20 PR 审查补充边界
 

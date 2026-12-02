@@ -163,7 +163,12 @@ function extractStructuredJobTitleBrands(text: string): string[] {
   for (const pattern of patterns) {
     for (const match of text.matchAll(pattern)) {
       const brand = cleanClaimedBrandTitle(match[1]);
-      if (brand) brands.add(brand);
+      if (
+        brand &&
+        !['店', '区', '路', '站', '广场', '大厦', '中心'].some((suffix) => brand.endsWith(suffix))
+      ) {
+        brands.add(brand);
+      }
     }
   }
 

@@ -12,6 +12,7 @@ import {
 import { classifyIdentityAnswerText } from '@resolution/candidate/student-identity';
 import { normalizeGenderValue } from '@resolution/candidate/gender';
 import { normalizeWeightToKg } from '@resolution/candidate/height-weight';
+import { normalizeNumericText } from '@resolution/candidate/numeric-text';
 import { isPlaceholderPhone, isStorableCandidatePhone } from '@resolution/candidate/phone';
 import { isPlausibleAgeValue } from '@resolution/candidate/age';
 import {
@@ -74,7 +75,8 @@ export function parseChineseNumberUnder100(text: string): number | null {
 }
 
 /** "一米六三"/"1米75"/"一米七" → 身高 cm；解析不出返回 null。 */
-export function parseSpokenHeightCm(text: string): number | null {
+export function parseSpokenHeightCm(rawText: string): number | null {
+  const text = normalizeNumericText(rawText);
   const m = /([一1])\s*米\s*([零一二两三四五六七八九\d]{1,2})/u.exec(text);
   if (!m) return null;
   const decimals = parseChineseNumberUnder100(m[2]);
@@ -88,7 +90,8 @@ export function parseSpokenHeightCm(text: string): number | null {
  * "二十六岁"/"二十六" → 年龄；解析不出返回 null。只收整段就是一个中文数字（可带"岁/周岁"）的
  * 封闭形态，不在长句里找——长句里的年龄召回归 `parseAge`。
  */
-export function parseSpokenAge(text: string): number | null {
+export function parseSpokenAge(rawText: string): number | null {
+  const text = normalizeNumericText(rawText);
   const m = /^([一二两三四五六七八九十]{1,3})\s*(?:周?岁)?$/u.exec(text.trim());
   if (!m) return null;
   const age = parseChineseNumberUnder100(m[1]);
@@ -96,7 +99,8 @@ export function parseSpokenAge(text: string): number | null {
 }
 
 /** "九十二斤"/"92斤" → 体重 kg（斤→kg 减半，四舍五入）；"60公斤/60kg" 直读。 */
-export function parseSpokenWeightKg(text: string): number | null {
+export function parseSpokenWeightKg(rawText: string): number | null {
+  const text = normalizeNumericText(rawText);
   const jin = /([零一二两三四五六七八九十\d]{1,3})\s*斤/u.exec(text);
   if (jin) {
     const raw = /^\d+$/.test(jin[1]) ? Number(jin[1]) : parseChineseNumberUnder100(jin[1]);
@@ -123,7 +127,8 @@ export function parseSpokenWeightKg(text: string): number | null {
 const BIRTH_YEAR_DURATION_BEFORE = /(?:干|做|工作|从业|待|呆|上班|满|近|约|大概)\s*了?\s*$/u;
 const BIRTH_YEAR_DURATION_AFTER = /^\s*(?:经验|工龄|以上|左右|多)/u;
 
-export function parseBirthYearAge(text: string, now: Date): number | null {
+export function parseBirthYearAge(rawText: string, now: Date): number | null {
+  const text = normalizeNumericText(rawText);
   for (const match of text.matchAll(/((?:19|20)?\d{2})\s*年(的|生|出生)?/gu)) {
     const [whole, digits, suffix] = match;
     const start = match.index ?? 0;
@@ -201,8 +206,10 @@ export function canonicalizeCandidateFieldValue(
   if (value === null || value === undefined) return null;
   const text = String(value).trim();
   if (!text) return null;
-  const compact = text.replace(/\s+/g, '').toLowerCase();
+  const compact = text.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
   switch (field) {
+    case 'phone':
+      return text.normalize('NFKC');
     case 'age': {
       const digits = compact.replace(/周?岁$/u, '');
       if (/^\d{1,2}$/.test(digits)) {

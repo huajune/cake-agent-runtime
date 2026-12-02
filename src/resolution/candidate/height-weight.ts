@@ -1,4 +1,5 @@
 import type { CandidateParseResult } from './types';
+import { normalizeNumericText } from './numeric-text';
 
 const REQUIREMENT_CONTEXT_RE =
   /(?:要求|需要|限|须|不低于|不高于|至少|最低|最高|以上|以下|能做吗|可以吗)/u;
@@ -24,7 +25,7 @@ function parseBodyMetric(
     `${marker}\\s*[：:]?\\s*(\\d{2,3})(?=\\s*(?:左右|上下|多)?\\s*(${unitPattern})?(?:$|[，,。;；！!\\s]))`,
     'giu',
   );
-  for (const match of text.matchAll(pattern)) {
+  for (const match of normalizeNumericText(text).matchAll(pattern)) {
     const index = match.index ?? 0;
     // 要求语境窗口不跨子句：混合句里相邻子句的「要求/以上」不该压制本子句的自报。
     const delimiters = [...'，,。;；！!？?\n\r'];
@@ -44,7 +45,7 @@ function parseBodyMetric(
     if (REQUIREMENT_CONTEXT_RE.test(window)) continue;
     const value = normalize(Number(match[1]), match[2]?.toLowerCase());
     if (value >= min && value <= max) {
-      return { value, excerpt: match[0].trim() };
+      return { value, excerpt: text.slice(index, index + match[0].length).trim() };
     }
   }
   return null;
