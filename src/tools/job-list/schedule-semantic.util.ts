@@ -122,7 +122,7 @@ export function resolveEffectiveWeeklyWorkDays(wm: Record<string, unknown>): {
   const work = numberOf(wm.perWeekWorkDays);
   const rest = numberOf(wm.perWeekRestDays);
   if (work !== null && Number.isInteger(work) && work > 0 && work <= 7) {
-    if (rest !== null && Number.isInteger(rest) && rest >= 0 && work + rest !== 7) {
+    if (rest !== null && Number.isInteger(rest) && rest > 0 && work + rest !== 7) {
       return { minDays: averageWeeklyDays(work, work + rest), cyclic: true, sourceLabel: null };
     }
     return { minDays: work, cyclic: false, sourceLabel: `每周 ${work} 天` };
@@ -143,11 +143,16 @@ export function resolveEffectiveWeeklyWorkDays(wm: Record<string, unknown>): {
       };
     }
     // 早期快照没有 arrangementCycleType，按既有“至少上岗 N 天”周频协议读取。
-    if ((wm.arrangementCycleType == null || wm.arrangementCycleType === '每周') && count <= 7) {
+    if (isWeeklyCycle(wm.arrangementCycleType) && count <= 7) {
       return { minDays: count, cyclic: false, sourceLabel: `每周至少 ${count} 天` };
     }
   }
   return { minDays: null, cyclic: false, sourceLabel: null };
+}
+
+/** 旧版周出勤有缺字段和空字符串两种编码。 */
+export function isWeeklyCycle(cycle: unknown): boolean {
+  return cycle == null || cycle === '' || cycle === '每周';
 }
 
 function numberOf(value: unknown): number | null {
@@ -190,15 +195,10 @@ export function matchScheduleConstraint(
     }
   }
 
-  if (typeof constraint.maxDaysPerWeek === 'number' && constraint.maxDaysPerWeek <= 2) {
-    if (has('requires_full_week') || has('mandatory_weekend_days')) {
-      return {
-        matched: false,
-        reason: `岗位需要每周≥3 天给班，与候选人"每周最多 ${constraint.maxDaysPerWeek} 天"冲突`,
-      };
-    }
-    if (has('low_weekly_frequency')) return { matched: true };
-  }
+  if (cap < 5 && has('requires_full_week'))
+    return { matched: false, reason: `岗位需每周至少 5 天，与候选人每周最多 ${cap} 天冲突` };
+  if (cap <= 2 && has('mandatory_weekend_days'))
+    return { matched: false, reason: `岗位除周末还需在工作日给班，超过候选人每周最多 ${cap} 天` };
 
   return { matched: true };
 }

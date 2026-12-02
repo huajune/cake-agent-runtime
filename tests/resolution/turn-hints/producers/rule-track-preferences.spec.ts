@@ -8,6 +8,7 @@ import {
   extractSchedule,
   extractScheduleConstraintStructured,
   hasDeclarativeClause,
+  verifyScheduleQuote,
 } from '@resolution/turn-hints/producers/rule-track-preferences';
 import { ScheduleWindowSchema } from '@resolution/schedule/types';
 
@@ -176,16 +177,23 @@ describe('extractScheduleConstraintStructured', () => {
     expect(extractScheduleConstraintStructured('帮我找黄浦区周六嘛兼职')).toBeNull();
   });
 
-  it.each(['一个月上15个班', '每月上十五个班', '我每个月最多做15天', '我只能做一休一'])(
+  it.each(['一个月上15个班', '每月上十五个班', '我每个月最多做15天', '我只能做一休一', '月15班', '一个月最多上15天班', '一个月上１５天'])(
     'converts the candidate’s cycle to a weekly cap: %s', (text) => {
       expect(extractScheduleConstraintStructured(text)?.maxDaysPerWeek).toBe(3.5);
     },
   );
-  it.each(['周末也能上', '平时和周末都可以', '我不是只能周末', '一个月要上15个班吗？'])(
+  it.each(['周末也能上', '平时和周末都可以', '我不是只能周末', '我不是只能周末上班', '只有周末班吗？', '我只考虑双休工作', '一个月要上15个班吗？'])(
     'does not persist a hard limit from %s', (text) => {
       expect(extractScheduleConstraintStructured(text)).toBeNull();
     },
   );
+  it.each(['我只能做周六日', '只有周六日有空', '我只能周末两天上班', '周末才能上班', '平时要上课只能周末上班', '只能周末上班啊', '我只在双休日上班'])('核对排他周末原话 %s', (text) => {
+    expect(extractScheduleConstraintStructured(text)?.onlyWeekends).toBe(true);
+    expect(verifyScheduleQuote(text, [text], true)).toBe(true);
+  });
+  it.each([['一个月最多上两三天', 0.7], ['一个月最多上一两天', 0.47]])('月天数约数取上界 %s', (text, cap) => {
+    expect(extractScheduleConstraintStructured(String(text))?.maxDaysPerWeek).toBe(cap);
+  });
 
   it('turns 只上早班 into includeAnyTags', () => {
     expect(extractScheduleConstraintStructured('只能上早班')).toMatchObject({

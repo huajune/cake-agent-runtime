@@ -1,4 +1,5 @@
 import { matchDailySchedule } from '@resolution/schedule/matcher';
+import { ScheduleRotationMode } from '@resolution/schedule/types';
 import { WorkTimeContractError } from '@sponge/work-time.types';
 import { getJobSchedule } from '@tools/job-list/schedule-normalizer.util';
 import { formatJobShiftTimeForCandidate } from '@tools/job-list/format-shift-time.util';
@@ -17,6 +18,16 @@ const combo = getJobSchedule(
   ]),
 );
 describe('结构化班次匹配', () => {
+  it.each(['必须服从门店排班', '排班方式：早中晚轮班', '早中晚轮班制', '接受早中晚轮班', '早中晚轮班（8小时）', '1、必须服从门店排班！'])('超长固定时段明确标注 %s 时不得选单一早班', (remark) => {
+    const job = scheduledJob(10, '固定排班', [['09:30', '22:30']]);
+    const schedule = getJobSchedule({ ...job, workTime: { ...job.workTime, workTimeRemark: remark } });
+    expect(schedule?.rotationMode).toBe(ScheduleRotationMode.StoreAssigned);
+    expect(matchDailySchedule(schedule, {availableWindow: { start: '09:30', end: '16:30' }}).status).toBe('unmatched');
+  });
+  it.each(['无需服从门店排班', '不需接受轮班', '不用服从排班', '不必服从排班', '非早中晚轮班制', '不要求：早中晚轮班'])('否定备注 %s 不产生门店统筹', (remark) => {
+    const job = flexibleJob(11, '09:30', '22:30', '6');
+    expect(getJobSchedule({ ...job, workTime: { ...job.workTime, workTimeRemark: remark } })?.rotationMode).toBe(ScheduleRotationMode.CandidatePick);
+  });
   it('区别门店轮班与可自选完整班次，保留门店原始工时', () => {
     const input = flexibleJob(1, '09:00', '22:00', '4');
     const rotating = {

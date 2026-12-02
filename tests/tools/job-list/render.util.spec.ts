@@ -723,6 +723,18 @@ describe('排班周期确定性语义（badcase lm28v8e6 / 3osd8so0 / do36addf �
     expect(md).toContain('做六休一（每周出勤 6 天）');
   });
 
+  it('零休息天是旧格式占位，仍按每周出勤五天解释', () => {
+    const text = withWm({ perWeekWorkDays: 5, perWeekRestDays: 0 });
+    expect(text).toContain('每周出勤 5 天');
+    expect(text).not.toMatch(/休零|循环班型/);
+  });
+
+  it('空周期按旧周频处理，提示全周强排班与配置冲突', () => {
+    const minimum = { arrangementCycleType: '', onWorkLimitType: '至少上岗', onWorkTime: 6, onWorkTimeUnit: '天' };
+    expect(withWm(minimum)).toContain('排班硬约束提示');
+    expect(withWm({ ...minimum, perWeekWorkDays: 3 })).toContain('排班数据冲突提示');
+  });
+
   it('N+M≠7：做一休一按循环班型换算周频，明示不是每周休 1 天', () => {
     const md = withWm({ perWeekWorkDays: 1, perWeekRestDays: 1 });
     expect(md).toContain('上1休1循环班型');

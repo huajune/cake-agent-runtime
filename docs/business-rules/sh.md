@@ -38,16 +38,15 @@
 
 岗位卡按原周期说明周、月最低出勤，按天数比较候选人上限。做几休几按轮换周期计算，按小时的要求不换算成天数；缺少周频时告知门店尚未明确。周末可出勤或想找周末岗位只记录意向，明确声明排他条件才按只能周末过滤。
 
-- 来源：2026-12-01 WP3（74i5azf9、p43zzrtc、deg0nja5、rsq4e7rt、recvw6MBWFZAtS）。
-- 落点：`src/tools/job-list/schedule-semantic.util.ts#resolveEffectiveWeeklyWorkDays`
-- 验证：`tests/tools/job-list/search.util.spec.ts`
-- 验证：`tests/resolution/turn-hints/producers/rule-track-preferences.spec.ts`
-
 2026-11-04 用户裁定：公开工期/班次字段只有真实拒绝项或数值门槛才属于筛选要求；必填、选项数量和字段标题不能单独证明硬门槛。模板先告知已配置的公开要求，仍保留所有真实回答选项。仅选择某个门店班次不等于排他性可工作时间，周末可在岗不等于只能周末。
 
 - 状态：现行基线
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/generator/context/sections/procedural/rules/sh.md#SH-03`
+- 来源：2026-12-01 WP3（74i5azf9、p43zzrtc、deg0nja5、rsq4e7rt、recvw6MBWFZAtS）及同日架构验收第四节。
+- 落点：`src/tools/job-list/schedule-semantic.util.ts#resolveEffectiveWeeklyWorkDays`
+- 验证：`tests/tools/job-list/search.util.spec.ts`
+- 验证：`tests/resolution/turn-hints/producers/rule-track-preferences.spec.ts`
 - 落点：`src/tools/duliday-job-list.tool.ts#buildJobListTool`
 - 落点：`src/resolution/collection/disclosure-policy.ts#isPublicWorkConditionField`
 - 落点：`src/tools/collection/collection-template.renderer.ts#renderCollectionTemplate`
@@ -119,6 +118,8 @@
 - 岗位 529230 的展示最短工期与标签筛选范围不一致，交独立数据核对会话与运营确认，本次不改海绵数据。
 
 ## 变更记录
+
+- 2026-12-02：核对周末可出勤与周末双休、月出勤约数、零休息天和明确轮班备注。查岗回执在周末证据不足时指出需去掉的条件。
 
 - 2026-12-01：WP3 统一周、月出勤换算与卡片展示，按门店轮班约束匹配，排他周末条件单独核验候选人证据。
 

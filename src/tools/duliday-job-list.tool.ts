@@ -1063,20 +1063,30 @@ export function buildJobListTool(
         const changedSchedule =
           candidateScheduleConstraint !== undefined &&
           effectiveScheduleKey(persistedConstraint) !== effectiveScheduleKey(mergedConstraint);
+        const newWeekendLimit =
+          candidateScheduleConstraint?.onlyWeekends === true &&
+          persistedConstraint?.onlyWeekends !== true;
+        const scheduleAnswers = context.ledger.jobs.collectionAnswers ?? [];
+        const currentScheduleText = context.turnInput.currentUserMessage ?? '';
         if (
           changedSchedule &&
           !verifyScheduleCitation(
             candidateScheduleCitation,
-            context.turnInput.currentUserMessage ?? '',
-            context.ledger.jobs.collectionAnswers ?? [],
-            candidateScheduleConstraint?.onlyWeekends === true &&
-              persistedConstraint?.onlyWeekends !== true,
+            currentScheduleText,
+            scheduleAnswers,
+            newWeekendLimit,
           )
         ) {
+          const weekendEvidenceMissing =
+            newWeekendLimit &&
+            verifyScheduleCitation(candidateScheduleCitation, currentScheduleText, scheduleAnswers);
           return buildToolError({
             errorType: TOOL_ERROR_TYPES.JOB_LIST_SCHEDULE_NO_PROVENANCE,
             outcome: '班次条件变更缺少有效原话或已验证表单引用，未查询岗位',
             replyInstruction:
+              (weekendEvidenceMissing
+                ? '本次引用未说明只能周末上班。去掉误设的 onlyWeekends，保留有依据的其他时间条件后重试。'
+                : '') +
               '请用 verifiedWorkAnswers 的 id 引用已核验答案，或提供本轮候选人连续的逐字原话后重试；不得跨行删字拼接 quote，也不得为了绕过引用校验删掉仍有效的班次条件。旧表单引用需先 query precheck 刷新，不重问已填答案。仅核对岗位时间应使用 purpose=inspect。不得把本次参数拦截描述成没有岗位。',
             details: { verifiedWorkAnswers: context.ledger.jobs.collectionAnswers ?? [] },
           });

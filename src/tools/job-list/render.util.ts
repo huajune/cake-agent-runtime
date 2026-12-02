@@ -22,7 +22,10 @@ import { sanitizeJobDisplayText, sanitizeLaborFormForDisplay } from '@resolution
 import { asRecord, asRecordArray } from '@infra/utils/object.util';
 import type { JobDetail } from '@sponge/sponge.types';
 import { formatJobShiftTime } from '@tools/job-list/format-shift-time.util';
-import { resolveEffectiveWeeklyWorkDays } from '@tools/job-list/schedule-semantic.util';
+import {
+  isWeeklyCycle,
+  resolveEffectiveWeeklyWorkDays,
+} from '@tools/job-list/schedule-semantic.util';
 import {
   buildJobPolicyAnalysis,
   cleanPolicyText,
@@ -814,7 +817,7 @@ function renderWorkTimeSection(job: JobDetail): string {
   const weekWorkDays = Number(wm.perWeekWorkDays);
   const weekRestDays = Number(wm.perWeekRestDays);
   let renderedWeeklyDays: number | null = null;
-  if (hasValue(wm.perWeekWorkDays) && hasValue(wm.perWeekRestDays)) {
+  if (hasValue(wm.perWeekWorkDays) && hasValue(wm.perWeekRestDays) && weekRestDays > 0) {
     const idiom = `做${toCnNum(wm.perWeekWorkDays)}休${toCnNum(wm.perWeekRestDays)}`;
     if (Number.isFinite(weekWorkDays) && Number.isFinite(weekRestDays)) {
       if (weekWorkDays + weekRestDays === 7) {
@@ -866,7 +869,7 @@ function renderWorkTimeSection(job: JobDetail): string {
   if (
     renderedWeeklyDays !== null &&
     Number.isFinite(minWeeklyRequired) &&
-    (wm.arrangementCycleType == null || wm.arrangementCycleType === '每周') &&
+    isWeeklyCycle(wm.arrangementCycleType) &&
     hasValue(wm.onWorkLimitType) &&
     String(wm.onWorkLimitType).includes('至少') &&
     hasValue(wm.onWorkTimeUnit) &&
@@ -891,8 +894,7 @@ function renderWorkTimeSection(job: JobDetail): string {
 
   // 全周强排班提示：文本命中（每天/做六休一...）或结构化每周出勤≥5 天。
   // 「固定排班」标签不触发（时段固定≠每周全勤，badcase id4zx7q9）。
-  const weeklyWorkDays = cleanNumber(wm.perWeekWorkDays);
-  const structuralRigid = typeof weeklyWorkDays === 'number' && weeklyWorkDays >= 5;
+  const structuralRigid = weekly.minDays !== null && weekly.minDays >= 5;
   if (structuralRigid || hasFullWeekOrRigidSchedule(lines)) {
     lines.push(
       '- **排班硬约束提示**: "每天/做六休一/周一至周日"表示工作日也要配合；候选人只做周末或每周最多几天时，须核对周频限制；日内可出勤时间仍按结构化班次单独匹配。',

@@ -55,13 +55,25 @@ type OnlyShiftTarget = (typeof ONLY_SHIFT_TARGETS)[number];
 
 // "周末"的同义面：候选人常说具体的"周六/周日/星期六/礼拜天"而不说"周末"。
 const WEEKEND_WORD_FRAGMENT = '(?:周末|(?:周|星期|礼拜)[六日天])';
-const WEEKEND_DAYS = `(?:${WEEKEND_WORD_FRAGMENT}(?:(?:和|或|、)?${WEEKEND_WORD_FRAGMENT})?|双休)`;
-const EXCLUSIVE_WEEKEND_CLAUSE = new RegExp(
-  `^(?:我(?:现在|目前)?|本人|现在|目前)?(?:只(?:能|有|想)?|仅(?:限|能)?)(?:在|上|做|考虑)?${WEEKEND_DAYS}(?:有时间|有空|能|可以|过来)?(?:上班|做兼职|兼职|工作|上岗|排班|(?:做|上)?[早中晚夜白]班|做|上|班)?(?:的|了)?$`,
+const WEEKEND_DAYS = `(?:周末两天|周六日|双休日|${WEEKEND_WORD_FRAGMENT}(?:(?:和|或|、)?${WEEKEND_WORD_FRAGMENT})?)`;
+const EXCLUSIVE_WEEKEND = new RegExp(
+  `(?:(?:只(?:能|有|想)?|仅(?:限|能)?)(?:考虑|在|上|做)?${WEEKEND_DAYS}|${WEEKEND_DAYS}才(?:能|可以))` +
+    '(?:有时间|有空|能|可以|过来)?(?:上班|做兼职|兼职|工作|上岗|排班|(?:做|上)?[早中晚夜白]班|做|上|班)?(?:的|了)?[啊呀哦]?(?=$|[（(])',
   'u',
 );
 const MONTHLY_SHIFT_COUNT =
-  /^(?:我)?(?:一个月|一个月内|每个月|每月)(?:最多|只能|能|可以)?(?:做|上)?\s*([1-9]\d?|[一二两三四五六七八九十]{1,3})\s*个?(?:班|天)(?:左右)?$/u;
+  /^(?:我)?(?:一个月内?|每个月|每月|月)(?:最多|只能|能|可以)?(?:做|上)?\s*([1-9]\d?|[一二两三四五六七八九十]{1,3})\s*个?(?:天班|班|天)(?:左右)?$/u;
+
+/** 相邻中文字的月天数约数取上界，不能像口述身高那样逐位拼接。 */
+function parseMonthlyWorkDays(token: string): number | null {
+  if (/^\d+$/u.test(token) || token.includes('十') || token.length === 1) {
+    return parseChineseNumberUnder100(token);
+  }
+  if (token.length !== 2) return null;
+  const lower = parseChineseNumberUnder100(token[0]);
+  const upper = parseChineseNumberUnder100(token[1]);
+  return lower !== null && upper === lower + 1 ? upper : null;
+}
 const ONLY_SHIFT_TARGET_FRAGMENTS: Record<OnlyShiftTarget, string> = {
   早班: '早班',
   白班: '白班',
@@ -205,11 +217,20 @@ export function hasDeclarativeClause(message: string): boolean {
   return keepDeclarativeClauses(message).replace(/[，。！？；;\n?!\s]/g, '').length > 0;
 }
 
+function exclusiveWeekendClause(clause: string, trailing: string): boolean {
+  if (isInquiryClause(clause, trailing)) return false;
+  const value = clause.trim();
+  const match = EXCLUSIVE_WEEKEND.exec(value);
+  if (!match) return false;
+  return !/(?:不(?:是|仅|止|光)?|并非|并非我|不是我|不要|没有说|不代表)$/u.test(
+    value.slice(0, match.index).trimEnd(),
+  );
+}
+
 /** 只接受候选人陈述子句中明确的周末排他条件，求职意向可另记为普通偏好。 */
 export function hasExclusiveWeekendEvidence(message: string): boolean {
-  return splitClausesWithTrailing(stripQuotedBlocks(message)).some(
-    ({ clause, trailing }) =>
-      !isInquiryClause(clause, trailing) && EXCLUSIVE_WEEKEND_CLAUSE.test(clause.trim()),
+  return splitClausesWithTrailing(stripQuotedBlocks(message)).some(({ clause, trailing }) =>
+    exclusiveWeekendClause(clause, trailing),
   );
 }
 
@@ -225,8 +246,7 @@ export function verifyScheduleQuote(
       verifyCitation({ quote }, [message]).verified &&
       splitClausesWithTrailing(stripQuotedBlocks(message)).some(
         ({ clause, trailing }) =>
-          !isInquiryClause(clause, trailing) &&
-          EXCLUSIVE_WEEKEND_CLAUSE.test(clause.trim()) &&
+          exclusiveWeekendClause(clause, trailing) &&
           (verifyCitation({ quote: clause }, [quote]).verified ||
             verifyCitation({ quote }, [clause]).verified),
       ),
@@ -407,8 +427,9 @@ export function extractScheduleConstraintStructured(
   const workRestDays = matchWorkRestDays(message);
   if (workRestDays !== null) result.maxDaysPerWeek = workRestDays;
   for (const { clause } of splitClausesWithTrailing(message)) {
-    const match = MONTHLY_SHIFT_COUNT.exec(clause.trim());
-    const monthly = match ? parseChineseNumberUnder100(match[1]) : null;
+    const match = MONTHLY_SHIFT_COUNT.exec(clause.normalize('NFKC').trim());
+    if (!match) continue;
+    const monthly = parseMonthlyWorkDays(match[1]);
     if (monthly !== null && monthly > 0 && monthly <= 31) {
       const monthlyCap = monthlyToWeeklyDays(monthly);
       result.maxDaysPerWeek = Math.min(result.maxDaysPerWeek ?? 7, monthlyCap);

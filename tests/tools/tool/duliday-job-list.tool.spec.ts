@@ -2915,6 +2915,9 @@ describe('buildJobListTool', () => {
   describe('班次条件引用与事实核对', () => {
     it.each([
       ['可出勤时间：（只能周末上班）', true],
+      ['2、可出勤时间：只能周末上班（平时要上课）', true],
+      ['（2）可出勤时间：2.（我只能做周六日）', true],
+      ['可出勤时间：我只考虑双休工作', false],
       ['可出勤时间：周末也能上', false],
       ['可出勤时间：不是只能周末', false],
     ])('表单须用候选人实际勾选的排他原话：%s', (quote, expected) => {
@@ -2984,6 +2987,7 @@ describe('buildJobListTool', () => {
         candidateScheduleCitation: { quote },
       } as typeof defaultInput);
       expect(result.errorType).toBe(TOOL_ERROR_TYPES.JOB_LIST_SCHEDULE_NO_PROVENANCE);
+      expect(result._replyInstruction).toContain('去掉误设的 onlyWeekends');
       expect(context.ledger.jobs.scheduleConstraint).toBeUndefined();
       expect(mockSpongeService.fetchJobs).not.toHaveBeenCalled();
     });
@@ -2999,6 +3003,7 @@ describe('buildJobListTool', () => {
       expect(mockSpongeService.fetchJobs).not.toHaveBeenCalled();
       expect(context.ledger.jobs.scheduleConstraint).toBeUndefined();
       expect(result.verifiedWorkAnswers).toEqual([]);
+      expect(result._replyInstruction).not.toContain('去掉误设的 onlyWeekends');
     });
     it('已有标签重排和去重不要求本轮重新提供班次引用', async () => {
       mockSpongeService.fetchJobs.mockResolvedValue({

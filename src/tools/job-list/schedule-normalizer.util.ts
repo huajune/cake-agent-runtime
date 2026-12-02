@@ -15,8 +15,9 @@ export function normalizeJobSchedule(workTime: unknown, jobId: number | null = n
   const rotationRequired =
     typeof remark === 'string' &&
     remark
-      .split(/[，,；;。\n、]/u)
-      .some((label) => ROTATION_REQUIREMENTS.has(label.trim().replace(/^(?:需要|须|需)/u, '')));
+      .normalize('NFKC')
+      .split(/[,;。!、\n]/u)
+      .some(hasRotationRequirement);
   if (day.arrangementType === '灵活排班') {
     const ft = day.fixedTime;
     const window = {
@@ -63,6 +64,7 @@ export function normalizeJobSchedule(workTime: unknown, jobId: number | null = n
 // 只认岗位工时备注中完整的轮班要求，避免“无需服从排班”等否定描述触发。
 const ROTATION_REQUIREMENTS = new Set([
   '早中晚轮班',
+  '接受早中晚轮班',
   '服从门店排班',
   '服从排班',
   '接受轮班',
@@ -72,6 +74,22 @@ const ROTATION_REQUIREMENTS = new Set([
   '全天排班',
   '全天配合排班',
 ]);
+
+function hasRotationRequirement(label: string): boolean {
+  const parts = label
+    .trim()
+    .replace(/^(?:\(\d+\)|[一二三四五六七八九十\d]+[.、)])\s*/u, '')
+    .split(':');
+  const value = parts.pop()?.trim() ?? '';
+  if (parts.some((part) => /(?:无需|不需(?:要)?|不用|不必|非|不要求)\s*$/u.test(part)))
+    return false;
+  return ROTATION_REQUIREMENTS.has(
+    value
+      .replace(/^(?:必须|需要|须|需)\s*/u, '')
+      .replace(/\s*\(\s*\d+(?:\.\d+)?\s*小时\s*\)$/u, '')
+      .replace(/轮班制$/u, '轮班'),
+  );
+}
 
 /** 生命周期与本次取回的岗位对象相同；筛选、卡片与摘要复用计算结果。 */
 const schedules = new WeakMap<JobScheduleInput, JobSchedule>();

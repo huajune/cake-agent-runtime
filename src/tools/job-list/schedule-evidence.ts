@@ -33,15 +33,15 @@ export function verifyScheduleCitation(
 }
 
 function hasExclusiveAnswer(answer: VerifiedCollectionAnswer): boolean {
-  const quote = answer.quote.trim();
-  if (hasExclusiveWeekendEvidence(quote)) return true;
-  if (!quote.startsWith(answer.labelTitle)) return false;
-  const field = quote.slice(answer.labelTitle.length).trim();
-  if (!field.startsWith('：') && !field.startsWith(':')) return false;
-  return hasExclusiveWeekendEvidence(
-    field
-      .slice(1)
-      .trim()
-      .replace(/^[（(]|[）)]$/gu, ''),
-  );
+  const stripNumber = (text: string) => text.trim().replace(/^(?:\(\d+\)|\d+[、.)])\s*/u, '');
+  const quote = stripNumber(answer.quote.normalize('NFKC'));
+  const separator = quote.indexOf(':');
+  let value = quote;
+  if (separator >= 0) {
+    if (quote.slice(0, separator).trim() !== stripNumber(answer.labelTitle.normalize('NFKC')))
+      return false;
+    value = stripNumber(quote.slice(separator + 1));
+  }
+  if (value.startsWith('(') && value.endsWith(')')) value = value.slice(1, -1).trim();
+  return hasExclusiveWeekendEvidence(value);
 }

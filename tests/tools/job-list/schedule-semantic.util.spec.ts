@@ -1,10 +1,15 @@
 import {
   classifyScheduleSemantic,
   matchScheduleConstraint,
+  resolveEffectiveWeeklyWorkDays,
   ScheduleSemantic,
 } from '@tools/job-list/schedule-semantic.util';
 
 describe('classifyScheduleSemantic', () => {
+  it('零休息天与空周期保留每周出勤的天数', () => {
+    expect(resolveEffectiveWeeklyWorkDays({ perWeekWorkDays: 5, perWeekRestDays: 0 })).toMatchObject({ minDays: 5, cyclic: false });
+    expect(resolveEffectiveWeeklyWorkDays({ arrangementCycleType: '', onWorkLimitType: '至少上岗', onWorkTimeUnit: '天', onWorkTime: 4 })).toMatchObject({ minDays: 4, sourceLabel: '每周至少 4 天' });
+  });
   it.each([
     ['requires_full_week', '每天 05:00-23:00 固定排班'],
     ['mandatory_weekend_days', '周六周日都要给班'],
@@ -168,7 +173,9 @@ describe('matchScheduleConstraint', () => {
       [['mandatory_weekend_days'], 2, false],
       [['low_weekly_frequency'], 2, true],
       [['unknown'], 2, true],
-      [['requires_full_week'], 3, true],
+      [['requires_full_week'], 3, false],
+      [['requires_full_week'], 4, false],
+      [['requires_full_week'], 5, true],
     ] satisfies Array<[ScheduleSemantic[], number, boolean]>)(
       'handles semantics=%j maxDaysPerWeek=%s',
       (semantics, maxDaysPerWeek, matched) => {
