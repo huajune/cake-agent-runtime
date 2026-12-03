@@ -30,8 +30,9 @@
 ### 1. Input 守卫前置拦截
 
 - **位置**：[risk-intercept.service.ts](../../src/agent/guardrail/input/risk-intercept.service.ts)
-- **来源**：`guardrail.source=input_guardrail`；既有风险意图仍为 `source=regex_intercept`
-- **条件**：用户消息命中高置信关键词正则（包括辱骂、投诉/举报、面试结果追问、明确转人工请求等）
+- **位置（语义判定）**：[semantic-risk-screen.service.ts](../../src/agent/guardrail/input/semantic-risk-screen.service.ts)，由 [input-guard.service.ts](../../src/agent/guardrail/input/input-guard.service.ts) 按 `INPUT_SEMANTIC_GUARD_MODE` 编排
+- **来源**：`guardrail.source=input_guardrail`；风险意图 `source=regex_intercept`（关键词规则）或 `source=semantic_intercept`（Jev 语义判定），底账 `origin` 均为 `input_guardrail`
+- **条件**：`off`/`shadow` 档为用户消息命中高置信关键词正则（包括辱骂、投诉/举报、面试结果追问、明确转人工请求、残障披露）；`enforce` 档为 Jev 对任一类风险打分 ≥ 阈值（默认 0.7），Jev 超时或报错时退回关键词正则
 - **暂停时长**：所有人工介入统一进入「临时禁止托管」，次日零点（Asia/Shanghai）自动恢复，包括面试结果追问、入职流程对接、门店自招/已面试通过和在职事务（2026-10-10 用户调整）。面试后业务仍交给真人；手动永久禁止和候选人黑名单命中仍为永久暂停。
 - **效果**：Runner 收敛为 `handoff`（`guardrail.phase=inbound`）；Replay 定局后通过既有 `conversation_risk` 意图暂停托管 + 发卡，不另加 `general_handoff`。现役事件为 `inbound_guardrail_handoff`，旧 `inbound_guardrail_block` 仅历史读取兼容
 

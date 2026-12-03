@@ -16,15 +16,15 @@
 - 同步记忆现状：[记忆系统现状与健康报告（2026-10-23）](product/memory-system-status-2026-10-23.md)。
 - 讲清设计与运行：[记忆与候选人状态设计详解（含四张图）](architecture/memory-candidate-state-design.md)。
 
-| 角色 / 目标         | 建议入口                                                                                                                                                   |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 快速了解系统全貌    | [系统宣讲说明书](cake-agent-runtime-overview.md) → [Agent 运行时架构](architecture/agent-runtime-architecture.md)                                          |
-| 产品 / 运营         | [产品定义](product/product-definition.md)、[Agent 运营手册](product/agent-for-operations.md)                                                               |
-| 新人研发入门        | [开发指南](guides/development-guide.md) → [Agent 运行时架构](architecture/agent-runtime-architecture.md) → [记忆系统](architecture/memory-architecture.md) |
-| 做可靠性 / 守卫改进 | [安全护栏说明](architecture/security-guardrails.md) + [Guardrail 质量体系](architecture/guardrail-quality-system.md)                                       |
-| 改候选人事实链路    | [候选人档案域架构](architecture/candidate-profile-domain.md)（域宪法）→ [记忆系统](architecture/memory-architecture.md)                                    |
+| 角色 / 目标         | 建议入口                                                                                                                                                                                                                   |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 快速了解系统全貌    | [系统宣讲说明书](cake-agent-runtime-overview.md) → [Agent 运行时架构](architecture/agent-runtime-architecture.md)                                                                                                          |
+| 产品 / 运营         | [产品定义](product/product-definition.md)、[Agent 运营手册](product/agent-for-operations.md)                                                                                                                               |
+| 新人研发入门        | [开发指南](guides/development-guide.md) → [Agent 运行时架构](architecture/agent-runtime-architecture.md) → [记忆系统](architecture/memory-architecture.md)                                                                 |
+| 做可靠性 / 守卫改进 | [安全护栏说明](architecture/security-guardrails.md) + [Guardrail 质量体系](architecture/guardrail-quality-system.md)                                                                                                       |
+| 改候选人事实链路    | [候选人档案域架构](architecture/candidate-profile-domain.md)（域宪法）→ [记忆系统](architecture/memory-architecture.md)                                                                                                    |
 | 质量评测 / 回归     | [Agent 质量评估体系](architecture/agent-quality-evaluation.md)（口径页）→ [质量指标台账](quality-metrics-ledger.md) → [测试套件架构](architecture/test-suite-architecture.md) + [质量评测指南](guides/test-suite-guide.md) |
-| 发版 / 部署         | [版本发布指南](workflows/version-release-guide.md) → [构建与部署指南](workflows/deploy-guide.md)；按需维护[可选发版底账](releases/README.md)               |
+| 发版 / 部署         | [版本发布指南](workflows/version-release-guide.md) → [构建与部署指南](workflows/deploy-guide.md)；按需维护[可选发版底账](releases/README.md)                                                                               |
 
 ---
 
@@ -106,6 +106,7 @@
 - [运行时与业务数据模型改造验收](technical/runtime-data-model-acceptance-2026-11-19.md) — v11.18.0 五个工作包的方案、兼容性、容量对比和回退演练。
 
 - **[Jev（TypeSafe System One）可行性调研 2026-10-08](technical/jev-feasibility-research-2026-10-08.md)** — 10 条候选三路对抗审查全部驳回；热路径被 T-1/T-2/T-4/T-6/M-rt-1 封死，冷路径每处有零新供应商替代；重议四前提与各候选的非 Jev 正解
+- **[入站守卫语义判定（Jev）实测与接入裁定 2026-12-03](technical/jev-input-guard-eval-2026-12-03.md)** — 关键词召回 24%~49%，Jev 阈值 0.7 两组合成评测集 0 误拦 0 漏拦；off/shadow/enforce 三档与关键词兜底；部分推翻 10-08 调研的入站结论
 - **[报名、邀请与未知结果验收 2026-11-04](technical/runtime-acceptance-2026-11-04.md)** — 以第 9 节为准：execute 行为验收、故障恢复演练与本批修复；普通回复按 API 受理成功完成，生产切换仍需发布修复并处置切换边界
 
 ---

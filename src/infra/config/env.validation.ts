@@ -1,15 +1,22 @@
 import { plainToInstance } from 'class-transformer';
 import {
   IsEnum,
+  IsIn,
+  IsInt,
   IsNotEmpty,
   IsNumber,
   IsString,
   IsUrl,
+  Max,
   Min,
   IsOptional,
   validateSync,
 } from 'class-validator';
 import { Environment } from '@enums/environment.enum';
+import {
+  INPUT_SEMANTIC_GUARD_MODES,
+  type InputSemanticGuardMode,
+} from '@shared-types/guardrail.contract';
 export { Environment };
 
 /**
@@ -279,6 +286,33 @@ export class EnvironmentVariables {
   @IsOptional()
   @IsString({ message: 'ENABLE_MESSAGE_SPLIT_SEND 必须是字符串' })
   ENABLE_MESSAGE_SPLIT_SEND?: string;
+
+  // ==================== 入站语义判定（TypeSafe Jev，可选）====================
+  @IsOptional()
+  @IsIn(INPUT_SEMANTIC_GUARD_MODES, {
+    message: `INPUT_SEMANTIC_GUARD_MODE 只能是 ${INPUT_SEMANTIC_GUARD_MODES.join(' / ')}`,
+  })
+  INPUT_SEMANTIC_GUARD_MODE?: InputSemanticGuardMode;
+
+  @IsOptional()
+  @IsString({ message: 'TYPESAFE_API_KEY 必须是字符串' })
+  TYPESAFE_API_KEY?: string;
+
+  @IsOptional()
+  @IsString({ message: 'INPUT_SEMANTIC_GUARD_MODEL 必须是字符串' })
+  INPUT_SEMANTIC_GUARD_MODEL?: string;
+
+  @IsOptional()
+  @IsNumber({}, { message: 'INPUT_SEMANTIC_GUARD_THRESHOLD 必须是数字' })
+  @Min(0.5, { message: 'INPUT_SEMANTIC_GUARD_THRESHOLD 不能低于 0.5' })
+  @Max(0.99, { message: 'INPUT_SEMANTIC_GUARD_THRESHOLD 不能高于 0.99' })
+  INPUT_SEMANTIC_GUARD_THRESHOLD?: number;
+
+  @IsOptional()
+  @IsInt({ message: 'INPUT_SEMANTIC_GUARD_TIMEOUT_MS 必须是整数毫秒' })
+  @Min(200, { message: 'INPUT_SEMANTIC_GUARD_TIMEOUT_MS 不能低于 200' })
+  @Max(5000, { message: 'INPUT_SEMANTIC_GUARD_TIMEOUT_MS 不能高于 5000' })
+  INPUT_SEMANTIC_GUARD_TIMEOUT_MS?: number;
 }
 
 /**

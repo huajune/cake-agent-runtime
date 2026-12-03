@@ -394,6 +394,27 @@ export type AgentEvent = AgentEventContext &
         riskType?: string;
         riskLabel?: string;
       }
+    /**
+     * 入站语义判定（TypeSafe Jev）一次打分：shadow 档用于与关键词规则对照，enforce 档记录
+     * 采纳依据与兜底原因。只含分数与结论，不含消息原文。
+     */
+    | {
+        type: 'inbound_semantic_screen';
+        userId?: string;
+        mode: 'shadow' | 'enforce';
+        status: 'ok' | 'skipped' | 'failed';
+        /** semantic=采纳语义结论；keyword=关键词规则决定；keyword_fallback=语义失败后退回关键词。 */
+        decisionSource: 'semantic' | 'keyword' | 'keyword_fallback';
+        threshold: number;
+        model: string;
+        latencyMs?: number;
+        /** 各风险类型与 prompt_injection 的“是”概率。 */
+        scores?: Record<string, number>;
+        semanticRiskType?: string | null;
+        keywordRiskType: string | null;
+        finalRiskType: string | null;
+        errorKind?: string;
+      }
   );
 
 export interface Observer {

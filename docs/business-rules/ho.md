@@ -67,6 +67,8 @@
 
 - 落点：`src/agent/guardrail/input/input-rule-catalog.ts#defineInputRiskRule`
 - 验证：`tests/agent/guardrail/input/risk-intercept.service.spec.ts`
+- 落点：`src/agent/guardrail/input/semantic-risk-questions.ts#SEMANTIC_RISK_QUESTIONS`（`INPUT_SEMANTIC_GUARD_MODE=enforce` 时由 Jev 按同一口径判定五类入站风险）
+- 验证：`tests/agent/guardrail/input/input-guard.service.spec.ts`、`scripts/eval-input-semantic-guard`
 
 ## HO-05 招聘身份与不收费说明
 
@@ -88,6 +90,7 @@
 
 ## 变更记录
 
+- 2026-12-03：HO-04 入站五类风险新增语义判定实现（TypeSafe Jev，off/shadow/enforce 三档，关键词规则兜底）；业务口径不变，见 `docs/technical/jev-input-guard-eval-2026-12-03.md`。
 - 2026-12-01：按 6cdc3kse、4cdvecd8、ug59a7a9 区分开场介绍与主动询问姓名；按 3bruw5jp 明确个人微信由当前对话转人工。
 - 2026-12-01 WP7 为 HO-03 补充本人面后记录的只读窗口和转人工口径。
 

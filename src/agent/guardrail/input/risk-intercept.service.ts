@@ -3,6 +3,7 @@ import { INPUT_RISK_TYPE, type InputRiskType } from '@shared-types/guardrail.con
 import type { TurnSideEffectIntent } from '@agent/runner/turn-side-effect.types';
 import { stripQuotedBlocks } from '@resolution/signal/markers';
 import { INPUT_RISK_RULE_ORDER, type InputRiskRule } from './input-rule-catalog';
+import { buildInputRiskEvaluation } from './input-risk-evaluation';
 
 type InputRiskDetectionResult = { hit: false } | { hit: true; rule: InputRiskRule; reason: string };
 
@@ -157,10 +158,11 @@ export interface RiskInterceptInput {
 }
 
 /**
- * Pre-Agent 同步风险预检（input guardrail）。
+ * Pre-Agent 同步风险预检（input guardrail）的关键词规则。
  *
  * 职责：在 Agent 推理之前，只基于本轮用户输入的高置信关键词规则判断是否需要
- * 确定性拦截。命中时产出 conversation_risk side-effect intent，由被采纳的 outcome
+ * 确定性拦截。语义判定开启 enforce 时由 InputGuardrailService 改用 Jev 结论，
+ * 本规则退为超时/报错兜底；off/shadow 档仍由本规则决定。命中时产出 conversation_risk side-effect intent，由被采纳的 outcome
  * 统一出口执行。
  *
  * 本服务自身做 detect→decide；**是否短路** Agent 由 AgentRunner.runInboundTurn 按 `hit`
@@ -198,21 +200,12 @@ export class RiskInterceptService {
       `[PreAgentRiskPrecheck] 命中规则: chatId=${input.chatId}, type=${detection.rule.riskType}, reason=${detection.reason}`,
     );
 
-    return {
-      hit: true,
-      riskType: detection.rule.riskType,
+    return buildInputRiskEvaluation({
+      rule: detection.rule,
       reason: detection.reason,
-      label: detection.rule.riskLabel,
-      sideEffect: {
-        kind: 'conversation_risk',
-        source: 'regex_intercept',
-        riskType: detection.rule.riskType,
-        riskLabel: detection.rule.riskLabel,
-        summary: detection.rule.summary,
-        reason: detection.reason,
-        currentMessageContent: content,
-      },
-    };
+      content,
+      source: 'regex_intercept',
+    });
   }
 
   /** 兼容旧调用方的方法名：只返回判定与 side-effect intent，不执行副作用。 */

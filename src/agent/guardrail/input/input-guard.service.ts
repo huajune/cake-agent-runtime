@@ -1,21 +1,44 @@
 import { Injectable, Optional } from '@nestjs/common';
 import {
+  INPUT_SEMANTIC_GUARD_MODE,
+  type InputRiskType,
+  type InputSemanticGuardMode,
+} from '@shared-types/guardrail.contract';
+import { AgentTracerService } from '@observability/agent-tracer.service';
+import { INPUT_RISK_RULES } from './input-rule-catalog';
+import { buildInputRiskEvaluation } from './input-risk-evaluation';
+import {
   RiskInterceptService,
   type PreAgentRiskPrecheckResult,
   type RiskInterceptEvaluation,
   type RiskInterceptInput,
 } from './risk-intercept.service';
+import {
+  SemanticRiskScreenService,
+  type SemanticScreenOutcome,
+} from './semantic-risk-screen.service';
 import type { InputGuardrailDecision, InputGuardrailRequest } from './types';
+
+/** 本轮转人工结论由谁给出：语义判定、关键词规则，或语义判定失败后的关键词兜底。 */
+type InputRiskDecisionSource = 'semantic' | 'keyword' | 'keyword_fallback';
 
 /**
  * Input guardrail 编排入口。
  *
- * 这里不放具体检测规则；高置信业务风险由 RiskInterceptService 负责，
+ * 这里不放具体检测规则：关键词规则在 RiskInterceptService，语义判定（TypeSafe Jev）在
+ * SemanticRiskScreenService，按 `INPUT_SEMANTIC_GUARD_MODE` 决定采纳谁：
+ * - off：只用关键词规则；
+ * - shadow：关键词规则决定，语义判定异步打分只落观测，不增加回合延迟；
+ * - enforce：语义判定决定；未配置、超时或报错时退回关键词规则。
  * prompt injection 由 PromptInjectionDetector + PromptSecurityObserverService 在 preparation 阶段处理。
  */
 @Injectable()
 export class InputGuardrailService {
-  constructor(@Optional() private readonly riskIntercept?: RiskInterceptService) {}
+  constructor(
+    @Optional() private readonly riskIntercept?: RiskInterceptService,
+    @Optional() private readonly semanticScreen?: SemanticRiskScreenService,
+    @Optional() private readonly tracer?: AgentTracerService,
+  ) {}
 
   async evaluate(input: InputGuardrailRequest): Promise<InputGuardrailDecision> {
     const risk = await this.evaluateInputRisk(input);
@@ -37,10 +60,35 @@ export class InputGuardrailService {
   }
 
   async evaluateInputRisk(input: RiskInterceptInput): Promise<RiskInterceptEvaluation> {
-    if (!this.riskIntercept) {
-      return { hit: false };
+    const keyword: RiskInterceptEvaluation = this.riskIntercept
+      ? await this.riskIntercept.evaluate(input)
+      : { hit: false };
+    const mode = this.semanticScreen?.mode ?? INPUT_SEMANTIC_GUARD_MODE.OFF;
+    if (mode === INPUT_SEMANTIC_GUARD_MODE.OFF || !this.semanticScreen) return keyword;
+
+    if (mode === INPUT_SEMANTIC_GUARD_MODE.SHADOW) {
+      // 不 await：影子打分只为对照，失败或变慢都不能影响本轮。
+      void this.shadowScreen(this.semanticScreen, input, keyword).catch(() => undefined);
+      return keyword;
     }
-    return this.riskIntercept.evaluate(input);
+
+    const outcome = await this.semanticScreen.screen(input);
+    if (outcome.status !== 'ok') {
+      const source = outcome.status === 'failed' ? 'keyword_fallback' : 'keyword';
+      this.emitScreen(mode, outcome, source, keyword, keyword);
+      return keyword;
+    }
+
+    const decision = outcome.riskType
+      ? buildInputRiskEvaluation({
+          rule: INPUT_RISK_RULES[outcome.riskType],
+          reason: `语义判定命中：${INPUT_RISK_RULES[outcome.riskType].riskLabel} ${outcome.riskScore?.toFixed(2)}（${outcome.model}）`,
+          content: input.scanContent.trim(),
+          source: 'semantic_intercept',
+        })
+      : ({ hit: false } satisfies RiskInterceptEvaluation);
+    this.emitScreen(mode, outcome, 'semantic', keyword, decision);
+    return decision;
   }
 
   async precheckInputRisk(input: RiskInterceptInput): Promise<PreAgentRiskPrecheckResult> {
@@ -54,5 +102,42 @@ export class InputGuardrailService {
       reason: evaluation.reason,
       label: evaluation.label,
     };
+  }
+
+  private async shadowScreen(
+    screen: SemanticRiskScreenService,
+    input: RiskInterceptInput,
+    keyword: RiskInterceptEvaluation,
+  ): Promise<void> {
+    const outcome = await screen.screen(input);
+    if (outcome.status === 'skipped') return;
+    this.emitScreen(INPUT_SEMANTIC_GUARD_MODE.SHADOW, outcome, 'keyword', keyword, keyword);
+  }
+
+  /** 每次语义判定都落 `inbound_semantic_screen`：只记分数与结论，不含消息原文。 */
+  private emitScreen(
+    mode: Exclude<InputSemanticGuardMode, 'off'>,
+    outcome: SemanticScreenOutcome,
+    decisionSource: InputRiskDecisionSource,
+    keyword: RiskInterceptEvaluation,
+    final: RiskInterceptEvaluation,
+  ): void {
+    if (!this.tracer || !this.semanticScreen) return;
+    const riskTypeOf = (evaluation: RiskInterceptEvaluation): InputRiskType | null =>
+      evaluation.hit ? (evaluation.riskType ?? null) : null;
+    this.tracer.emit({
+      type: 'inbound_semantic_screen',
+      mode,
+      status: outcome.status,
+      decisionSource,
+      threshold: this.semanticScreen.threshold,
+      model: outcome.status === 'ok' ? outcome.model : this.semanticScreen.model,
+      latencyMs: outcome.status === 'skipped' ? undefined : outcome.latencyMs,
+      scores: outcome.status === 'ok' ? outcome.scores : undefined,
+      semanticRiskType: outcome.status === 'ok' ? outcome.riskType : undefined,
+      keywordRiskType: riskTypeOf(keyword),
+      finalRiskType: riskTypeOf(final),
+      errorKind: outcome.status === 'failed' ? outcome.errorKind : undefined,
+    });
   }
 }

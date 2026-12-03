@@ -205,16 +205,22 @@ function defineInputRiskRule<Risk extends InputRiskType>(
     coverage: 'code',
     priority: 'P0',
     riskGoal: '高置信风险输入命中时静默短路 Agent，并产出暂停托管与人工接管告警意图。',
-    source: 'agent/guardrail/input/risk-intercept.service.ts',
+    source:
+      'agent/guardrail/input/risk-intercept.service.ts + agent/guardrail/input/semantic-risk-screen.service.ts',
     verification:
-      'tests/agent/guardrail/input/input-rule-catalog.spec.ts + tests/agent/guardrail/input/risk-intercept.service.spec.ts',
+      'tests/agent/guardrail/input/input-rule-catalog.spec.ts + tests/agent/guardrail/input/risk-intercept.service.spec.ts + tests/agent/guardrail/input/semantic-risk-screen.service.spec.ts + tests/agent/guardrail/input/input-guard.service.spec.ts',
     owner: 'agent-input',
     status: 'active',
     ...details,
+    entrypoint: `InputGuardrailService.evaluateInputRisk：enforce 档采纳 SemanticRiskScreenService.screen，off/shadow 档与语义失败兜底走 ${details.entrypoint}`,
   } as const satisfies InputRiskRule<Risk>;
 }
 
-/** 风险分类、告警文案和处置元数据唯一居所（riskLabel 取 @enums/handoff-reason.enum 的权威标签）；匹配词表与边界仍归 RiskInterceptService。 */
+/**
+ * 风险分类、告警文案和处置元数据唯一居所（riskLabel 取 @enums/handoff-reason.enum 的权威标签）。
+ * 判定有两条实现：关键词词表与边界归 RiskInterceptService；语义判定（TypeSafe Jev）的问题与
+ * 判据归 semantic-risk-questions.ts。两者口径须一致，由 INPUT_SEMANTIC_GUARD_MODE 决定采纳谁。
+ */
 export const INPUT_RISK_RULES = {
   [INPUT_RISK_TYPE.ABUSE]: defineInputRiskRule(INPUT_RISK_TYPE.ABUSE, {
     riskLabel: getHandoffReasonLabel(INPUT_RISK_TYPE.ABUSE),

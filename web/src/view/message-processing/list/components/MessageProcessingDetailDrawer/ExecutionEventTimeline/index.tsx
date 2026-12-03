@@ -106,6 +106,22 @@ function summarizeEvent(event: ExecutionEvent): string | undefined {
       ]
         .filter(Boolean)
         .join(' · ');
+    case 'inbound_semantic_screen': {
+      const latencyMs = typeof payload.latencyMs === 'number' ? payload.latencyMs : undefined;
+      const semantic = asString(payload.semanticRiskType);
+      const keyword = asString(payload.keywordRiskType);
+      return [
+        `语义判定(${asString(payload.mode) ?? '-'})`,
+        asString(payload.status),
+        asString(payload.decisionSource),
+        `语义=${semantic ?? '无'}`,
+        `关键词=${keyword ?? '无'}`,
+        latencyMs !== undefined ? formatDuration(latencyMs) : undefined,
+        asString(payload.errorKind),
+      ]
+        .filter(Boolean)
+        .join(' · ');
+    }
     case 'semantic_review':
       return [asString(payload.mode), asString(payload.decision), asString(payload.confidence)]
         .filter(Boolean)
