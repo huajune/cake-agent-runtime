@@ -201,7 +201,10 @@ describe('OutputGuardrailService 接入', () => {
     };
     const service = new OutputGuardrailService(
       { getAgentReplyConfig: jest.fn().mockResolvedValue({ hardRuleOverrides: {} }) } as never,
-      new HardRulesService({ sendAlert: jest.fn().mockResolvedValue(undefined) } as never),
+      new HardRulesService(
+        { sendAlert: jest.fn().mockResolvedValue(undefined) } as never,
+        { assess: async () => ({ status: 'ok', scores: {} }) } as never,
+      ),
       { getMessages: jest.fn().mockResolvedValue([]) } as never,
       undefined,
       sessionFacts as never,
@@ -245,7 +248,10 @@ describe('OutputGuardrailService 接入', () => {
     };
     const service = new OutputGuardrailService(
       { getAgentReplyConfig: jest.fn().mockResolvedValue({ hardRuleOverrides: {} }) } as never,
-      new HardRulesService({ sendAlert: jest.fn().mockResolvedValue(undefined) } as never),
+      new HardRulesService(
+        { sendAlert: jest.fn().mockResolvedValue(undefined) } as never,
+        { assess: async () => ({ status: 'ok', scores: {} }) } as never,
+      ),
       { getMessages: jest.fn().mockResolvedValue([]) } as never,
       undefined,
       sessionFacts as never,

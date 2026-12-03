@@ -125,7 +125,8 @@
 - 验证：`tests/tools/tool/duliday-interview-precheck.tool.spec.ts`
 - 落点：`src/tools/collection/collection-form.service.ts#CollectionFormService`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#discriminatory_screening_leak`
-- 落点：`src/agent/guardrail/output/rules/discrimination-leaks.rule.ts#DISCRIMINATION_LEAK_RULES`
+- 落点：`src/agent/guardrail/output/rules/semantic-output.rule.ts#detectSemanticOutputFindings`
+- 验证：`tests/agent/guardrail/output/semantic-output-guard.service.spec.ts`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#sensitive_origin_probe`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/collection/collection-form.service.spec.ts`

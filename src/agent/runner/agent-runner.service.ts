@@ -51,6 +51,7 @@ import {
   OutputGuardrailService,
   type OutputGuardDecision,
 } from '../guardrail/output/output-guardrail.service';
+import { OUTPUT_SEMANTIC_UNAVAILABLE } from '../guardrail/output/semantic-output-guard.service';
 import {
   type RiskInterceptInput,
   type PreAgentRiskPrecheckResult,
@@ -229,7 +230,7 @@ export class AgentRunnerService {
    * turn-end 语义：生成结果上的 `runTurnEnd` 一律原样透传给调用方（repair 产物复用首版的
    * 闭包），由调用方在投递结局已知后触发一次——被丢弃的首版因此不会写记忆。
    *
-   * **flag 关闭时**（默认）：守卫只跑 rule 档；可恢复 veto 会先进一次受控 repair。
+   * 出站 Jev 必须执行且无法取得评分时，本轮直接转人工。
    */
   async invokeReviewed(
     params: GeneratorInvokeParams,
@@ -314,7 +315,7 @@ export class AgentRunnerService {
       };
       this.logger.warn(
         `[invokeReviewed] 首版命中直达静默（${silenceReason}），结束自动回复（${resolution.outcome}）: ` +
-          `text="${firstText.slice(0, 80)}"`,
+          `traceId=${ctx.traceId ?? '-'}`,
       );
       this.persistReviewRecord(ctx, {
         result: first,
@@ -507,7 +508,9 @@ export class AgentRunnerService {
     const decision2 = await this.outputGuard.check(
       this.buildGuardInput(revised, ctx, reviewedToolCalls),
     );
+    const semanticUnavailable = decision2.reasonCode === OUTPUT_SEMANTIC_UNAVAILABLE;
     if (
+      !semanticUnavailable &&
       decision2.decision === 'repair' &&
       this.isOnlyInternalOutputLeak(decision2) &&
       firstFailOpenEligible
@@ -565,7 +568,7 @@ export class AgentRunnerService {
     // 为退化。fence_stripped / envelope_unwrapped 是逐字剥离/提取，不可能回归，跳过检测
     // ——拆封产物相对信封原文本就是"结构骤变"，跑回归闸只会误报。
     const regression =
-      deterministicRepairText === null
+      !semanticUnavailable && deterministicRepairText === null
         ? detectRepairRegression(firstText, revisedText, {
             committedSideEffects: committed || undefined,
             jobEvidenceAvailable: this.resolveJobEvidenceAvailability(reviewedToolCalls),
@@ -605,7 +608,11 @@ export class AgentRunnerService {
           : {
               outcome: 'handoff',
               source: 'output_guardrail',
-              reasonCode: replan ? 'replan_exhausted' : 'repair_exhausted',
+              reasonCode: semanticUnavailable
+                ? OUTPUT_SEMANTIC_UNAVAILABLE
+                : replan
+                  ? 'replan_exhausted'
+                  : 'repair_exhausted',
             }
         : {
             outcome: 'reply',
@@ -904,6 +911,7 @@ export class AgentRunnerService {
     firstText: string,
     first: GeneratorRunResult,
   ): string | null {
+    if (decision.reasonCode === OUTPUT_SEMANTIC_UNAVAILABLE) return OUTPUT_SEMANTIC_UNAVAILABLE;
     if (decision.decision === 'repair') {
       if (this.isOnlyMetaNarration(decision)) return 'meta_narration_silenced';
       if (this.isOnlyInternalOutputLeak(decision) && isSkipIntentEnvelope(firstText)) {

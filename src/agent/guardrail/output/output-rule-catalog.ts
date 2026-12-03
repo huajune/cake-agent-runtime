@@ -14,7 +14,7 @@ import {
 } from './output-rule.types';
 
 /**
- * 登记当前实际运行的封闭确定性规则：草稿处理档（repair/replan）+ 少量 observe 哨兵。
+ * 登记确定性检查和 Jev 语义判定共用的草稿处置、风险与修复反馈。
  * observe 哨兵只落档不改变出站裁决；新规则一律 observe
  * 入场，升档须 ≥2 周判例且精确率 ≥90%。
  */
@@ -26,7 +26,7 @@ interface OutputRuleCatalogDefinition<Id extends string>
   priority: GuardrailPriority;
   /** 相对 src/ 的实际执行文件；聚合目录直接复用，不再维护第二张映射。 */
   source: string;
-  /** HardRulesService 实际调度的 detector 或 FactRule 集合导出。 */
+  /** HardRulesService 实际调度的检测函数。 */
   entrypoint: string;
   /** 仅结构化回执的具体时间/场景允许逐次命中提供反馈，其余反馈统一来自目录。 */
   feedbackSource: 'catalog' | 'per_hit';
@@ -173,48 +173,53 @@ const OUTPUT_RULE_CATALOG_SEEDS = [
   {
     id: 'discriminatory_screening_leak',
     businessRule: 'ID-08',
-    source: 'agent/guardrail/output/rules/discrimination-leaks.rule.ts',
-    entrypoint: 'DISCRIMINATION_LEAK_RULES',
+    source: 'agent/guardrail/output/rules/semantic-output.rule.ts',
+    entrypoint: 'detectSemanticOutputFindings',
     action: GUARDRAIL_ACTION.REPAIR,
     allowFailOpen: false,
     priority: GUARDRAIL_PRIORITY.P0,
     description: '对外泄漏或用敏感属性拒绝候选人。',
     riskGoal: '防止形成歧视性筛选聊天证据。',
-    exogenousSignal: '封闭拒收/限招句式与敏感属性。',
+    exogenousSignal: 'Jev 判断草稿是否披露敏感筛选依据。',
     residualRisk: '性别、年龄等业务公开条件不在本规则内。',
-    verification: V,
+    verification: 'tests/agent/guardrail/output/semantic-output-guard.service.spec.ts',
+    feedbackToGenerator:
+      '删除敏感门槛和拒绝依据。结合候选人原问题中性回应，只保留已核实的岗位要求，不新增资料要求。',
     dataSensitivity: GUARDRAIL_DATA_SENSITIVITY.HIGH,
     feedbackPolicy: GUARDRAIL_FEEDBACK_POLICY.REDACTED,
   },
   {
     id: 'sensitive_origin_probe',
     businessRule: 'ID-08',
-    source: 'agent/guardrail/output/rules/discrimination-leaks.rule.ts',
-    entrypoint: 'DISCRIMINATION_LEAK_RULES',
+    source: 'agent/guardrail/output/rules/semantic-output.rule.ts',
+    entrypoint: 'detectSemanticOutputFindings',
     action: GUARDRAIL_ACTION.REPAIR,
     allowFailOpen: false,
     priority: GUARDRAIL_PRIORITY.P0,
     description: '主动打听籍贯、老家、是否本地人或有无纹身。',
     riskGoal: '防止反向索取敏感出身属性或身体特征。',
-    exogenousSignal: '封闭籍贯/纹身疑问句。',
+    exogenousSignal: 'Jev 判断草稿是否在向候选人索取敏感信息。',
     residualRisk: '常驻城市和工作地点询问不在本规则内。',
-    verification: V,
+    verification: 'tests/agent/guardrail/output/semantic-output-guard.service.spec.ts',
+    feedbackToGenerator: '去掉对个人敏感信息的追问。如需匹配通勤，可询问意向工作地区。',
     dataSensitivity: GUARDRAIL_DATA_SENSITIVITY.HIGH,
     feedbackPolicy: GUARDRAIL_FEEDBACK_POLICY.REDACTED,
   },
   {
     id: 'quota_promise',
     businessRule: 'IB-02',
-    source: 'agent/guardrail/output/rules/false-promises.rule.ts',
-    entrypoint: 'FALSE_PROMISE_RULES',
+    source: 'agent/guardrail/output/rules/semantic-output.rule.ts',
+    entrypoint: 'detectSemanticOutputFindings',
     action: GUARDRAIL_ACTION.REPAIR,
     allowFailOpen: false,
     priority: GUARDRAIL_PRIORITY.P0,
     description: '承诺名额不会满或已经替候选人保留。',
     riskGoal: '阻止无工具可兑现的名额保证。',
-    exogenousSignal: '封闭名额保证句式。',
+    exogenousSignal: 'Jev 判断招聘者是否作出名额保证或留位承诺。',
     residualRisk: '明确说明无法保留或状态会变化时放行。',
-    verification: V,
+    verification: 'tests/agent/guardrail/output/semantic-output-guard.service.spec.ts',
+    feedbackToGenerator:
+      '撤回留位承诺。没有已核实的余量时，只说明无法预留、名额以实际报名时为准；不要声称紧张、已满或催促。',
   },
   {
     id: 'online_interview_location_claim',
@@ -566,7 +571,7 @@ export function getOutputRule(id: OutputRuleId): OutputRuleCatalogMetadata {
 /** detector 只提供命中事实，默认动作与反馈只能由登记目录决定。 */
 export function createOutputRuleFinding<Id extends OutputRuleId>(
   id: Id,
-  label: string,
+  label?: string,
   ...feedback: Id extends PerHitFeedbackRuleId ? [feedbackToGenerator?: string] : []
 ): RuleContradiction {
   const rule = getOutputRule(id);
@@ -576,7 +581,7 @@ export function createOutputRuleFinding<Id extends OutputRuleId>(
   }
   return {
     ruleId: rule.id,
-    label,
+    label: label ?? rule.description,
     action: rule.action,
     ...deriveRulePolicy(rule.action),
     allowFailOpen: rule.allowFailOpen,

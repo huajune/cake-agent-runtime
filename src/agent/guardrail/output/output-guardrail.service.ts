@@ -34,6 +34,7 @@ import {
   GUARDRAIL_RISK_LEVEL,
 } from '@shared-types/guardrail.contract';
 import { HardRulesService, type HardRuleOverrideHit } from './rules/hard-rules.service';
+import { OUTPUT_SEMANTIC_UNAVAILABLE } from './semantic-output-guard.service';
 import { formatJobFactProvenanceTexts } from './rules/job-fact-reconciliation.rule';
 import {
   buildStudentAcceptanceEvidence,
@@ -45,8 +46,7 @@ import { OutboundReplySanitizer } from './sanitizer/outbound-reply-sanitizer';
 const RECENT_USER_TEXTS_LIMIT = 8;
 
 /**
- * 出站守卫只运行可由格式、目录或工具回执确定性对账的规则。
- * 复杂对话理解由主 Agent 完成；本服务不调用第二个模型、不运行 shadow reviewer。
+ * 出站守卫合并本地格式与事实对账、Jev 业务语义判定，沿用目录中的处置策略。
  */
 @Injectable()
 export class OutputGuardrailService {
@@ -293,7 +293,7 @@ export class OutputGuardrailService {
       input.userMessage,
     );
     const deterministicReply = pruned.text !== reply ? pruned.text : undefined;
-    const ruleResult = this.ruleGuard.check({
+    const ruleResult = await this.ruleGuard.check({
       replyText: pruned.text,
       toolCalls: input.toolCalls,
       chatId: input.chatId,
@@ -355,6 +355,11 @@ export class OutputGuardrailService {
 
     return {
       ...output,
+      ...(ruleResult.semanticUnavailable && {
+        decision: GUARDRAIL_DECISION.REPAIR,
+        riskLevel: GUARDRAIL_RISK_LEVEL.HIGH,
+        reasonCode: OUTPUT_SEMANTIC_UNAVAILABLE,
+      }),
       ...(deterministicReply === undefined ? {} : { deterministicReply }),
       ...(overrideMarkers.length === 0 ? {} : { overrideMarkers }),
     };

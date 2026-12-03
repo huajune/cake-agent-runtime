@@ -44,46 +44,31 @@ function validateExecutionCatalog(sources: Sources, catalog: readonly Registrati
   }
 
   const wired = new Set<string>();
-  const factCollections: string[] = [];
-  let runsFactRules = false;
+  const methods = new Map<string, ts.Block>();
   visit(service, (node) => {
-    if (
-      ts.isPropertyDeclaration(node) &&
-      node.name.getText(service) === 'rules' &&
-      node.initializer
-    ) {
-      visit(node.initializer, (child) => {
-        if (ts.isSpreadElement(child) && ts.isIdentifier(child.expression)) {
-          factCollections.push(child.expression.text);
-        }
-      });
-    }
-    if (!ts.isMethodDeclaration(node) || node.name.getText(service) !== 'check' || !node.body)
-      return;
-    visit(node.body, (child) => {
-      if (ts.isCallExpression(child) && ts.isIdentifier(child.expression)) {
-        const symbol = imports.get(child.expression.text);
+    if (ts.isMethodDeclaration(node) && node.body)
+      methods.set(node.name.getText(service), node.body);
+  });
+  const visited = new Set<string>();
+  function walkMethod(name: string) {
+    const body = methods.get(name);
+    if (!body || visited.has(name)) return;
+    visited.add(name);
+    visit(body, (node) => {
+      if (!ts.isCallExpression(node)) return;
+      const call = node.expression;
+      if (ts.isIdentifier(call)) {
+        const symbol = imports.get(call.text);
         if (symbol) wired.add(symbol);
-      }
-      if (ts.isForOfStatement(child) && child.expression.getText(service) === 'this.rules') {
-        visit(child.statement, (statement) => {
-          if (
-            ts.isCallExpression(statement) &&
-            statement.expression.getText(service) === 'createOutputRuleFinding' &&
-            statement.arguments[0]?.getText(service) === 'rule.ruleId'
-          ) {
-            runsFactRules = true;
-          }
-        });
+      } else if (
+        ts.isPropertyAccessExpression(call) &&
+        call.expression.kind === ts.SyntaxKind.ThisKeyword
+      ) {
+        walkMethod(call.name.text);
       }
     });
-  });
-  if (runsFactRules) {
-    for (const collection of factCollections) {
-      const symbol = imports.get(collection);
-      if (symbol) wired.add(symbol);
-    }
   }
+  walkMethod('check');
 
   const declarations = new Map<string, Set<string>>();
   const register = (id: string, source: string, node: ts.Node) => {
@@ -131,9 +116,9 @@ function validateExecutionCatalog(sources: Sources, catalog: readonly Registrati
       }
       const id = fields.get('ruleId')?.initializer;
       if (!id) return;
-      if (!fields.has('keywords')) errors.push(`Finding bypasses catalog binding: ${source}`);
+      errors.push(`Finding bypasses catalog binding: ${source}`);
       if (ts.isStringLiteral(id)) register(id.text, source, node);
-      else errors.push(`Non-literal FactRule ID: ${source}`);
+      else errors.push(`Non-literal rule ID: ${source}`);
     });
   }
 
@@ -159,7 +144,7 @@ const sources: Sources = new Map(
 );
 
 describe('output catalog binds actual rule execution', () => {
-  it('every detector/FactRule is registered, every entry is wired, and source/test evidence exists', () => {
+  it('every detector is registered, every entry is wired, and source/test evidence exists', () => {
     expect(validateExecutionCatalog(sources, OUTPUT_RULE_CATALOG)).toEqual([]);
     for (const rule of OUTPUT_RULE_CATALOG) {
       expect(existsSync(join(ROOT, 'src', rule.source))).toBe(true);
@@ -167,12 +152,12 @@ describe('output catalog binds actual rule execution', () => {
     }
   });
 
-  it('rejects a new detector and a new FactRule without metadata', () => {
+  it('rejects unregistered detectors and raw finding objects', () => {
     const altered = new Map(sources);
     altered.set(
       `${RULES}/new.rule.ts`,
       `export function detectNew() { return createOutputRuleFinding('new_detector', 'hit'); }
-       export const NEW_RULES: FactRule[] = [{ ruleId: 'new_fact', label: 'hit', keywords: /x/ }];`,
+       export const NEW_RULES = [{ ruleId: 'new_fact', label: 'hit', keywords: /x/ }];`,
     );
     expect(validateExecutionCatalog(altered, OUTPUT_RULE_CATALOG)).toEqual(
       expect.arrayContaining([
@@ -199,14 +184,14 @@ describe('output catalog binds actual rule execution', () => {
     );
   });
 
-  it('rejects imported detectors or FactRule collections removed from actual dispatch', () => {
+  it('rejects imported local or semantic detectors removed from actual dispatch', () => {
     const altered = new Map(sources);
     altered.set(
       SERVICE,
       sources
         .get(SERVICE)!
         .replace('detectInvalidModelOutput(text)', 'null')
-        .replace('...FALSE_PROMISE_RULES', ''),
+        .replace('detectSemanticOutputFindings(semantic.scores)', '[]'),
     );
     const errors = validateExecutionCatalog(altered, OUTPUT_RULE_CATALOG);
     expect(errors).toEqual(
@@ -217,7 +202,7 @@ describe('output catalog binds actual rule execution', () => {
     );
   });
 
-  it('rejects a detector or FactRule attempting to override catalog actions/default policy', () => {
+  it('rejects a detector attempting to override catalog actions/default policy', () => {
     const altered = new Map(sources);
     altered.set(
       `${RULES}/drift.rule.ts`,

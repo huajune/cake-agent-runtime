@@ -5,6 +5,7 @@ import { createTurnLedger } from '@agent/generator/preparation/turn-ledger';
 import { CallerKind } from '@enums/agent.enum';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { OutputGuardrailService } from '@agent/guardrail/output/output-guardrail.service';
+import { SemanticOutputGuardService } from '@agent/guardrail/output/semantic-output-guard.service';
 import { HardRulesService } from '@agent/guardrail/output/rules/hard-rules.service';
 import { SystemConfigService } from '@biz/hosting-config/services/system-config.service';
 import { MessageWindowService } from '@memory/short-term/message-window.service';
@@ -21,6 +22,7 @@ describe('AgentRunnerService.runInboundTurn', () => {
   let replyRepairContextProvider: { build: jest.Mock };
   let tracer: { emit: jest.Mock };
   let service: AgentRunnerService;
+  const semantic = { assess: jest.fn().mockResolvedValue({ status: 'ok', scores: {} }) };
   let rulesModule: TestingModule;
   let actualOutputGuard: OutputGuardrailService;
 
@@ -29,6 +31,7 @@ describe('AgentRunnerService.runInboundTurn', () => {
       providers: [
         OutputGuardrailService,
         HardRulesService,
+        { provide: SemanticOutputGuardService, useValue: semantic },
         {
           provide: SystemConfigService,
           useValue: { getAgentReplyConfig: async () => ({ hardRuleOverrides: {} }) },
@@ -1865,6 +1868,36 @@ describe('AgentRunnerService.runInboundTurn', () => {
     },
   );
 
+  it.each(['first', 'revised'])(
+    'Jev 在 %s 审查不可用则停止自动投递，档案不伪造业务命中',
+    async (stage) => {
+      outputGuard.check.mockImplementation((input) => actualOutputGuard.check(input));
+      if (stage === 'revised') semantic.assess.mockResolvedValueOnce({ status: 'ok', scores: {} });
+      semantic.assess.mockResolvedValueOnce({ status: 'unavailable', errorKind: 'timeout' });
+      generator.invoke.mockResolvedValueOnce(
+        makeResult({ text: stage === 'first' ? '我可以帮你看看。' : '我帮你转人工' }),
+      );
+      replyRepairAgent.repair.mockResolvedValueOnce('你想在哪个区上班？');
+      const outcome = await service.runInboundTurn({
+        sessionRef,
+        input: { text: '看看工作' },
+        context: { messageId: 'synthetic-jev-failure' },
+      });
+      expect(outcome.kind).toBe('handoff');
+      expect(outcome.reply).toBeUndefined();
+      expect(outcome.outputGuardrail.reasonCode).toBe('output_semantic_unavailable');
+      expect(outcome.guardrailTrace.steps.at(-1).ruleIds).toEqual([]);
+      expect(guardrailReviews.recordReview).toHaveBeenCalledWith(
+        expect.objectContaining({
+          finalOutcome: 'handoff',
+          reasonCode: 'output_semantic_unavailable',
+          repaired: stage === 'revised',
+        }),
+      );
+      expect(replyRepairAgent.repair).toHaveBeenCalledTimes(stage === 'first' ? 0 : 1);
+    },
+  );
+
   it('strict output repair hands off when the rewrite still violates guardrails', async () => {
     generator.invoke.mockResolvedValueOnce(makeResult({ text: '不要新疆户籍的' }));
     replyRepairAgent.repair.mockResolvedValueOnce('还是不要新疆户籍的');
@@ -1960,17 +1993,28 @@ describe('AgentRunnerService.runInboundTurn', () => {
   it('output guard repair triggers one rewrite with feedback, then adopts revised reply', async () => {
     const turnLedger = createTurnLedger();
     turnLedger.recordGeoResolution({
-      longitude: 121.47, latitude: 31.23, areaLevelQuery: false, areaName: '上海',
-      city: '上海', district: null, evidence: '用户本轮分享位置', source: 'location_share',
+      longitude: 121.47,
+      latitude: 31.23,
+      areaLevelQuery: false,
+      areaName: '上海',
+      city: '上海',
+      district: null,
+      evidence: '用户本轮分享位置',
+      source: 'location_share',
     });
-    generator.invoke.mockResolvedValueOnce(makeResult({ text: '原始回复（语气僵硬）', turnLedger }));
+    generator.invoke.mockResolvedValueOnce(
+      makeResult({ text: '原始回复（语气僵硬）', turnLedger }),
+    );
     replyRepairContextProvider.build.mockResolvedValueOnce({
       recentMessages: [{ role: 'user', content: '你好' }],
       factLines: ['城市：上海'],
       invitedGroups: [
         { groupName: '上海餐饮兼职群', city: '上海', industry: '餐饮', invitedAt: 't' },
       ],
-      groupInventory: { city: '上海', industries: [{industry: '餐饮', groupCount: 1, availableCount: 1}] },
+      groupInventory: {
+        city: '上海',
+        industries: [{ industry: '餐饮', groupCount: 1, availableCount: 1 }],
+      },
       presentedJobs: [],
       candidatePool: [],
       sessionFacts: null,

@@ -1,4 +1,3 @@
-import type { AgentToolCall } from '@agent/generator/generator.types';
 import type { OutputRuleId } from './output-rule-catalog';
 import type {
   GuardrailAction,
@@ -28,7 +27,7 @@ export function deriveRulePolicy(action: GuardrailRuleAction): {
 }
 
 /**
- * 确定性规则命中后的处理语义（`GuardrailAction` 的输出层子集）。
+ * 出站规则命中后的处理语义（`GuardrailAction` 的输出层子集）。
  *
  * 处理优先级：observe < repair < replan；风险等级和 fail-open 资格独立于处理方式。
  * - observe：发现软性问题，内容仍可发，只记录告警（发牌制缺省档，评估文档 §2.2）；
@@ -75,27 +74,6 @@ export interface RuleContradiction {
   repairMode?: GuardrailRepairMode;
   feedbackToGenerator?: string;
   repairToolNames?: readonly string[];
-}
-
-/**
- * 简单正则规则定义。
- *
- * 适用场景：
- * - 只需要看 reply 文本 + 一个“本轮工具是否已成功”的布尔条件；
- * - 例如名额承诺、性别拒绝、工作内容泛化。
- *
- * 不适用场景：
- * - 需要读取工具 result 里的结构化字段；
- * - 需要返回动态 label（比如 errorType、缺失字段名）。
- *
- * 那些复杂规则应写成独立 detectXxx 函数，并由 hard-rules.service 显式调度。
- */
-export interface FactRule {
-  ruleId: OutputRuleId;
-  label: string;
-  keywords: RegExp;
-  ignorePredicate?: (text: string, toolCalls: AgentToolCall[]) => boolean;
-  requiredToolPredicate: (toolCalls: AgentToolCall[]) => boolean;
 }
 
 /**

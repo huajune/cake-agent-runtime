@@ -10,13 +10,18 @@ import type {
   HardRuleOverrideMode,
   HardRuleOverrides,
 } from '@biz/hosting-config/types/hosting-config.types';
-import { GUARDRAIL_ACTION, GUARDRAIL_PRIORITY } from '@shared-types/guardrail.contract';
+import {
+  GUARDRAIL_ACTION,
+  GUARDRAIL_PRIORITY,
+  GUARDRAIL_DATA_SENSITIVITY,
+} from '@shared-types/guardrail.contract';
 import {
   detectBrandAliasFuzzyMatchIgnored,
   detectRequestedBrandMismatch,
 } from './brand-name-errors.rule';
-import { DISCRIMINATION_LEAK_RULES } from './discrimination-leaks.rule';
-import { FALSE_PROMISE_RULES } from './false-promises.rule';
+import { SemanticOutputGuardService } from '../semantic-output-guard.service';
+import { detectSemanticOutputFindings, OUTPUT_SEMANTIC_RULE_IDS } from './semantic-output.rule';
+import type { TypesafeErrorKind } from '@infra/typesafe/typesafe.types';
 import {
   detectBookingDoneClaimWithoutSubmission,
   detectCancelDoneClaimWithoutSubmission,
@@ -45,8 +50,8 @@ import {
   type StudentAcceptanceEvidence,
 } from './student-acceptance.rule';
 import { detectUnsupportedStoreStatusSpeculation } from './store-status-speculation.rule';
-import { deriveRulePolicy, type FactRule, type RuleContradiction } from '../output-rule.types';
-import { createOutputRuleFinding, isOutputRuleId, type OutputRuleId } from '../output-rule-catalog';
+import { deriveRulePolicy, type RuleContradiction } from '../output-rule.types';
+import { isOutputRuleId, type OutputRuleId } from '../output-rule-catalog';
 
 export type { GuardrailRuleAction } from '../output-rule.types';
 export {
@@ -60,37 +65,89 @@ export interface HardRuleOverrideHit {
   mode: HardRuleOverrideMode;
 }
 
+interface RuleCheckInput {
+  replyText: string;
+  toolCalls: AgentToolCall[] | undefined;
+  chatId?: string;
+  userId?: string;
+  traceId?: string;
+  contactName?: string;
+  botImId?: string;
+  botUserName?: string;
+  /** 本轮候选人输入，用于写 badcase 时构建对话上下文 */
+  userMessage?: string;
+  /** 最近几条候选人消息（时间序，含本轮），供跨轮豁免（如上轮问社保、本轮作答）。 */
+  recentUserTexts?: string[];
+  /** 最近会话消息（保留 role 与顺序），供身份二选一问答等上下文证据识别。 */
+  recentMessages?: unknown[];
+  /** 本轮入口记忆事实，用于跨轮身份红线对账。 */
+  memorySnapshot?: AgentMemorySnapshot;
+  /** 会话内 Agent 自己的历史回复（不含本轮、不含真人招聘经理消息），供“无来源岗位事实”对账。 */
+  priorAssistantTexts?: readonly string[];
+  /**
+   * 会话内真人招聘经理手动发出的消息。只为距离/时段作证，不为 Agent 报出的薪资作证。
+   */
+  humanRecruiterTexts?: readonly string[];
+  /**
+   * 会话记忆里的岗位摘要出处文本（已展示岗位 / 上轮候选池 / 焦点岗位的薪资、班次、距离），
+   * 来自上一轮真实工具结果；模型在 [会话记忆] 看得到，按它们作答不算无来源。
+   */
+  sessionJobFactTexts?: readonly string[];
+  /** 会话记忆岗位本体（与 sessionJobFactTexts 同源），供按岗位绑定回复与证据。 */
+  sessionJobs?: readonly RecommendedJobSummary[];
+  previousJobQuery?: TurnJobsSnapshot['lastQuery'] | null;
+  lookupBrandName?: TurnLedger['lookupBrandName'];
+  /** 本轮查岗/预检确认过的岗位（TurnLedger fetchedJobs + attestedFocusJob）；undefined=未知。 */
+  turnJobs?: readonly RecommendedJobSummary[];
+  /**
+   * 候选人名下在途工单（长期记忆 active_booking）。undefined=未知（只落 observe），
+   * []=确证没有任何工单——完成时态的“已帮你约好”此时是假回执，升 repair；有工单但都不是
+   * 本轮焦点岗位时同样升 repair。
+   */
+  activeBookings?: readonly ActiveBookingEntry[];
+  pendingAdditionalCandidateJobId?: number;
+  submittedAdditionalCandidateBooking?: { jobId: number; workOrderId?: number };
+  /**
+   * 候选人学生身份（会话事实 + 本轮线索高置信合并）与已展示/焦点岗位的结构化社会身份档位，
+   * 供零工具轮“这家接受学生”断言对账。读不到会话记忆时缺省，哨兵不运行。
+   */
+  studentAcceptance?: StudentAcceptanceEvidence;
+  /** 静默模式（advisory）：只返回裁决，由调用方避免写生产守卫日志。 */
+  silent?: boolean;
+  /** 兼容既有托管配置的运行时降档；只允许 off/observe。 */
+  hardRuleOverrides?: HardRuleOverrides;
+}
+
+interface RuleCheckResult {
+  hit: boolean;
+  contradictions: RuleContradiction[];
+  /** 仅 override 真正作用到命中时返回；off 命中即使被丢弃也保留此审计信号。 */
+  overrideHits?: HardRuleOverrideHit[];
+  semanticUnavailable?: TypesafeErrorKind;
+}
+
 /**
- * Reply 后置确定性对账：只检查封闭高风险形态、格式泄漏和结构化工具回执冲突。
+ * 出站规则执行器。汇总本地对账和 Jev 语义判断，统一应用目录处置和托管覆盖。
  * 命中结果交由 OutputGuardrailService 聚合，再由 runner 决定静默、重写或同参重生成；
  * 既有运行时 override 仍可把规则临时降为 observe 或关闭。catalog 还登记少量 observe 哨兵：只记录不拦截，
  * 供 badcase 发现与升档判例累计。
  *
- * 规则维护：确定性规则按领域拆在 `output/rules/*.rule.ts`，本 service 只负责调度和告警。
+ * 规则维护：检测器按领域拆在 `output/rules/*.rule.ts`，本 service 只负责调度和告警。
  */
 @Injectable()
 export class HardRulesService {
   private readonly logger = new Logger(HardRulesService.name);
 
-  /**
-   * 纯文本 + 简单工具存在性即可判断的规则集合。
-   *
-   * 这里刻意只放 FactRule：
-   * - false-promises 里的“名额承诺”（该族现仅剩 quota_promise）；
-   * - discrimination-leaks 里的“敏感筛选条件外露”。
-   *
-   * 如果规则需要读取 tool.result 里的结构化字段，或需要生成动态 label，
-   * 就不要塞进这个数组，而应写成 detectXxx 函数并在 check() 里显式编排。
-   */
-  private readonly rules: FactRule[] = [...FALSE_PROMISE_RULES, ...DISCRIMINATION_LEAK_RULES];
-
   /** 同一脏 ruleId 每进程只告警一次，避免运行时配置在热路径持续刷屏。 */
   private readonly warnedUnknownOverrideRuleIds = new Set<string>();
 
-  constructor(private readonly alertNotifier: AlertNotifierService) {}
+  constructor(
+    private readonly alertNotifier: AlertNotifierService,
+    private readonly semanticGuard: SemanticOutputGuardService,
+  ) {}
 
   /**
-   * 检查 reply 是否与本轮 tool 调用矛盾。
+   * 检查待发正文的语义、格式与本轮工具事实。
    *
    * - observe：观察规则或 runtime override，内容仍可发送并保留审计结果
    * - repair：当前草稿不可发送，由 Runner 选择机械清理或无工具修复
@@ -98,65 +155,38 @@ export class HardRulesService {
    *
    * @returns 命中的规则与是否需要出站短路；调用方可记 anomaly_flag
    */
-  check(params: {
-    replyText: string;
-    toolCalls: AgentToolCall[] | undefined;
-    chatId?: string;
-    userId?: string;
-    traceId?: string;
-    contactName?: string;
-    botImId?: string;
-    botUserName?: string;
-    /** 本轮候选人输入，用于写 badcase 时构建对话上下文 */
-    userMessage?: string;
-    /** 最近几条候选人消息（时间序，含本轮），供跨轮豁免（如上轮问社保、本轮作答）。 */
-    recentUserTexts?: string[];
-    /** 最近会话消息（保留 role 与顺序），供身份二选一问答等上下文证据识别。 */
-    recentMessages?: unknown[];
-    /** 本轮入口记忆事实，用于跨轮身份红线对账。 */
-    memorySnapshot?: AgentMemorySnapshot;
-    /** 会话内 Agent 自己的历史回复（不含本轮、不含真人招聘经理消息），供“无来源岗位事实”对账。 */
-    priorAssistantTexts?: readonly string[];
-    /**
-     * 会话内真人招聘经理手动发出的消息。只为距离/时段作证，不为 Agent 报出的薪资作证。
-     */
-    humanRecruiterTexts?: readonly string[];
-    /**
-     * 会话记忆里的岗位摘要出处文本（已展示岗位 / 上轮候选池 / 焦点岗位的薪资、班次、距离），
-     * 来自上一轮真实工具结果；模型在 [会话记忆] 看得到，按它们作答不算无来源。
-     */
-    sessionJobFactTexts?: readonly string[];
-    /** 会话记忆岗位本体（与 sessionJobFactTexts 同源），供按岗位绑定回复与证据。 */
-    sessionJobs?: readonly RecommendedJobSummary[];
-    previousJobQuery?: TurnJobsSnapshot['lastQuery'] | null;
-    lookupBrandName?: TurnLedger['lookupBrandName'];
-    /** 本轮查岗/预检确认过的岗位（TurnLedger fetchedJobs + attestedFocusJob）；undefined=未知。 */
-    turnJobs?: readonly RecommendedJobSummary[];
-    /**
-     * 候选人名下在途工单（长期记忆 active_booking）。undefined=未知（只落 observe），
-     * []=确证没有任何工单——完成时态的“已帮你约好”此时是假回执，升 repair；有工单但都不是
-     * 本轮焦点岗位时同样升 repair。
-     */
-    activeBookings?: readonly ActiveBookingEntry[];
-    pendingAdditionalCandidateJobId?: number;
-    submittedAdditionalCandidateBooking?: { jobId: number; workOrderId?: number };
-    /**
-     * 候选人学生身份（会话事实 + 本轮线索高置信合并）与已展示/焦点岗位的结构化社会身份档位，
-     * 供零工具轮“这家接受学生”断言对账。读不到会话记忆时缺省，哨兵不运行。
-     */
-    studentAcceptance?: StudentAcceptanceEvidence;
-    /** 静默模式（advisory）：只返回裁决，由调用方避免写生产守卫日志。 */
-    silent?: boolean;
-    /** 兼容既有托管配置的运行时降档；只允许 off/observe。 */
-    hardRuleOverrides?: HardRuleOverrides;
-  }): {
-    hit: boolean;
-    contradictions: RuleContradiction[];
-    /** 仅 override 真正作用到命中时返回；off 命中即使被丢弃也保留此审计信号。 */
-    overrideHits?: HardRuleOverrideHit[];
-  } {
+  async check(params: RuleCheckInput): Promise<RuleCheckResult> {
+    const local = this.collectLocal(params);
+    const overrides = params.hardRuleOverrides ?? {};
+    // 严格本地规则已否决的正文不出境。Runner 会对可发送的修复版重新审查。
+    const isDowngraded = (id: OutputRuleId) =>
+      overrides[id] === 'observe' || overrides[id] === 'off';
+    const withheld = local.some(
+      (rule) => rule.allowFailOpen === false && !isDowngraded(rule.ruleId),
+    );
+    if (
+      !params.replyText?.trim() ||
+      withheld ||
+      OUTPUT_SEMANTIC_RULE_IDS.every((id) => overrides[id] === 'off')
+    ) {
+      return this.resolve(params, local);
+    }
+    const semantic = await this.semanticGuard.assess(
+      params.replyText,
+      params.toolCalls ?? [],
+      params.contactName,
+    );
+    if (semantic.status === 'ok')
+      return this.resolve(params, [...local, ...detectSemanticOutputFindings(semantic.scores)]);
+    const result = this.resolve(params, local);
+    return !OUTPUT_SEMANTIC_RULE_IDS.every(isDowngraded)
+      ? { ...result, semanticUnavailable: semantic.errorKind }
+      : result;
+  }
+
+  private collectLocal(params: RuleCheckInput): RuleContradiction[] {
     const text = params.replyText ?? '';
-    if (!text.trim()) return { hit: false, contradictions: [] };
+    if (!text.trim()) return [];
 
     const toolCalls = params.toolCalls ?? [];
     const contradictions: RuleContradiction[] = [];
@@ -164,8 +194,7 @@ export class HardRulesService {
     /**
      * 运行顺序说明：
      * 1. 先跑“发出去不可恢复/高确定性”的规则：内部信息泄漏、诚信红线；
-     * 2. 再跑通用 FactRule 列表；
-     * 3. 最后跑工具回执对账规则。
+     * 2. 再跑工具回执对账规则。
      *
      * 顺序不用于短路：同一条 reply 可能同时命中多条规则，全部收集后统一告警。
      * OutputGuardrail 汇总草稿处理意见，Runner 决定最终投递、静默或人工介入。
@@ -252,13 +281,6 @@ export class HardRulesService {
     );
     if (unsupportedStoreStatusSpeculation) {
       contradictions.push(unsupportedStoreStatusSpeculation);
-    }
-
-    for (const rule of this.rules) {
-      if (!rule.keywords.test(text)) continue;
-      if (rule.ignorePredicate?.(text, toolCalls)) continue;
-      if (rule.requiredToolPredicate(toolCalls)) continue;
-      contradictions.push(createOutputRuleFinding(rule.ruleId, rule.label));
     }
 
     const brandAliasFuzzyMatchIgnored = detectBrandAliasFuzzyMatchIgnored(text, toolCalls);
@@ -368,6 +390,10 @@ export class HardRulesService {
       contradictions.push(jobFactWithoutProvenance);
     }
 
+    return contradictions;
+  }
+
+  private resolve(params: RuleCheckInput, contradictions: RuleContradiction[]): RuleCheckResult {
     const { effectiveContradictions, overrideHits } = this.applyHardRuleOverrides(
       contradictions,
       params.hardRuleOverrides,
@@ -380,6 +406,11 @@ export class HardRulesService {
 
     const hasNonSendable = effectiveContradictions.some((c) => c.currentReplySendable === false);
     const hasRepair = effectiveContradictions.some((c) => c.action === GUARDRAIL_ACTION.REPAIR);
+    const preview = effectiveContradictions.some(
+      (rule) => rule.dataSensitivity === GUARDRAIL_DATA_SENSITIVITY.HIGH,
+    )
+      ? '[已脱敏]'
+      : params.replyText.slice(0, 80);
     const actionLabel = hasNonSendable ? 'veto_current_reply' : hasRepair ? 'repair' : 'warn';
 
     this.logger.warn(
@@ -387,7 +418,7 @@ export class HardRulesService {
         actionLabel
       }, rules=${effectiveContradictions
         .map((c) => c.ruleId)
-        .join(',')}, replyPreview="${text.slice(0, 80)}"${params.silent ? ' [silent]' : ''}`,
+        .join(',')}, replyPreview="${preview}"${params.silent ? ' [silent]' : ''}`,
     );
 
     // silent（advisory 调试流量）：只返回裁决，runner 不写生产守卫日志。
@@ -450,7 +481,7 @@ export class HardRulesService {
   }
 
   /**
-   * 所有规则完成评估后统一收权。未知 ruleId 不参与匹配并告警；off 命中从裁决里丢弃，
+   * 所有规则完成评估后统一收权。未知 ruleId 不参与匹配并告警；已判出的 off 命中从裁决里丢弃，
    * observe 命中重新派生 sendable policy。overrideHits 独立返回，确保 off 仍可归档取证。
    */
   private applyHardRuleOverrides(

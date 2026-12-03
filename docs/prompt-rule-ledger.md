@@ -268,7 +268,7 @@ DB 内嵌话术通过精确匹配旧值的配置迁移清理，避免覆盖运�
 
 - `F3` — 禁止承诺保留名额或保证岗位未来仍可报名。
   - **来源**：badcase `6a266b51`（办证 3 天后岗位下架投诉）。
-  - **拦侧配对**：`quota_promise`。
+  - **拦侧配对**：`quota_promise`，由 Jev 判定预留承诺与否定说法。
 
 - `F4` — 候选人尚未报名时，不引导其自行到店。
   - **来源**：badcase `2cz1o1nd`、`wlterrb1`，回归 `P865-09`；**加入**：2026-08-04。
@@ -398,7 +398,7 @@ DB 内嵌话术通过精确匹配旧值的配置迁移清理，避免覆盖运�
 
 - `T8` — 地域、籍贯、民族、专业、婚育、纹身等敏感门槛禁止询问和透露；拒绝理由保持中性，敏感拒绝后禁止翻案。纹身是**默认门槛**（岗位数据无字段，默认不接受有纹身）：不主动问，候选人自陈时走禁明说档婉拒。
   - **来源**：badcase `weurg1xg`；纹身默认门槛为 2026-09-08 运营裁定（复用收资敏感信息机制，统一话术唯一居所 `RESTRICTED_REJECTION_MESSAGE`）。
-  - **拦侧配对**：`discriminatory_screening_leak`、`sensitive_origin_probe`（两条词表均含纹身）。
+  - **拦侧配对**：`discriminatory_screening_leak`、`sensitive_origin_probe`（Jev 分别判断披露纹身门槛和主动探问纹身）。
   - **教侧配对**：`tattoo_self_report_soft_decline`（final-check turn 规则，候选人自陈有纹身时注入婉拒话术）。
   - **居所状态**：DB 红线 R11 已删，本条是唯一 prompt 居所。
 

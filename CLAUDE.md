@@ -113,14 +113,14 @@ supabase/migrations/    # 120+ 迁移；baseline 是 20260310000000
   → application：接收 → 过滤规则 → 存历史 → 立即返回 200
   → runtime：每条消息注册 delay=静默窗口 的 Bull job（debounce），
              Worker 触发时距最后一条消息静默足够久才处理（simple-merge，90s 租约锁+心跳续期）
-  → agent/runner：runInboundTurn（记忆召回 → prompt 组装 → 多步工具调用 → 确定性出站审查/一次修复 → outcome）
+  → agent/runner：runInboundTurn（记忆召回 → prompt 组装 → 多步工具调用 → 出站审查/一次修复 → outcome）
   → Replay 定局 → delivery 分段（\n\n + ~）+ 打字延迟拟人化发送 / 独立提交人工介入
   → turn-finalizer 按投递结局收尾记忆
 ```
 
 出站守卫根目录 `output/` 保留门面、公共类型与 `output-rule-catalog.ts`；`output/rules/` 负责
-具体规则与调度，对格式、封闭词形与工具/状态证据做确定性裁决；`output/sanitizer/`
-做确定性清洗；不运行 LLM reviewer 或 semantic shadow。Output 单次审查只返回 pass / observe / repair / replan；
+具体规则与调度。格式与工具回执由本地核对，敏感筛选、主动打听隐私、保留名额由 Jev 同次判定。`output/sanitizer/`
+做确定性清洗。Output 单次审查只返回 pass / observe / repair / replan；
 旧 revise 与 block 都映射为 repair，原严格拒发规则保留 `allowFailOpen: false`，不再用 recoverability 表达运行时权限。Runner 根据守卫派生的 repairMode 最多
 修复一次：rewrite 走机械清理或无工具 `ReplyRepairAgent`；replan 用同参数重进 Generator，首版
 已有已提交副作用时禁止重进并降级 rewrite。重生成若由真实工具明确短路为 `handoff/skipped`，优先保留工具终态，不伪造二审；纯无工具空产物仍按修复失败处理。其余产物二审并做适用的回归检查，档案落

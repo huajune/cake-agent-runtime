@@ -2,19 +2,18 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   OUTPUT_RULE_CATALOG,
   type OutputRuleId,
 } from '../../src/agent/guardrail/output/output-rule-catalog';
-import { HardRulesService } from '../../src/agent/guardrail/output/rules/hard-rules.service';
 import { TypesafeClientService } from '../../src/infra/typesafe/typesafe-client.service';
 import { TypesafeRequestError } from '../../src/infra/typesafe/typesafe.types';
 import { toErrorMessage } from '../../src/infra/utils/error.util';
 import { CASES, type EvalCase } from './cases';
 import { FAMILIES, questionsFor } from './questions';
 import { stateFor } from './scenarios';
+import { evaluateRuntime } from './runtime';
 
 const MODEL = 'jev-1.14.0';
 const THRESHOLD = 0.7;
@@ -54,7 +53,7 @@ function makeTasks(): Task[] {
     }
   }
   if (values.layout !== 'family' && values.layout !== 'single')
-    throw new Error('Use --layout family or single');
+    throw new Error('Use --layout family, single or runtime');
   const families = values.layout === 'single' ? ids.map((id) => [id]) : FAMILIES;
   return CASES.flatMap((sample) =>
     families.flatMap((family, i) => {
@@ -161,19 +160,64 @@ function counts(rows: Decision[], predict: (row: Decision) => boolean) {
   return [tp, fp, fn, tn, tp + fp ? tp / (tp + fp) : null, tp + fn ? tp / (tp + fn) : null];
 }
 
-function writeReports(out: string, tasks: Task[], scores: Map<string, Score>) {
-  Logger.overrideLogger(false);
-  const guard = new HardRulesService({ sendAlert: async () => true } as never);
-  const hits = new Map(
-    CASES.map((c) => [
-      c.id,
-      new Set(
-        guard
-          .check({ ...stateFor(c.scenario, c.reply), chatId: 'offline-fixture', silent: true })
-          .contradictions.map((row) => row.ruleId),
-      ),
-    ]),
+// This archive was produced by the executable pre-migration rules at 358a7ac9.
+function readBaseline(tasks: Task[]): Map<string, boolean> {
+  const casesAndEvidence = CASES.map((c) => [
+    c.id,
+    c.source,
+    c.target,
+    c.positive,
+    stateFor(c.scenario, c.reply),
+  ]);
+  const digest = createHash('sha256').update(JSON.stringify(casesAndEvidence)).digest('hex');
+  if (digest !== 'dccfbaabb1577b95d04c35e9f564c11bfc72183838574cb67dd87139530b2b7e')
+    throw new Error(
+      'Historical inputs changed. Regenerate the baseline with the old rules before comparing scores.',
+    );
+  const path = join(
+    __dirname,
+    '../../docs/technical/jev-output-guard-eval-2026-12-03/decisions.csv',
   );
+  const archived = readFileSync(path, 'utf8');
+  const samples = new Map(CASES.map((c) => [c.id, c]));
+  const hits = new Map<string, boolean>();
+  let fields: string[] = [];
+  // Our CSV writer quotes every field. Doubled quotes and embedded newlines belong to the field.
+  for (const match of archived.matchAll(/"((?:[^"]|"")*)"([,\n])/g)) {
+    fields.push(match[1].replace(/""/g, '"'));
+    if (match[2] === ',') continue;
+    const [id, rule, scenario, source, gold, hit, , , reply] = fields;
+    fields = [];
+    if (id === 'case') continue;
+    const sample = samples.get(id);
+    const key = id + '/' + rule;
+    if (
+      !sample ||
+      sample.reply !== reply ||
+      sample.scenario !== scenario ||
+      sample.source !== source ||
+      String(sample.positive) !== gold ||
+      !['true', 'false'].includes(hit) ||
+      hits.has(key)
+    )
+      throw new Error('Archived baseline differs from sample ' + key);
+    hits.set(key, hit === 'true');
+  }
+  for (const task of tasks) {
+    for (const rule of task.scored) {
+      if (!hits.has(task.sample.id + '/' + rule))
+        throw new Error('Missing pre-migration baseline: ' + task.sample.id + '/' + rule);
+    }
+  }
+  return hits;
+}
+
+function writeReports(
+  out: string,
+  tasks: Task[],
+  scores: Map<string, Score>,
+  hits: Map<string, boolean>,
+) {
   const rows: Decision[] = tasks.flatMap((t) => {
     const request = scores.get(t.id);
     if (!request || !t.scored.every((id) => Number.isFinite(request.probabilities[id])))
@@ -181,7 +225,7 @@ function writeReports(out: string, tasks: Task[], scores: Map<string, Score>) {
     return t.scored.map((rule) => ({
       sample: t.sample,
       rule,
-      baseline: hits.get(t.sample.id).has(rule),
+      baseline: hits.get(t.sample.id + '/' + rule)!,
       probability: request.probabilities[rule],
       request,
     }));
@@ -263,8 +307,12 @@ function writeReports(out: string, tasks: Task[], scores: Map<string, Score>) {
 }
 
 async function main() {
+  if (values.layout === 'runtime') {
+    return evaluateRuntime(values.out, Boolean(values['validate-only']));
+  }
   const tasks = makeTasks();
   const hash = fingerprint(tasks);
+  const baseline = readBaseline(tasks);
   console.log(
     JSON.stringify({
       cases: CASES.length,
@@ -301,7 +349,7 @@ async function main() {
     }),
   );
   if (failure) throw failure;
-  writeReports(values.out, tasks, scores);
+  writeReports(values.out, tasks, scores, baseline);
   console.log('All ' + tasks.length + ' requests covered.');
 }
 main().catch((e) => {

@@ -25,7 +25,8 @@
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/generator/context/sections/procedural/rules/ib.md#IB-02`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#quota_promise`
-- 落点：`src/agent/guardrail/output/rules/false-promises.rule.ts#FALSE_PROMISE_RULES`
+- 落点：`src/agent/guardrail/output/rules/semantic-output.rule.ts#detectSemanticOutputFindings`
+- 验证：`tests/agent/guardrail/output/semantic-output-guard.service.spec.ts`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/agent/guardrail/output/rules/hard-rules.service.spec.ts`
 - 落点：`src/agent/generator/context/sections/procedural/final-check.section.ts#quota_reservation_promise`

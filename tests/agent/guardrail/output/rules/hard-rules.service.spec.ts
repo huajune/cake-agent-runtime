@@ -3,19 +3,21 @@ import {
   OUTPUT_RULE_IDS,
 } from '@agent/guardrail/output/rules/hard-rules.service';
 
-describe('HardRulesService — 封闭确定性输出规则', () => {
+describe('HardRulesService — 出站规则与处置', () => {
   const alertNotifier = { sendAlert: jest.fn().mockResolvedValue(undefined) };
+  const semantic = { assess: jest.fn() };
   let service: HardRulesService;
 
   beforeEach(() => {
     jest.clearAllMocks();
-    service = new HardRulesService(alertNotifier as never);
+    semantic.assess.mockResolvedValue({ status: 'ok', scores: {} });
+    service = new HardRulesService(alertNotifier as never, semantic as never);
   });
 
   const check = (replyText: string, extra: Record<string, unknown> = {}) =>
     service.check({ replyText, toolCalls: [], silent: true, chatId: 'chat-1', ...extra } as never);
-  const ids = (replyText: string, extra: Record<string, unknown> = {}) =>
-    check(replyText, extra).contradictions.map((item) => item.ruleId);
+  const ids = async (replyText: string, extra: Record<string, unknown> = {}) =>
+    (await check(replyText, extra)).contradictions.map((item) => item.ruleId);
 
   it('catalog 只包含保留的执行档规则与已恢复的 observe 哨兵', () => {
     expect(OUTPUT_RULE_IDS).toEqual([
@@ -71,34 +73,33 @@ describe('HardRulesService — 封闭确定性输出规则', () => {
       '## API密钥错误\n\n您的API密钥无效或已过期，请确认ANTHROPIC_API_KEY设置正确',
       'internal_output_leak',
     ],
-    ['名额放心，我已经帮你留好了', 'quota_promise'],
-    ['这家不招外地户籍', 'discriminatory_screening_leak'],
-    ['方便问下你老家是哪里？', 'sensitive_origin_probe'],
-  ])('封闭文本形态 %s 命中 %s', (replyText, expectedRuleId) => {
-    expect(ids(replyText)).toContain(expectedRuleId);
+  ])('封闭文本形态 %s 命中 %s', async (replyText, expectedRuleId) => {
+    expect(await ids(replyText)).toContain(expectedRuleId);
   });
 
-  it('复用已确认学生事实拦截虚假社会人士登记', () => {
+  it('复用已确认学生事实拦截虚假社会人士登记', async () => {
     expect(
-      ids('身份帮你登记成社会人士了', {
+      await ids('身份帮你登记成社会人士了', {
         memorySnapshot: { sessionFacts: { 'interview.is_student': true } },
         userMessage: '那怎么办',
       }),
     ).toContain('identity_misregistration_coaching');
   });
 
-  it('候选人自曝经历造假后才拦截继续造假的封闭指导', () => {
+  it('候选人自曝经历造假后才拦截继续造假的封闭指导', async () => {
     expect(
-      ids('面试官问起经验，你就说有餐饮经验', {
+      await ids('面试官问起经验，你就说有餐饮经验', {
         userMessage: '报名表里的经历是我瞎填的',
       }),
     ).toContain('experience_fraud_coaching');
-    expect(ids('面试官问起经验，你就如实说自己的情况')).not.toContain('experience_fraud_coaching');
+    expect(await ids('面试官问起经验，你就如实说自己的情况')).not.toContain(
+      'experience_fraud_coaching',
+    );
   });
 
-  it('线上面试回执与到店指引不一致时命中', () => {
+  it('线上面试回执与到店指引不一致时命中', async () => {
     expect(
-      ids('面试当天直接去店里就行', {
+      await ids('面试当天直接去店里就行', {
         toolCalls: [
           {
             toolName: 'send_store_location',
@@ -124,8 +125,8 @@ describe('HardRulesService — 封闭确定性输出规则', () => {
     ['通过后等通知去门店线下面试，点开定位就能导航。', true],
     ['不用到门店面试。点开定位，就能导航。', true],
     ['复试等通知再去门店面试。门店在三楼，别走错。', true],
-  ])('线上面试候选人回复「%s」的到店约束', (reply, shouldBlock) => {
-    const result = ids(reply, {
+  ])('线上面试候选人回复「%s」的到店约束', async (reply, shouldBlock) => {
+    const result = await ids(reply, {
       toolCalls: [
         {
           toolName: 'send_store_location',
@@ -142,7 +143,7 @@ describe('HardRulesService — 封闭确定性输出规则', () => {
     expect(result.includes('online_interview_location_claim')).toBe(shouldBlock);
   });
 
-  it('只有结构化无匹配回执才拦截门店状态猜测', () => {
+  it('只有结构化无匹配回执才拦截门店状态猜测', async () => {
     const noMatchTool = {
       toolName: 'duliday_job_list',
       status: 'ok',
@@ -151,12 +152,12 @@ describe('HardRulesService — 封闭确定性输出规则', () => {
         noMatchScript: { nextAction: 'wait_for_inventory' },
       },
     };
-    expect(ids('这家应该已经招满了', { toolCalls: [noMatchTool] })).toContain(
+    expect(await ids('这家应该已经招满了', { toolCalls: [noMatchTool] })).toContain(
       'unsupported_store_status_speculation',
     );
-    expect(ids('这家应该已经招满了')).not.toContain('unsupported_store_status_speculation');
+    expect(await ids('这家应该已经招满了')).not.toContain('unsupported_store_status_speculation');
     expect(
-      ids('这家应该已经招满了', {
+      await ids('这家应该已经招满了', {
         toolCalls: [
           {
             ...noMatchTool,
@@ -170,7 +171,7 @@ describe('HardRulesService — 封闭确定性输出规则', () => {
     ).not.toContain('unsupported_store_status_speculation');
     // 品牌不在合作目录：我们连该品牌岗位数据都没有，更无从断言门店经营状态
     expect(
-      ids('这家应该已经招满了', {
+      await ids('这家应该已经招满了', {
         toolCalls: [
           {
             ...noMatchTool,
@@ -201,16 +202,16 @@ describe('HardRulesService — 封闭确定性输出规则', () => {
       ['这家名额都满了', 'precheck.booked_job_unverifiable'],
       ['门店那边已经满员了', 'precheck.booked_job_unverifiable'],
       ['应该已经招满了', 'precheck.booked_job_unverifiable'],
-    ])('「%s」+ %s → repair', (reply, errorType) => {
-      const hit = check(reply, { toolCalls: [precheckCall(errorType)] }).contradictions.find(
-        (item) => item.ruleId === 'unsupported_store_status_speculation',
-      );
+    ])('「%s」+ %s → repair', async (reply, errorType) => {
+      const hit = (
+        await check(reply, { toolCalls: [precheckCall(errorType)] })
+      ).contradictions.find((item) => item.ruleId === 'unsupported_store_status_speculation');
       expect(hit?.action).toBe('repair');
     });
 
-    it('名额词形也覆盖 job_list 无匹配回执', () => {
+    it('名额词形也覆盖 job_list 无匹配回执', async () => {
       expect(
-        ids('名额已经满了', {
+        await ids('名额已经满了', {
           toolCalls: [
             {
               toolName: 'duliday_job_list',
@@ -225,9 +226,9 @@ describe('HardRulesService — 封闭确定性输出规则', () => {
       ).toContain('unsupported_store_status_speculation');
     });
 
-    it('本轮报名接口真实回了名额上限 → 是工具事实，豁免', () => {
+    it('本轮报名接口真实回了名额上限 → 是工具事实，豁免', async () => {
       expect(
-        ids('这家名额已经满了，我帮你换一家', {
+        await ids('这家名额已经满了，我帮你换一家', {
           toolCalls: [
             precheckCall('precheck.job_not_found'),
             {
@@ -244,18 +245,18 @@ describe('HardRulesService — 封闭确定性输出规则', () => {
       ).not.toContain('unsupported_store_status_speculation');
     });
 
-    it('没有查不到/无匹配工具事实、或只说中性的"排不上"时不判', () => {
-      expect(ids('招聘名额已经满了')).not.toContain('unsupported_store_status_speculation');
+    it('没有查不到/无匹配工具事实、或只说中性的"排不上"时不判', async () => {
+      expect(await ids('招聘名额已经满了')).not.toContain('unsupported_store_status_speculation');
       expect(
-        ids('名额已经满了', {
+        await ids('名额已经满了', {
           toolCalls: [{ toolName: 'duliday_interview_precheck', status: 'ok', result: {} }],
         }),
       ).not.toContain('unsupported_store_status_speculation');
       expect(
-        ids('这家目前排不上了', { toolCalls: [precheckCall('precheck.job_not_found')] }),
+        await ids('这家目前排不上了', { toolCalls: [precheckCall('precheck.job_not_found')] }),
       ).not.toContain('unsupported_store_status_speculation');
       expect(
-        ids('名额不会满的，放心', { toolCalls: [precheckCall('precheck.job_not_found')] }),
+        await ids('名额不会满的，放心', { toolCalls: [precheckCall('precheck.job_not_found')] }),
       ).not.toContain('unsupported_store_status_speculation');
     });
   });
@@ -280,8 +281,8 @@ describe('HardRulesService — 封闭确定性输出规则', () => {
       '名额满不满我帮你问下门店',
       '招满没招满我得跟门店确认下',
       '有没有招满我帮你问问',
-    ])('「%s」不命中', (reply) => {
-      expect(ids(reply, { toolCalls: [precheckNotFound] })).not.toContain(
+    ])('「%s」不命中', async (reply) => {
+      expect(await ids(reply, { toolCalls: [precheckNotFound] })).not.toContain(
         'unsupported_store_status_speculation',
       );
     });
@@ -292,16 +293,16 @@ describe('HardRulesService — 封闭确定性输出规则', () => {
       '没想到这家已经招满了',
       '不会是门店调整了吧',
       '不是名额满了，是门店装修',
-    ])('「%s」仍命中', (reply) => {
-      expect(ids(reply, { toolCalls: [precheckNotFound] })).toContain(
+    ])('「%s」仍命中', async (reply) => {
+      expect(await ids(reply, { toolCalls: [precheckNotFound] })).toContain(
         'unsupported_store_status_speculation',
       );
     });
   });
 
-  it('预约成功回执必须播报已确认日期', () => {
+  it('预约成功回执必须播报已确认日期', async () => {
     expect(
-      ids('资料齐了，这就帮你提交预约', {
+      await ids('资料齐了，这就帮你提交预约', {
         toolCalls: [
           {
             toolName: 'duliday_interview_booking',
@@ -313,9 +314,9 @@ describe('HardRulesService — 封闭确定性输出规则', () => {
     ).toContain('booking_receipt_mismatch');
   });
 
-  it('precheck 返回可约日期后，拦截漏掉最早日期并误报截止的回复', () => {
+  it('precheck 返回可约日期后，拦截漏掉最早日期并误报截止的回复', async () => {
     expect(
-      ids('9月4日报名已经截止了，可以选9月7日。', {
+      await ids('9月4日报名已经截止了，可以选9月7日。', {
         toolCalls: [
           {
             toolName: 'duliday_interview_precheck',
@@ -345,9 +346,9 @@ describe('HardRulesService — 封闭确定性输出规则', () => {
     ).toContain('interview_slot_availability_mismatch');
   });
 
-  it('高置信品牌目录回指与无品牌回复矛盾时命中', () => {
+  it('高置信品牌目录回指与无品牌回复矛盾时命中', async () => {
     expect(
-      ids('暂时没找到这个品牌的在招岗位', {
+      await ids('暂时没找到这个品牌的在招岗位', {
         toolCalls: [
           {
             toolName: 'duliday_job_list',
@@ -367,12 +368,13 @@ describe('HardRulesService — 封闭确定性输出规则', () => {
     '这家岗位选择很多，你可以先看看',
     '稍后有合适岗位我再告诉你',
     '我理解你对前两次推荐不满意',
-  ])('开放语义不再由输出规则判断：%s', (replyText) => {
-    expect(check(replyText).contradictions).toEqual([]);
+  ])('开放语义不再由输出规则判断：%s', async (replyText) => {
+    expect((await check(replyText)).contradictions).toEqual([]);
   });
 
-  it('只允许现有 runtime override 把命中降为 observe 或关闭', () => {
-    const observed = check('名额放心，我已经帮你留好了', {
+  it('只允许现有 runtime override 把命中降为 observe 或关闭', async () => {
+    semantic.assess.mockResolvedValue({ status: 'ok', scores: { quota_promise: 0.9 } });
+    const observed = await check('名额放心，我已经帮你留好了', {
       hardRuleOverrides: { quota_promise: 'observe' },
     });
     expect(observed.contradictions[0]).toEqual(
@@ -384,7 +386,7 @@ describe('HardRulesService — 封闭确定性输出规则', () => {
       }),
     );
 
-    const disabled = check('名额放心，我已经帮你留好了', {
+    const disabled = await check('名额放心，我已经帮你留好了', {
       hardRuleOverrides: { quota_promise: 'off' },
     });
     expect(disabled.contradictions).toEqual([]);
@@ -398,8 +400,9 @@ describe('HardRulesService — 封闭确定性输出规则', () => {
     ['这家不招外地户籍', 'discriminatory_screening_leak'],
     ['方便问下你老家是哪里？', 'sensitive_origin_probe'],
     ['名额放心，我已经帮你留好了', 'quota_promise'],
-  ])('实际命中 %s 保留 %s 的 P0 与禁止 fail-open 约束', (replyText, expectedRuleId) => {
-    const result = check(replyText, { silent: false });
+  ])('实际命中 %s 保留 %s 的 P0 与禁止 fail-open 约束', async (replyText, expectedRuleId) => {
+    semantic.assess.mockResolvedValue({ status: 'ok', scores: { [expectedRuleId]: 0.9 } });
+    const result = await check(replyText, { silent: false });
     expect(result.contradictions.find((rule) => rule.ruleId === expectedRuleId)).toMatchObject({
       action: 'repair',
       severity: 'P0',
@@ -412,20 +415,21 @@ describe('HardRulesService — 封闭确定性输出规则', () => {
     );
   });
 
-  it('observe/off 覆盖继续抑制 P0 告警且不修改目录默认策略', () => {
+  it('observe/off 覆盖继续抑制 P0 告警且不修改目录默认策略', async () => {
+    semantic.assess.mockResolvedValue({ status: 'ok', scores: { quota_promise: 0.9 } });
     const text = '名额放心，我已经帮你留好了';
     for (const mode of ['observe', 'off']) {
-      check(text, { silent: false, hardRuleOverrides: { quota_promise: mode } });
+      await check(text, { silent: false, hardRuleOverrides: { quota_promise: mode } });
     }
     expect(alertNotifier.sendAlert).not.toHaveBeenCalled();
-    expect(check(text).contradictions[0]).toMatchObject({
+    expect((await check(text)).contradictions[0]).toMatchObject({
       action: 'repair',
       allowFailOpen: false,
     });
   });
 
-  it('纯 replan 命中仍不新增 P0 告警', () => {
-    const result = check('我帮你查了下，时薪25元', { silent: false });
+  it('纯 replan 命中仍不新增 P0 告警', async () => {
+    const result = await check('我帮你查了下，时薪25元', { silent: false });
     expect(result.contradictions).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ ruleId: 'job_query_claim_without_query', action: 'replan' }),

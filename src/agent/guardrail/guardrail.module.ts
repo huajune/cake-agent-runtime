@@ -16,6 +16,7 @@ import { RiskInterceptService } from './input/risk-intercept.service';
 import { SemanticRiskScreenService } from './input/semantic-risk-screen.service';
 import { SemanticRiskConfig } from './input/semantic-risk.config';
 import { OutputGuardrailService } from './output/output-guardrail.service';
+import { SemanticOutputGuardService } from './output/semantic-output-guard.service';
 import { HardRulesService } from './output/rules/hard-rules.service';
 
 @Module({
@@ -39,6 +40,7 @@ import { HardRulesService } from './output/rules/hard-rules.service';
     RiskInterceptService,
     SemanticRiskConfig,
     SemanticRiskScreenService,
+    SemanticOutputGuardService,
     HardRulesService,
     OutputGuardrailService,
   ],

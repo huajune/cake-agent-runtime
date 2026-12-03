@@ -1,6 +1,6 @@
 # Guardrail 质量体系
 
-**最后更新**：2026-10-14（新增 observe 哨兵 `student_acceptance_contradiction`）
+**最后更新**：2026-12-03（三项出站业务语义改由 Jev 判定）
 
 > 本文描述当前 Output 守卫的实时裁决和修复边界。Input / Prompt / Tool / Output 全景见
 > [安全护栏说明](./security-guardrails.md)。
@@ -13,12 +13,12 @@ Prompt 生成首版
   → Runner 剥离时间标记
   → OutputGuardrailService
       ├─ 精确分段去重
-      └─ HardRulesService：格式、封闭高风险词形、工具回执对账
+      └─ HardRulesService：本地格式检查、事实对账、三项 Jev 业务语义判定
   → pass / observe：跳过修复
   → 需要修复时，Runner 按 repairMode 执行最多一次：
       ├─ rewrite：确定性最小修复，或 ReplyRepairAgent 无工具局部重写
       └─ replan：首版无已提交副作用时，同参数重进 Generator
-      两路 → 同一确定性 Output guard 二审
+      两路 → 同一出站守卫复审
           → 适用的修复回归检查
           → resolution：reply（含有记录的 fail-open）/ handoff / skipped
   → OutboundReplySanitizer
@@ -28,8 +28,7 @@ Prompt 生成首版
   → TurnFinalizer 按投递结局收尾记忆
 ```
 
-Output 不调用第二个评审模型，也没有 semantic shadow/enforce 分支。主 Agent 负责开放对话语义；
-Output 只对可复算信号裁决。
+主 Agent 生成回复。Output 对三项候选人可见的业务红线直接采用 Jev 评分，对格式、工具和状态使用本地证据。Jev 在首审或复审不可用且有强制判定项时，Runner 以 `output_semantic_unavailable` 转人工。
 重生成若由真实工具明确短路为 `handoff/skipped`，优先保留工具终态，不伪造二审；纯无工具空产物仍按修复失败处理。
 空文本、悬空承接句或特定违规可以提前收敛；图中二审与回归检查表示常规有效修复产物的处理链。
 审查结果只描述实际审过的草稿；Runner 另用 `resolution: { outcome: reply | handoff | skipped, reasonCode? }`
@@ -42,16 +41,17 @@ Output 只对可复算信号裁决。
 | 类别                         | ruleId                                                                                                                                                                                                                                                                                     |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | 格式/内部泄漏                | `invalid_model_output`、`internal_output_leak`、`meta_narration_reply`、`human_service_phrase_leak`                                                                                                                                                                                        |
-| 封闭高风险                   | `identity_misregistration_coaching`、`experience_fraud_coaching`、`discriminatory_screening_leak`、`sensitive_origin_probe`、`quota_promise`                                                                                                                                               |
+| 诚信规则与 Jev 语义守卫 | `identity_misregistration_coaching`、`experience_fraud_coaching`、`discriminatory_screening_leak`、`sensitive_origin_probe`、`quota_promise`                                                                                                                                               |
 | 工具回执/状态对账            | `online_interview_location_claim`、`unsupported_store_status_speculation`、`booking_receipt_mismatch`、`interview_slot_availability_mismatch`、`interview_time_change_unconfirmed`、`brand_alias_fuzzy_match_ignored`、`booking_done_claim_no_work_order`（2026-10-19 起 replan 档）、`cancel_done_claim_failed_tool` |
 | 查询/岗位事实来源（replan）  | `job_query_claim_without_query`、`job_fact_without_provenance`                                                                                                                                                                                                                             |
 | observe 哨兵（只落档不拦截） | `requested_brand_mismatch`、`settlement_cycle_mismatch`、`proactive_insurance_policy_mention`、`booking_done_claim_without_submission`、`cancel_done_claim_without_submission`、`part_time_salary_display_mismatch`、`student_acceptance_contradiction`、`meta_narration_unwrapped`        |
 
+敏感筛选、主动探问隐私、保留名额由 Jev 判定，沿用各自的 P0 处置。每一项的替换结论、误漏报和接入状态见[逐场景登记](semantic-decision-taxonomy.md#出站守卫逐场景替换结论)。
+
 当前目录包含 2026-08-26 数据复核恢复的定点哨兵和后续完成态对账规则；
-`dangling_reply_promise` 已于 2026-09-07 退场，判别改由离线回扫承接。这些规则不代表开放语义
-审查恢复；新规则仍一律 observe 入场，升档须 ≥2 周判例且精确率
+`dangling_reply_promise` 已于 2026-09-07 退场，判别改由离线回扫承接。新增规则仍按 observe 入场，升档须 ≥2 周判例且精确率
 ≥90%。既有运行时 override 仅兼容 `off | observe` 降档；它不允许增加规则或提高权限。
-聚合顺序为 `replan > repair > observe > pass`。规则动作包括 observe / repair / replan；`job_query_claim_without_query`、`job_fact_without_provenance` 是当前仅有的
+聚合顺序为 `replan > repair > observe > pass`。规则动作包括 observe / repair / replan；`job_query_claim_without_query`、`job_fact_without_provenance` 与 `booking_done_claim_no_work_order` 为当前三项
 replan 档——它们的问题不是文案而是"该发生的查询没发生"。
 
 旧审查值 revise / block 均对应当前 repair；原 block 的严格拒发属性独立保存为 `allowFailOpen: false`，
@@ -102,8 +102,8 @@ replan 的语义自 2026-07-03 契约首版起就是"重走工具再生成"。20
 
 | 组件                             | 可以做什么                                                                      | 不能做什么                                      |
 | -------------------------------- | ------------------------------------------------------------------------------- | ----------------------------------------------- |
-| `HardRulesService`               | 读取回复、memory 和工具回执，产出确定性 contradiction                           | 改文案、调工具、猜开放语义                      |
-| `OutputGuardrailService`         | 精确去重、运行规则、聚合裁决并派生 repairMode                                   | 调第二个模型、执行修复、提交副作用              |
+| `HardRulesService`               | 核对格式、memory 与工具回执，合并三项 Jev 业务规则命中                           | 改文案、调工具、猜开放语义                      |
+| `OutputGuardrailService`         | 精确去重、运行规则、聚合裁决并派生 repairMode                                   | 执行修复、提交副作用              |
 | `AgentRunnerService`             | 按守卫派生的 repairMode 执行一次修复（rewrite / replan），二审并收敛 outcome    | 在 rewrite 中重跑业务工具、带反馈重进 Generator |
 | `RepairEvidenceBuilder`          | 将工具事实与策略投影为 `RepairEvidencePacket`，供 ReplyRepairAgent 组装修复输入 | 裁决是否放行、取代规则证据对账                  |
 | `ReplyRepairAgent`               | 消费修复证据与上下文，执行无工具局部重写                                        | 调业务工具、决定修复次数或最终投递              |
@@ -153,7 +153,7 @@ Input 行为探针和 Output 源码/调度审计验证执行与定义的一致�
 ## 5. 记录面
 
 - `message_processing_records.guardrail_output`：回合级紧凑摘要；
-- `guardrail_review_records`：确定性规则命中、首版/修复版与最终裁决；历史
+- `guardrail_review_records`：出站规则命中、首版/修复版与最终裁决；历史
   `semantic_reviews` 字段只作存量数据兼容，没有新的生产者；
 - `TurnOutcome.outputGuardrail`：保留真实审查结果；Runner resolution 与 Trace `finalOutcome` 表达最终处置。
 
@@ -161,9 +161,9 @@ Input 行为探针和 Output 源码/调度审计验证执行与定义的一致�
 
 ## 6. 维护纪律
 
-1. 新规则必须有封闭词形或结构化外生信号，不能用正则猜开放语义；
+1. 结构、目录和回执用本地规则核对。独立语义分类使用 Jev，并在正反例与边界样本上验证；
 2. 通过 `createOutputRuleFinding(ruleId, label, feedback?)` 生成命中，默认 action / severity / allowFailOpen / feedback 由目录提供；未登记 ID 明确抛错，只有声明 `per_hit` 的规则允许动态反馈；
-3. 执行源码与目录双向校验：检测入口、FactRule、HardRules 调度、来源路径都必须对应，负例必须证明漏登记、孤立条目、未调度规则及默认动作覆盖会失败；
+3. 执行源码与目录双向校验：检测入口、HardRules 调度、来源路径都必须对应，负例必须证明漏登记、孤立条目、未调度规则及默认动作覆盖会失败；
 4. Prompt 教侧配对变化同步更新 [Prompt 规则台账](../prompt-rule-ledger.md)；
 5. 对话理解问题优先修主 Agent Prompt、既有抽取标签或工具契约；
 6. precheck 只暴露统一 `fieldValueProposals`，字段全集与标签原文由岗位契约负责，不在 Output 修补。
@@ -171,7 +171,7 @@ Input 行为探针和 Output 源码/调度审计验证执行与定义的一致�
 ## 相关代码
 
 - [Output 审查门面](../../src/agent/guardrail/output/output-guardrail.service.ts)
-- [确定性规则编排](../../src/agent/guardrail/output/rules/hard-rules.service.ts) / [规则目录](../../src/agent/guardrail/output/output-rule-catalog.ts)
+- [出站规则编排](../../src/agent/guardrail/output/rules/hard-rules.service.ts) / [规则目录](../../src/agent/guardrail/output/output-rule-catalog.ts)
 - [最终清洗](../../src/agent/guardrail/output/sanitizer/outbound-reply-sanitizer.ts)
 - [修复证据构建](../../src/agent/reply-repair/repair-evidence.builder.ts) / [证据契约](../../src/agent/reply-repair/repair-evidence.types.ts)
 - [修复模型](../../src/agent/reply-repair/reply-repair.agent.ts) / [修复上下文](../../src/agent/reply-repair/reply-repair-context.provider.ts) / [回归闸](../../src/agent/reply-repair/repair-regression.util.ts)

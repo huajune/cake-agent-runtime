@@ -3,6 +3,7 @@ import { OutputGuardrailService } from '@agent/guardrail/output/output-guardrail
 import { createTurnLedger } from '@agent/generator/preparation/turn-ledger';
 import { buildBrandQueryPlan } from '@tools/job-list/brand-query.util';
 import { buildJobListQuerySignature } from '@tools/shared/job-list-query-signature';
+import { SemanticOutputGuardService } from '@agent/guardrail/output/semantic-output-guard.service';
 import { HardRulesService } from '@agent/guardrail/output/rules/hard-rules.service';
 import { AlertNotifierService } from '@notification/services/alert-notifier.service';
 import { Test, type TestingModule } from '@nestjs/testing';
@@ -19,6 +20,7 @@ describe('OutputGuardrailService', () => {
     getMessages: jest.fn().mockResolvedValue([]),
   };
   let service: OutputGuardrailService;
+  const semantic = { assess: jest.fn().mockResolvedValue({ status: 'ok', scores: {} }) };
   let rulesModule: TestingModule;
   let actualRules: HardRulesService;
 
@@ -26,6 +28,7 @@ describe('OutputGuardrailService', () => {
     rulesModule = await Test.createTestingModule({
       providers: [
         HardRulesService,
+        { provide: SemanticOutputGuardService, useValue: semantic },
         {
           provide: AlertNotifierService,
           useValue: { sendAlert: jest.fn().mockResolvedValue(undefined) },
@@ -796,6 +799,7 @@ describe('OutputGuardrailService', () => {
 
   it('实际 P0 观察降档不抬高另一个 repair 的风险，也不污染反馈', async () => {
     useActualRules();
+    semantic.assess.mockResolvedValueOnce({ status: 'ok', scores: { quota_promise: 0.9 } });
     systemConfig.getAgentReplyConfig.mockResolvedValue({
       hardRuleOverrides: { quota_promise: 'observe' },
     });
