@@ -1017,7 +1017,7 @@ b1ccff8f3 / 2d29d2a76 / cdd065947）；同批删除「真人手打过就停」�
 ## 九、入站风险语义判定问题（TypeSafe Jev，独立判定器）
 
 载体：`src/agent/guardrail/input/semantic-risk-questions.ts`（问题与 true/false 判据唯一居所），由
-`semantic-risk-screen.service.ts` 发送；只在 `INPUT_SEMANTIC_GUARD_MODE=shadow|enforce` 时调用。不经主 generator，
+`semantic-risk-screen.service.ts` 在生成前发送。运行参数在 `semantic-risk.config.ts`，默认 `enforce`。不经主 generator，
 本节问题**不得**写进手册、final-check 或工具 description。业务口径归 HO-04 与 `input-rule-catalog.ts`，关键词规则
 （`risk-intercept.service.ts`）为同口径的确定性兜底。判据只写口径与反例类别，不放评测样本原句；改动须重跑
 `pnpm run eval:input-semantic-guard` 并重新标定阈值。建立于 2026-12-03（用户裁定，见

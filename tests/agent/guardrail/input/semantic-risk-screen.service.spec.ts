@@ -1,4 +1,5 @@
 import { SemanticRiskScreenService } from '@agent/guardrail/input/semantic-risk-screen.service';
+import { SemanticRiskConfig } from '@agent/guardrail/input/semantic-risk.config';
 import {
   SEMANTIC_RISK_QUESTIONS,
   SEMANTIC_SCREEN_QUESTIONS,
@@ -12,10 +13,6 @@ describe('SemanticRiskScreenService', () => {
     systemOne: jest.fn(),
   };
 
-  const configWith = (env: Record<string, unknown>) => ({
-    get: jest.fn((key: string, fallback?: unknown) => (key in env ? env[key] : fallback)),
-  });
-
   const scores = (overrides: Record<string, number> = {}) => ({
     abuse: 0.02,
     complaint_risk: 0.02,
@@ -26,8 +23,8 @@ describe('SemanticRiskScreenService', () => {
     ...overrides,
   });
 
-  const create = (env: Record<string, unknown> = { INPUT_SEMANTIC_GUARD_MODE: 'enforce' }) =>
-    new SemanticRiskScreenService(configWith(env) as never, client as never);
+  const create = (overrides: Partial<SemanticRiskConfig> = {}) =>
+    new SemanticRiskScreenService(client as never, { ...new SemanticRiskConfig(), ...overrides });
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -41,22 +38,22 @@ describe('SemanticRiskScreenService', () => {
   });
 
   describe('mode and calibration defaults', () => {
-    it('defaults to off with the calibrated model, threshold and budget', () => {
-      const service = create({});
-      expect(service.mode).toBe('off');
+    it('enforces by default when the API key is configured', () => {
+      const service = create();
+      expect(service.mode).toBe('enforce');
       expect(service.model).toBe('jev-1.14.0');
       expect(service.threshold).toBe(0.7);
     });
 
-    it('falls back to off when a non-off mode is set without an API key', () => {
+    it('uses keywords without an API key in enforce and shadow modes', () => {
       client.isConfigured.mockReturnValue(false);
-      expect(create({ INPUT_SEMANTIC_GUARD_MODE: 'enforce' }).mode).toBe('off');
+      expect(create().mode).toBe('off');
+      expect(create({ mode: 'shadow' }).mode).toBe('off');
     });
 
-    it('accepts shadow / enforce case-insensitively and rejects unknown values as off', () => {
-      expect(create({ INPUT_SEMANTIC_GUARD_MODE: 'Shadow' }).mode).toBe('shadow');
-      expect(create({ INPUT_SEMANTIC_GUARD_MODE: 'enforce' }).mode).toBe('enforce');
-      expect(create({ INPUT_SEMANTIC_GUARD_MODE: 'on' }).mode).toBe('off');
+    it('supports the off and shadow modes selected in code', () => {
+      expect(create({ mode: 'off' }).mode).toBe('off');
+      expect(create({ mode: 'shadow' }).mode).toBe('shadow');
     });
   });
 
@@ -73,17 +70,14 @@ describe('SemanticRiskScreenService', () => {
   });
 
   it('sends only the candidate-authored text with phone numbers and nickname redacted', async () => {
-    const service = create({
-      INPUT_SEMANTIC_GUARD_MODE: 'enforce',
-      INPUT_SEMANTIC_GUARD_TIMEOUT_MS: '1200',
-    });
+    const service = create();
     await service.screen({
       scanContent: '[引用 招募经理：面试没通过] 我是张小明，电话13812345678，转人工',
       contactName: '张小明',
     });
 
     const [request, timeoutMs] = client.systemOne.mock.calls[0];
-    expect(timeoutMs).toBe(1200);
+    expect(timeoutMs).toBe(1500);
     expect(request.model).toBe('jev-1.14.0');
     expect(request.questions).toBe(SEMANTIC_SCREEN_QUESTIONS);
     const message = request.state.candidate_message as string;
@@ -158,10 +152,7 @@ describe('SemanticRiskScreenService', () => {
       nouls: scores({ human_handoff_request: 0.8 }),
       latencyMs: 300,
     });
-    const strict = create({
-      INPUT_SEMANTIC_GUARD_MODE: 'enforce',
-      INPUT_SEMANTIC_GUARD_THRESHOLD: 0.9,
-    });
+    const strict = create({ threshold: 0.9 });
     await expect(strict.screen({ scanContent: '叫你们领导来' })).resolves.toMatchObject({
       riskType: null,
     });

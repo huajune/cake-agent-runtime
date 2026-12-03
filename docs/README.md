@@ -58,7 +58,7 @@
 ### 守卫与判定哲学
 
 - **[安全护栏说明](architecture/security-guardrails.md)** ⭐ — 防线现状总览：基础设施 + Input / Prompt / Tool / Output 四个作用位
-- **[语义判定三分法](architecture/semantic-decision-taxonomy.md)** — 正则、LLM 标签位与向量判定的准入边界
+- **[语义判定与 Jev](architecture/semantic-decision-taxonomy.md)** — 独立标签判断优先用 Jev，区分事实抽取、多轮对话、检索与工具回执
 - **[Agent 质量评估体系](architecture/agent-quality-evaluation.md)** — 口径页：阶段任务目标指标、三层评估（确定性断言 / 校准判官 / 生产抽样）、轻闸门、已退役项
 - **[质量指标台账](quality-metrics-ledger.md)** — 定时观测任务量化结论的唯一落点；阶段/指标名白名单来自口径页 §1，`quality-ledger:validate` 挂在 ci:check
 - **[Guardrail 质量体系](architecture/guardrail-quality-system.md)** — Output 确定性裁决、Runner 一次 rewrite / replan、修复证据与回归闸的所有权及代码入口
@@ -105,8 +105,8 @@
 
 - [运行时与业务数据模型改造验收](technical/runtime-data-model-acceptance-2026-11-19.md) — v11.18.0 五个工作包的方案、兼容性、容量对比和回退演练。
 
-- **[Jev（TypeSafe System One）可行性调研 2026-10-08](technical/jev-feasibility-research-2026-10-08.md)** — 10 条候选三路对抗审查全部驳回；热路径被 T-1/T-2/T-4/T-6/M-rt-1 封死，冷路径每处有零新供应商替代；重议四前提与各候选的非 Jev 正解
-- **[入站守卫语义判定（Jev）实测与接入裁定 2026-12-03](technical/jev-input-guard-eval-2026-12-03.md)** — 关键词召回 24%~49%，Jev 阈值 0.7 两组合成评测集 0 误拦 0 漏拦；off/shadow/enforce 三档与关键词兜底；部分推翻 10-08 调研的入站结论
+- **[Jev 可行性调研 2026-10-08（历史）](technical/jev-feasibility-research-2026-10-08.md)** — 当时对十个候选场景的分析
+- **[入站 Jev 实测与运行口径 2026-12-03](technical/jev-input-guard-eval-2026-12-03.md)** — 默认 enforce，阈值 0.7，两个合成计分集均无误转或漏转，含逐条结果与关键词回退说明
 - **[报名、邀请与未知结果验收 2026-11-04](technical/runtime-acceptance-2026-11-04.md)** — 以第 9 节为准：execute 行为验收、故障恢复演练与本批修复；普通回复按 API 受理成功完成，生产切换仍需发布修复并处置切换边界
 
 ---

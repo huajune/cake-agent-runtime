@@ -26,10 +26,8 @@ type InputRiskDecisionSource = 'semantic' | 'keyword' | 'keyword_fallback';
  * Input guardrail 编排入口。
  *
  * 这里不放具体检测规则：关键词规则在 RiskInterceptService，语义判定（TypeSafe Jev）在
- * SemanticRiskScreenService，按 `INPUT_SEMANTIC_GUARD_MODE` 决定采纳谁：
- * - off：只用关键词规则；
- * - shadow：关键词规则决定，语义判定异步打分只落观测，不增加回合延迟；
- * - enforce：语义判定决定；未配置、超时或报错时退回关键词规则。
+ * SemanticRiskScreenService。SemanticRiskConfig 直接启用 enforce，按语义判定转人工。
+ * 缺少凭据、超时或报错时使用关键词规则。shadow 供异步对照，off 仅使用关键词。
  * prompt injection 由 PromptInjectionDetector + PromptSecurityObserverService 在 preparation 阶段处理。
  */
 @Injectable()

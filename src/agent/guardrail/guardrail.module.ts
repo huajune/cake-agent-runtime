@@ -14,6 +14,7 @@ import { PromptInjectionDetector } from './input/prompt-injection-detector';
 import { PromptSecurityObserverService } from './input/prompt-security-observer.service';
 import { RiskInterceptService } from './input/risk-intercept.service';
 import { SemanticRiskScreenService } from './input/semantic-risk-screen.service';
+import { SemanticRiskConfig } from './input/semantic-risk.config';
 import { OutputGuardrailService } from './output/output-guardrail.service';
 import { HardRulesService } from './output/rules/hard-rules.service';
 
@@ -29,7 +30,6 @@ import { HardRulesService } from './output/rules/hard-rules.service';
     NotificationModule,
     // 出站守卫「声称已报名但无工单」读本轮预约快照镜像（BookingSnapshotService）。
     ToolModule,
-    // 入站语义判定（Jev）客户端；INPUT_SEMANTIC_GUARD_MODE=off 时不发请求。
     TypesafeModule,
   ],
   providers: [
@@ -37,6 +37,7 @@ import { HardRulesService } from './output/rules/hard-rules.service';
     PromptInjectionDetector,
     PromptSecurityObserverService,
     RiskInterceptService,
+    SemanticRiskConfig,
     SemanticRiskScreenService,
     HardRulesService,
     OutputGuardrailService,

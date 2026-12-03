@@ -151,6 +151,8 @@ Catalog 仅管理可独立识别与治理的规则：Input、Tool、Output 各�
 2. **可选环境变量**（代码有默认值）：`PORT`(8585)、消息历史上限/TTL、打字延迟等。
 3. **托管配置（DB 动态）**：消息聚合窗口 `initialMergeWindowMs` 等在 `hosting_config` 表，Dashboard 可改，不走环境变量；守卫开关在 `system_config`。
 
+入站风险语义判定直接采用 Jev。运行档位、模型、阈值与超时随代码发布，服务凭据从 `TYPESAFE_API_KEY` 读取。[运行配置](src/agent/guardrail/input/semantic-risk.config.ts) · [语义判定与 Jev](docs/architecture/semantic-decision-taxonomy.md)
+
 ⚠️ `.env.local`（本地，Supabase 指 TEST 库）与 `.env.production`（生产镜像，Supabase 指 PROD 库）键名一致但**数据源不同，不可无脑同步**；跑读写生产的一次性脚本必须用 `.env.production`。
 
 ## Code Standards

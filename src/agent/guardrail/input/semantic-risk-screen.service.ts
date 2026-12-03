@@ -1,8 +1,6 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
+import { Injectable, Logger } from '@nestjs/common';
 import {
   INPUT_SEMANTIC_GUARD_MODE,
-  INPUT_SEMANTIC_GUARD_MODES,
   type InputRiskType,
   type InputSemanticGuardMode,
 } from '@shared-types/guardrail.contract';
@@ -17,12 +15,8 @@ import { redactCandidatePhones } from '@resolution/candidate/phone';
 import { stripQuotedBlocks } from '@resolution/signal/markers';
 import { INPUT_RISK_RULE_ORDER } from './input-rule-catalog';
 import { SEMANTIC_SCREEN_CONTEXT, SEMANTIC_SCREEN_QUESTIONS } from './semantic-risk-questions';
+import { SemanticRiskConfig } from './semantic-risk.config';
 
-/** 2026-12-03 评测标定：jev-1.14.0 + 英文判据，0.7 在主评测集与留出集均 0 误拦 0 漏拦。 */
-const DEFAULT_MODEL = 'jev-1.14.0';
-const DEFAULT_THRESHOLD = 0.7;
-/** 办公网直连 p99 约 1.2s；超出即退回关键词规则，不拖候选人回合。 */
-const DEFAULT_TIMEOUT_MS = 1_500;
 /** 防抖合并后的长消息只送前 1000 字，约束出境内容与 token。 */
 const MAX_SCREEN_CHARS = 1_000;
 
@@ -62,22 +56,22 @@ export class SemanticRiskScreenService {
   private readonly timeoutMs: number;
 
   constructor(
-    private readonly configService: ConfigService,
-    @Optional() private readonly client?: TypesafeClientService,
+    private readonly client: TypesafeClientService,
+    settings: SemanticRiskConfig,
   ) {
-    this.model = this.configService.get<string>('INPUT_SEMANTIC_GUARD_MODEL', DEFAULT_MODEL);
-    this.threshold = this.readNumber('INPUT_SEMANTIC_GUARD_THRESHOLD', DEFAULT_THRESHOLD);
-    this.timeoutMs = this.readNumber('INPUT_SEMANTIC_GUARD_TIMEOUT_MS', DEFAULT_TIMEOUT_MS);
-    this.mode = this.resolveMode();
+    this.model = settings.model;
+    this.threshold = settings.threshold;
+    this.timeoutMs = settings.timeoutMs;
+    this.mode = settings.mode;
+    if (this.mode !== INPUT_SEMANTIC_GUARD_MODE.OFF && !client.isConfigured()) {
+      this.logger.warn('TYPESAFE_API_KEY 未配置，入站风险判定使用关键词规则');
+      this.mode = INPUT_SEMANTIC_GUARD_MODE.OFF;
+    }
   }
 
   async screen(input: SemanticScreenInput): Promise<SemanticScreenOutcome> {
     const text = this.prepareText(input);
     if (!text) return { status: 'skipped' };
-    if (!this.client) {
-      return { status: 'failed', errorKind: TYPESAFE_ERROR_KIND.UNCONFIGURED, latencyMs: 0 };
-    }
-
     const startedAt = Date.now();
     try {
       const result = await this.client.systemOne(
@@ -128,32 +122,5 @@ export class SemanticRiskScreenService {
       if (!best || score > best.score) best = { riskType: rule.riskType, score };
     }
     return best;
-  }
-
-  private resolveMode(): InputSemanticGuardMode {
-    const raw = this.configService
-      .get<string>('INPUT_SEMANTIC_GUARD_MODE', INPUT_SEMANTIC_GUARD_MODE.OFF)
-      .trim()
-      .toLowerCase();
-    const mode = INPUT_SEMANTIC_GUARD_MODES.find((value) => value === raw);
-    if (!mode) {
-      this.logger.warn(`INPUT_SEMANTIC_GUARD_MODE=${raw} 无效，按 off 处理`);
-      return INPUT_SEMANTIC_GUARD_MODE.OFF;
-    }
-    if (mode !== INPUT_SEMANTIC_GUARD_MODE.OFF && !this.client?.isConfigured()) {
-      this.logger.warn(`INPUT_SEMANTIC_GUARD_MODE=${mode} 但 TYPESAFE_API_KEY 未配置，按 off 处理`);
-      return INPUT_SEMANTIC_GUARD_MODE.OFF;
-    }
-    if (mode !== INPUT_SEMANTIC_GUARD_MODE.OFF) {
-      this.logger.log(
-        `入站语义判定已开启: mode=${mode}, model=${this.model}, threshold=${this.threshold}, timeoutMs=${this.timeoutMs}`,
-      );
-    }
-    return mode;
-  }
-
-  private readNumber(key: string, fallback: number): number {
-    const value = Number(this.configService.get<string | number>(key, fallback));
-    return Number.isFinite(value) ? value : fallback;
   }
 }

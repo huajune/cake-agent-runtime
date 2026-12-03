@@ -11,6 +11,7 @@ import { writeFileSync } from 'node:fs';
 import { ConfigService } from '@nestjs/config';
 import { RiskInterceptService } from '../../src/agent/guardrail/input/risk-intercept.service';
 import { SemanticRiskScreenService } from '../../src/agent/guardrail/input/semantic-risk-screen.service';
+import { SemanticRiskConfig } from '../../src/agent/guardrail/input/semantic-risk.config';
 import { TypesafeClientService } from '../../src/infra/typesafe/typesafe-client.service';
 import { toErrorStack } from '../../src/infra/utils/error.util';
 import { INPUT_RISK_TYPES } from '../../src/types/guardrail.contract';
@@ -67,19 +68,19 @@ function metrics(rows: Array<{ pred: boolean; gold: boolean }>) {
 async function main() {
   const repeats = Number(arg('repeats', '1'));
   if (!Number.isSafeInteger(repeats) || repeats < 1) throw new Error('--repeats 必须为正整数');
-  const threshold = Number(arg('threshold', process.env.INPUT_SEMANTIC_GUARD_THRESHOLD ?? '0.7'));
+  const settings = new SemanticRiskConfig();
+  const threshold = Number(arg('threshold', String(settings.threshold)));
   if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1) {
     throw new Error('--threshold 必须为 0 到 1 之间的概率');
   }
-  const config = new ConfigService({
-    ...process.env,
-    INPUT_SEMANTIC_GUARD_MODE: 'enforce',
-    INPUT_SEMANTIC_GUARD_THRESHOLD: threshold,
-    INPUT_SEMANTIC_GUARD_TIMEOUT_MS: process.env.INPUT_SEMANTIC_GUARD_TIMEOUT_MS ?? '5000',
-  });
-  const client = new TypesafeClientService(config);
+  const client = new TypesafeClientService(new ConfigService());
   if (!client.isConfigured()) throw new Error('需要 TYPESAFE_API_KEY');
-  const screen = new SemanticRiskScreenService(config, client);
+  // 离线评测单独给 5 秒预算，避免把网络延迟计入模型准确率。
+  const screen = new SemanticRiskScreenService(client, {
+    ...settings,
+    threshold,
+    timeoutMs: 5_000,
+  });
   const keyword = new RiskInterceptService();
 
   const runs: CaseRun[] = await pool(EVAL_CASES, CONCURRENCY, async (c) => {

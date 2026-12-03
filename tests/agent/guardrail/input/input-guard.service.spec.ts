@@ -100,7 +100,7 @@ describe('InputGuardrailService', () => {
     });
   });
 
-  describe('semantic screen modes (INPUT_SEMANTIC_GUARD_MODE)', () => {
+  describe('semantic screen modes', () => {
     const input = {
       corpId: 'corp-1',
       chatId: 'chat-1',

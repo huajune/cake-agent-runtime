@@ -176,10 +176,10 @@ export const INPUT_RISK_TYPES = Object.values(INPUT_RISK_TYPE);
 export type InputRiskType = (typeof INPUT_RISK_TYPES)[number];
 
 /**
- * 入站语义判定（Jev）运行档位，环境变量 `INPUT_SEMANTIC_GUARD_MODE`：
- * - off：只跑关键词规则（默认）；
+ * 入站语义判定（Jev）运行档位，由 SemanticRiskConfig 选择：
+ * - off：只跑关键词规则；
  * - shadow：关键词规则照常决定，语义判定异步打分落 `inbound_semantic_screen` 事件，不影响回合；
- * - enforce：语义判定决定是否转人工；超时/报错/未配置时退回关键词规则。
+ * - enforce（默认）：语义判定决定是否转人工；超时/报错/未配置时退回关键词规则。
  * shadow 与 enforce 都会把脱敏后的本轮候选人原话发往 TypeSafe（美国托管）；2026-12-03 用户裁定
  * 先接入、暂不等待数据出境法务口径，后续补齐时以法务结论为准。
  */
@@ -189,9 +189,8 @@ export const INPUT_SEMANTIC_GUARD_MODE = {
   ENFORCE: 'enforce',
 } as const;
 
-export const INPUT_SEMANTIC_GUARD_MODES = Object.values(INPUT_SEMANTIC_GUARD_MODE);
-
-export type InputSemanticGuardMode = (typeof INPUT_SEMANTIC_GUARD_MODES)[number];
+export type InputSemanticGuardMode =
+  (typeof INPUT_SEMANTIC_GUARD_MODE)[keyof typeof INPUT_SEMANTIC_GUARD_MODE];
 
 /**
  * 交流异常（conversation_risk）介入的风险类型：入站确定性拦截的 InputRiskType，

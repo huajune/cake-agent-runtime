@@ -219,7 +219,7 @@ function defineInputRiskRule<Risk extends InputRiskType>(
 /**
  * 风险分类、告警文案和处置元数据唯一居所（riskLabel 取 @enums/handoff-reason.enum 的权威标签）。
  * 判定有两条实现：关键词词表与边界归 RiskInterceptService；语义判定（TypeSafe Jev）的问题与
- * 判据归 semantic-risk-questions.ts。两者口径须一致，由 INPUT_SEMANTIC_GUARD_MODE 决定采纳谁。
+ * 判据归 semantic-risk-questions.ts。常规路径采纳 Jev 结果，关键词按同一业务口径兜底。
  */
 export const INPUT_RISK_RULES = {
   [INPUT_RISK_TYPE.ABUSE]: defineInputRiskRule(INPUT_RISK_TYPE.ABUSE, {
