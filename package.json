@@ -26,6 +26,7 @@
     "test": "jest",
     "test:badcase:p1": "jest tests/badcase/p1-curated-badcase-regression.spec.ts --watchman=false",
     "eval:input-semantic-guard": "ts-node -r tsconfig-paths/register --project scripts/tsconfig.json scripts/eval-input-semantic-guard/run.ts",
+    "eval:output-semantic-guard": "ts-node -r tsconfig-paths/register --project scripts/tsconfig.json scripts/eval-output-semantic-guard/run.ts",
     "eval:summer-worker-agent": "ts-node -r tsconfig-paths/register --project scripts/tsconfig.json scripts/eval-summer-worker-agent.ts",
     "geo:generate": "ts-node -r tsconfig-paths/register --project scripts/tsconfig.json scripts/geo/generate-administrative-divisions.ts",
     "geo:validate": "ts-node -r tsconfig-paths/register --project scripts/tsconfig.json scripts/geo/validate-administrative-divisions.ts",
