@@ -270,3 +270,11 @@ describe('白名单外 raw district：全国区县词典替代贪婪正则（09-
     expect(withSuffix.city).toBeNull();
   });
 });
+it('显式请求多城消歧时可读取全部正式市名，既有单值推导保持首个命中', () => {
+  const text = '想找上饶市或者三明市的岗位';
+  const ordinary = scanGeoSignalsFromText(text);
+  const complete = scanGeoSignalsFromText(text, { includeAllCityHits: true });
+  expect(complete.city).toEqual(ordinary.city);
+  expect(complete.city?.value).toBe('上饶');
+  expect(complete.cityHits.map(({ key }) => key)).toEqual(['上饶市', '三明市']);
+});

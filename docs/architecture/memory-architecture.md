@@ -11,7 +11,7 @@ episode 是连续咨询段的计算边界，二者都不是额外记忆层。
 
 | 作用域              | 内容                         | 生命周期 / 边界                                                                   | 权威存储                            |
 | ------------------- | ---------------------------- | --------------------------------------------------------------------------------- | ----------------------------------- |
-| short-term 消息窗口 | 候选人与助手原始对话         | 取最近 N 条并套滚动 7 天窗（锚点 = 本批之前候选人最后一次开口），再受字符预算裁剪 | `chat_messages`；Redis 仅作窗口缓存 |
+| short-term 消息窗口 | 候选人与助手原始对话         | 从最近 N 条取最新连续咨询段，保留末条消息之前 7 天，再按字符预算裁剪 | `chat_messages`；Redis 仅作窗口缓存 |
 | short-term 会话状态 | facts、岗位工作台、阶段指针  | 业务口径 7 天                                                                     | Redis                               |
 | episode             | 一段连续咨询的消息切片       | 闲置 7 天划界                                                                     | 无独立 key、表或目录                |
 | long-term 关系档    | 身份档案、求职意向、咨询摘要 | 持久                                                                              | Supabase；Redis 作 2 小时缓存       |
@@ -20,9 +20,7 @@ episode 是连续咨询段的计算边界，二者都不是额外记忆层。
 咨询段闲置划界 7 天。`factsv2:` 的物理 TTL 在 7 天基础上再加 12 小时，只为保证延迟任务
 先读取事实再过期，不延长业务会话，也不构成第四个业务时间口径。
 
-消息窗口的 7 天是相对“本批之前最后一次候选人开口”的锚点回看值，不是绝对时间硬上界。
-连续未获回复的候选人消息会让锚点后移；首次咨询找不到更早开口时不按时间裁剪，最终由
-300 条硬上限与字符预算封顶，窗口跨度可能超过 7 天。
+相邻消息间隔满 7 天时，新消息开启下一段咨询。主动复聊尚未收到新消息时，窗口仍以末次消息为锚。
 
 代码里的 `sessionId` 是 `chatId`，代表候选人和 bot 的聊天关系；一条聊天关系可以包含多段咨询。
 长期关系档则显式使用 `(corpId, userId, botUserId)`：`botUserId` 是托管账号稳定的
@@ -99,7 +97,7 @@ consolidation 水位或预约办结等有实际业务内容的写路径才创建
 | ---------------------------- | -------------------------------- | -------------------------------- |
 | `semantic_profile`           | 身份档案，逐字段携带置信度与来源 | 是                               |
 | `semantic_job_intent`        | 按字段时间累积的最新求职意向       | 是                               |
-| `episodic_session_summaries` | 按时间从旧到新的咨询摘要数组     | 回访首轮最近一段，其余显式读取 |
+| `episodic_session_summaries` | 按时间从旧到新的咨询摘要数组     | 经 `recall_history` 按需读取 |
 | `consolidation_watermarks`   | 各聊天关系已处理到的消息水位     | 否，独立工作列                   |
 
 `semantic_profile` 当前由 9 个身份字段组成：`name`、`phone`、`gender`、`age`、
@@ -140,7 +138,6 @@ interface MemoryRecallContext {
   turnHints: TurnHints | null;
   longTerm: {
     semantic: SemanticMemory;
-    recentSessionSummary?: SummaryEntry | null;
   };
   _warnings?: string[];
 }
@@ -149,7 +146,7 @@ interface MemoryRecallContext {
 约束如下：
 
 - `turnHints` 只对当前轮有效；经过回合末验证与合并后，采信结果才可能成为 session facts。
-- 回访首轮默认注入最近一段有效摘要（最多 300 码点）；连续轮不重复注入，更多历史显式读取。
+- 咨询摘要仅由 `recall_history` 按需读取。
 - `[会话记忆]`、`[用户档案]`、`[本轮解析线索]` 等模型可见标签是契约，不随内部字段重排改名。
 - 类型契约只使用 `MemoryRecallContext`。
 
@@ -234,7 +231,7 @@ Memory 只负责召回；模型可见呈现与工具投影在 generator preparat
 | 品牌查询口径                     | `facts.brand` + 本轮品牌上下文                             | reducer 是唯一持久写者                                              |
 | 阶段推进                         | stage 指针 + 策略可用阶段                                  | `advance_stage` 校验目标后直接覆盖写 `stage:`                       |
 | 群邀请                           | 已邀群 + 当前城市/群状态                                   | `GroupInviteService` 在确认已入群或邀请成功后立即写 `invitedGroups` |
-| 历史回顾                         | episodic 摘要                                              | 回访首轮最近一段；更早历史通过 `recall_history` 显式读取                                  |
+| 历史回顾                         | episodic 摘要                                              | 通过 `recall_history` 显式读取历史咨询摘要                                  |
 | 收资与报名表单                   | `tools/collection` 的表单实体与定位指针                    | 独立存储、独立 TTL，不读写 memory hash                              |
 
 `TurnLedger` 是回合内写缓冲：工具把岗位查询、失效岗位、地理确权、图片事实与品牌解析等结果
@@ -322,7 +319,7 @@ profile 与 job intent 在同一 RPC / 行锁内先写。求职段的新增摘�
 1. 检查 Redis list `memory:short_term:chat:{chatId}` 是否为完整 JSON 条目快照；该 list
    只能由 DB 回填创建，消息写路径只对已存在的 list 执行 `RPUSHX`。
 2. 缓存异常时检查 `chat_messages` 的 `chatId`、查询时间边界与消息来源元数据。
-3. 区分缓存 7 天 TTL 与滚动 7 天窗口（锚点是上次开口，不是当前时间）；缓存过期不应导致回查窗口缩短。
+3. 区分缓存 7 天 TTL 与滚动 7 天窗口（锚点是最新可见消息）；缓存过期不应导致回查窗口缩短。
 4. 再核对 300 条硬上限 / 24,000 字符裁剪是否符合预期。
 
 ### 8.3 会话事实、岗位工作台或阶段丢失

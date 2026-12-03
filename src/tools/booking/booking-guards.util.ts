@@ -5,7 +5,7 @@ import { isStrictRealChineseName } from '@resolution/candidate/name';
 import { normalizeBrandNameForComparison } from '@resolution/brand/brand-normalize';
 import type { SessionBrandRef } from '@resolution/brand/brand-resolution.types';
 import type { InterviewPeriod } from '@resolution/collection/form.types';
-import { selectedInterviewPeriodConflicts } from './interview-time-intent.util';
+import { selectedInterviewPeriodConflicts } from '@resolution/collection/interview-period';
 import {
   buildJobPolicyAnalysis,
   isWaitNoticeInterview,
@@ -35,11 +35,9 @@ export function runBookingScheduleAndNameGuards(input: {
   job: JobDetail;
   name: string;
   interviewTime?: string;
-  currentCandidateBrand?: SessionBrandRef | string;
+  currentCandidateBrand?: SessionBrandRef | null;
   requestedPeriod?: InterviewPeriod;
-  timeSelection?: string;
   savedTimeSelection?: string;
-  messages?: readonly unknown[];
 }): ToolErrorReturn | null {
   const brandInstruction = bookingBrandMismatch(input.job, input.currentCandidateBrand);
   if (brandInstruction)
@@ -49,14 +47,11 @@ export function runBookingScheduleAndNameGuards(input: {
       replyInstruction: brandInstruction,
     });
   if (
-    selectedInterviewPeriodConflicts(
-      input.interviewTime,
-      input.timeSelection,
-      input.savedTimeSelection,
-      input.messages,
-      undefined,
-      input.requestedPeriod,
-    )
+    selectedInterviewPeriodConflicts({
+      time: input.interviewTime,
+      saved: input.savedTimeSelection,
+      explicitPeriod: input.requestedPeriod,
+    })
   )
     return buildToolError({
       errorType: TOOL_ERROR_TYPES.BOOKING_INVALID_INTERVIEW_TIME,
@@ -72,11 +67,10 @@ export function runBookingScheduleAndNameGuards(input: {
 
 export function bookingBrandMismatch(
   job: JobDetail,
-  selected?: SessionBrandRef | string,
+  selected?: SessionBrandRef | null,
 ): string | undefined {
   if (!selected) return undefined;
-  const name = typeof selected === 'string' ? selected : selected.canonicalName;
-  const id = typeof selected === 'string' ? null : selected.brandId;
+  const { canonicalName: name, brandId: id } = selected;
   const target = job.basicInfo?.brandName?.trim();
   const targetId = job.basicInfo?.brandId;
   const mismatch =

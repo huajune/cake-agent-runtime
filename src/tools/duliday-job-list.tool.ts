@@ -1,7 +1,11 @@
+import { isVisualSourcePart } from '@resolution/signal/markers';
+import { resolveVisualTextSheet } from '@resolution/signal/self-report';
+import { resolveEffectiveActiveBookingJobIds } from '@tools/shared/turn-job-context';
 // business-rules: GP-01, GP-02, GP-03, GP-04, GP-05, GP-06, GP-07, GP-08, GP-09, SH-03, SH-05, SW-01, SW-04, SW-07, SW-08, SW-09
 import {
   scanJobPages,
   buildScannedQueryError,
+  isEmptyJobQuery,
   JOB_SCAN_BUDGET_MS,
   type JobScanMeta,
 } from '@tools/job-list/scan-jobs.util';
@@ -53,12 +57,10 @@ import {
   isRecognizedCityName,
   mentionsPlaceNameStandalone,
   normalizeCityName,
-  resolveCityFromDistrict,
-  resolveCityFromLocation,
-  scanGeoSignalsFromText,
 } from '@resolution/geo';
 import { candidateBrandText } from '@resolution/brand/brand-matcher';
 import { getTurnHintValue } from '@resolution/turn-hints/reducer';
+import { resolveEffectiveTurnCity } from '@tools/shared/turn-geo-context';
 import {
   buildJobListQuerySignature,
   REPEAT_QUERY_NOTICE,
@@ -90,8 +92,13 @@ import {
 import { ScheduleCitationSchema, verifyScheduleCitation } from './job-list/schedule-evidence';
 import { WorkTimeContractError } from '@sponge/work-time.types';
 import { SpongeResponseContractError } from '@sponge/response-contract.error';
-import { selectCorpusMessages, selectEvidenceDialogueMessages } from '@resolution/signal/corpus';
-import { fieldValues, visualJobNames } from '@resolution/signal/visual';
+import { selectCorpusMessages } from '@resolution/signal/corpus';
+import {
+  fieldValues,
+  visualJobNames,
+  type FinalizedVisualFactSheet,
+} from '@resolution/signal/visual';
+import type { GeocodeResolvedAnchor } from '@shared-types/turn.types';
 import { extractMessageText } from '@resolution/signal/markers';
 import { getJobSchedule } from '@tools/job-list/schedule-normalizer.util';
 import {
@@ -133,9 +140,45 @@ import {
   type AgeScreeningSignal,
 } from '@resolution/candidate/age';
 import { normalizeCitationText, normalizedIncludes } from '@resolution/notary/text-normalization';
-import { isVisualDescriptionText, stripMessageDecorations } from '@resolution/signal/markers';
+import { stripMessageDecorations } from '@resolution/signal/markers';
 
 // ==================== 常量 ====================
+
+function findMatchingGeocodeAnchor(
+  anchors: readonly GeocodeResolvedAnchor[] | undefined,
+  location: z.output<typeof inputSchema>['location'],
+): GeocodeResolvedAnchor | undefined {
+  const longitude = location?.longitude;
+  const latitude = location?.latitude;
+  if (longitude == null || latitude == null) return undefined;
+  const nearby = anchors?.filter(
+    (anchor) =>
+      Math.abs(anchor.longitude - longitude) <= GEOCODE_ANCHOR_COORD_TOLERANCE &&
+      Math.abs(anchor.latitude - latitude) <= GEOCODE_ANCHOR_COORD_TOLERANCE,
+  );
+  if (!nearby?.length) return undefined;
+  const exact = nearby.filter(
+    (anchor) => anchor.longitude === longitude && anchor.latitude === latitude,
+  );
+  const [first, ...others] = exact.length ? exact : nearby;
+  return others.every(
+    (anchor) =>
+      normalizeCityName(anchor.city) === normalizeCityName(first.city) &&
+      anchor.areaLevelQuery === first.areaLevelQuery &&
+      (anchor.areaName ?? anchor.referenceText) === (first.areaName ?? first.referenceText),
+  )
+    ? first
+    : undefined;
+}
+
+function extractVisualSheetCities(sheets: readonly FinalizedVisualFactSheet[]): Set<string> {
+  return new Set(
+    sheets
+      .flatMap((sheet) => fieldValues(sheet, 'city', 'publisher'))
+      .map(normalizeCityName)
+      .filter((city): city is string => Boolean(city) && isRecognizedCityName(city)),
+  );
+}
 
 const DEFAULT_PAGE_NUM = 1;
 const DEFAULT_PAGE_SIZE = 20;
@@ -187,76 +230,28 @@ function hasCandidateGroundedPostInviteLookup(params: {
 }
 
 /**
- * 仅从 `@resolution/geo` 唯一真相源推导当前会话已锚定的城市：
- * 1) 本轮候选人消息经 `scanGeoSignalsFromText` 识别出的唯一城市（已遵守路名/通名后缀排除）；
- * 2) 本轮非全国搜索的地理工具确权城市；
- * 3) 会话已确认城市。
- * 绝不在工具层用店名前缀或排除词表猜测城市。
- */
-function resolveGroundedGeoCity(context: ToolBuildContext): {
-  spokenTexts: string[];
-  spokenCity: string | null;
-  city: string | null;
-} {
-  const dialogue = selectEvidenceDialogueMessages(context.turnInput.corpusBlocks ?? []);
-  const current = dialogue.slice(
-    dialogue.map((message) => message.role).lastIndexOf('assistant') + 1,
-  );
-  const spokenTexts = [
-    ...current.map((message) => extractMessageText(message.content)),
-    context.turnInput.currentUserMessage ?? '',
-  ]
-    .filter((value) => !isVisualDescriptionText(value.trim()))
-    .map((value) => candidateBrandText(stripMessageDecorations(value), context.session.contactName))
-    .filter(Boolean);
-  const spokenCities = new Set<string>();
-  const addRecognizedCity = (value: string | null | undefined) => {
-    if (value && isRecognizedCityName(value)) spokenCities.add(normalizeCityName(value));
-  };
-  for (const text of spokenTexts) {
-    const scan = scanGeoSignalsFromText(text);
-    for (const hit of scan.cityHits) addRecognizedCity(hit.key);
-    for (const hit of scan.districtHits) addRecognizedCity(resolveCityFromDistrict(hit.key));
-    for (const hit of scan.locationHits) addRecognizedCity(resolveCityFromLocation(hit.key));
-    addRecognizedCity(scan.city?.value);
-  }
-  const attestation = context.ledger.geo.cityAttestation;
-  const spokenCity = spokenCities.size === 1 ? [...spokenCities][0] : null;
-  const city =
-    spokenCities.size > 0
-      ? spokenCity
-      : (!attestation?.nationwideSearch && attestation?.city) ||
-        context.archive.confirmedCity ||
-        null;
-  return { spokenTexts, spokenCity, city };
-}
-
-/**
  * 目录外品牌名的出处材料：候选人在证据域里的全部消息原文（含图片描述）、本轮原文、
  * 企微备注品牌与本轮视觉事实 sheet。只回答"这个名字候选人/截图有没有出现过"，
  * 不做归属或极性判断。没有语料块时仍核对本轮消息与视觉事实。
  */
 function collectCandidateBrandProvenanceTexts(context: ToolBuildContext): string[] {
   const blocks = context.turnInput.corpusBlocks ?? [];
-  const sheets = [
-    ...context.ledger.visual.factSheets.map((entry) => entry.sheet),
-    ...(context.turnInput.visualSheetsByContent?.values() ?? []),
-  ];
-  const messages = selectCorpusMessages(blocks, { domains: ['evidence'], roles: ['user'] }).map(
-    (message) => extractMessageText(message.content),
-  );
-  if (context.turnInput.currentUserMessage) messages.push(context.turnInput.currentUserMessage);
-  const texts = messages.flatMap((message) => {
-    const structured = sheets.find(
-      (sheet) =>
-        !sheet.degraded &&
-        sheet.kind === 'job_posting' &&
-        sheet.rawDescription &&
-        message.includes(sheet.rawDescription),
-    );
-    return structured
-      ? visualJobNames(structured)
-      : [candidateBrandText(stripMessageDecorations(message), context.session.contactName)];
+  const { allSheets: sheets, sheetsByContent, byMessageId } = context.ledger.visual;
+  const visual = { visualSheetsByContent: sheetsByContent, visualFactsById: byMessageId };
+  const messages = selectCorpusMessages(blocks, { domains: ['evidence'], roles: ['user'] });
+  const current = context.turnInput.currentUserMessage;
+  if (current && (!messages.length || !current.split('\n').some(isVisualSourcePart))) {
+    messages.push({ role: 'user', content: current });
+  }
+  const texts = messages.flatMap(({ content, messageId }) => {
+    const parts = Array.isArray(content) ? content : [content];
+    return parts.flatMap((part) => {
+      const text = extractMessageText(part);
+      const id =
+        part && typeof part === 'object' && 'messageId' in part ? part.messageId : messageId;
+      if (resolveVisualTextSheet(text, id, visual) !== undefined) return [];
+      return [candidateBrandText(stripMessageDecorations(text), context.session.contactName)];
+    });
   });
   return [
     ...texts,
@@ -386,12 +381,6 @@ function buildBrandRejectedResult(params: {
 }
 
 // ==================== 输入 Schema ====================
-
-/** 会话已确认城市（sessionFacts.preferences.city，带来源包装）。 */
-function readSessionCity(context: ToolBuildContext): string | null {
-  const value = readFactValue(context.archive.sessionFacts?.preferences?.city);
-  return typeof value === 'string' && value.trim() ? value.trim() : null;
-}
 
 /** 场所名通用后缀：剥掉后剩下的词头才是库内岗位名里可能出现的简名。 */
 const SEARCH_NAME_GENERIC_SUFFIX =
@@ -1053,31 +1042,21 @@ export function buildJobListTool(
             );
           }
         }
-        // 包住模式会去掉坐标做全城召回，上游至少要留一个筛选条件：没传城市时先用会话已确认城市兜底。
-        if (requireAccommodation && cityNameList.length === 0) {
-          const sessionCity = readSessionCity(context);
-          if (sessionCity) cityNameList = [sessionCity];
+        // 包住全城召回与门店跨城消歧使用同一个生效城市。
+        const groundedGeo = resolveEffectiveTurnCity(context);
+        if (requireAccommodation && !cityNameList.length && groundedGeo.city) {
+          cityNameList = [groundedGeo.city];
         }
         let normalizedCityNameList = cityNameList.map((city) => city.trim()).filter(Boolean);
-        const geocodeAnchorForQuery = () => {
-          const longitude = location?.longitude;
-          const latitude = location?.latitude;
-          if (longitude == null || latitude == null) return undefined;
-          return (context.ledger.geo.anchors ?? []).find(
-            (anchor) =>
-              Math.abs(anchor.longitude - longitude) <= GEOCODE_ANCHOR_COORD_TOLERANCE &&
-              Math.abs(anchor.latitude - latitude) <= GEOCODE_ANCHOR_COORD_TOLERANCE,
-          );
-        };
         const groupAvailabilityForQuery = (): { cityGroupAvailable?: boolean } => {
           const queryCity =
             normalizedCityNameList.length === 0
-              ? geocodeAnchorForQuery()?.city
+              ? findMatchingGeocodeAnchor(context.ledger.geo.anchors, location)?.city
               : normalizedCityNameList.length === 1
                 ? normalizedCityNameList[0]
                 : null;
           const city = normalizeCityName(queryCity);
-          const cities = context.turnInput.availableGroupCities;
+          const cities = context.runtime.availableGroupCities;
           return city && cities ? { cityGroupAvailable: cities.has(city) } : {};
         };
         let normalizedRegionNameList = regionNameList
@@ -1092,7 +1071,7 @@ export function buildJobListTool(
         // 已预约岗位重查（J5/J6）：jobIdList 全部属于候选人已预约岗位（本轮预约快照）时，
         // 豁免拉群后的查询闸，并带 onlySignableJobs:false 取回可能已停招的岗位详情；
         // 结果只用于答疑，不进候选池、不得推荐或再次报名。
-        const bookedJobIds = context.archive.activeBookingJobIds ?? [];
+        const bookedJobIds = resolveEffectiveActiveBookingJobIds(context);
         const bookedJobLookup =
           jobIdList.length > 0 && jobIdList.every((jobId) => bookedJobIds.includes(jobId));
         if (invitedGroup && !candidateGroundedPostInviteLookup && !bookedJobLookup) {
@@ -1329,24 +1308,16 @@ export function buildJobListTool(
           catalog: brandCatalog,
         });
 
-        const groundedGeo = resolveGroundedGeoCity(context);
-        const visualSheets = [
-          ...context.ledger.visual.factSheets.map((entry) => entry.sheet),
-          ...(context.turnInput.visualSheetsByContent?.values() ?? []),
-        ];
+        const visualSheets = context.ledger.visual.allSheets;
         const hasExplicitStoreFilter = storeNameList.length > 0 || Boolean(searchJobName?.trim());
         if (hasExplicitStoreFilter && !jobIdList.length && groundedGeo.city) {
           const queryTerms = [searchJobName, ...storeNameList].filter((value): value is string =>
             Boolean(value?.trim()),
           );
-          const visualSheetCities = new Set(
-            visualSheets
-              .filter((sheet) =>
-                queryTerms.some((term) => visualSheetMatchesSearchTerm(sheet, term)),
-              )
-              .flatMap((sheet) => fieldValues(sheet, 'city', 'publisher'))
-              .map(normalizeCityName)
-              .filter((city): city is string => !!city && isRecognizedCityName(city)),
+          const visualSheetCities = extractVisualSheetCities(
+            visualSheets.filter((sheet) =>
+              queryTerms.some((term) => visualSheetMatchesSearchTerm(sheet, term)),
+            ),
           );
           const inputGroundedByUtterance =
             normalizedCityNameList.length > 0 &&
@@ -1427,12 +1398,10 @@ export function buildJobListTool(
               ? picturedJobSearchTerm(brandPlan, visualSheets)
               : null;
           if (pictured) {
-            const pictureCities = new Set(
-              visualSheets
-                .filter((sheet) => picturedJobSearchTerm(brandPlan, [sheet]) === pictured)
-                .flatMap((sheet) => fieldValues(sheet, 'city', 'publisher'))
-                .map(normalizeCityName)
-                .filter((city): city is string => !!city && isRecognizedCityName(city)),
+            const pictureCities = extractVisualSheetCities(
+              visualSheets.filter(
+                (sheet) => picturedJobSearchTerm(brandPlan, [sheet]) === pictured,
+              ),
             );
             const inputCity = normalizedCityNameList.find(isRecognizedCityName);
             const inputCityGroundedInUtterance =
@@ -1662,8 +1631,9 @@ export function buildJobListTool(
           ...(bookedJobLookup ? { onlySignableJobs: false } : {}),
         };
         let scanMeta: JobScanMeta | undefined;
-        const buildQueryError = (args: Parameters<typeof buildToolError>[0]) =>
-          buildScannedQueryError(
+        let recordQuery: ((resultCount: number | null) => void) | undefined;
+        const buildQueryError = (args: Parameters<typeof buildToolError>[0]) => {
+          const result = buildScannedQueryError(
             {
               ...args,
               details: {
@@ -1677,6 +1647,9 @@ export function buildJobListTool(
             },
             scanMeta,
           );
+          recordQuery?.(isEmptyJobQuery(result.errorType) ? 0 : null);
+          return result;
+        };
         try {
           let storeMatchStrategy: 'api_exact' | 'local_fuzzy_match' = 'api_exact';
           let distanceScanPages = 1;
@@ -1739,9 +1712,18 @@ export function buildJobListTool(
           const previousQuery = context.archive.lastJobListQuery ?? null;
           const isRepeatQuery = Boolean(
             previousQuery &&
+              previousQuery.resultCount !== null &&
               previousQuery.signature === querySignature &&
               previousQuery.turnId !== (context.session.turnId ?? null),
           );
+          const anchor = findMatchingGeocodeAnchor(context.ledger.geo.anchors, effectiveLocation);
+          const areaName = anchor?.areaName ?? anchor?.referenceText;
+          recordQuery = (resultCount) =>
+            context.ledger.recordJobListQuery({
+              signature: querySignature,
+              resultCount,
+              ...(areaName ? { areaName } : {}),
+            });
 
           // 首次请求
           const scanDeadline = Date.now() + JOB_SCAN_BUDGET_MS;
@@ -1752,11 +1734,10 @@ export function buildJobListTool(
           };
           let recoveryInterrupted = false;
           let { jobs, total } = await fetchWithinBudget(fetchBaseParams);
-          context.ledger.recordJobListQuery({ signature: querySignature });
           // 本轮已产出查岗结论：invite_to_group 的时机 gate 据此判断"是否突兀拉群"
           //（回合内直写，同 bookingSucceeded 模式）。放在请求返回后而非入口，
           // 是因为"发过请求但抛异常"不构成可告知候选人的查岗结论。
-          context.ledger.jobs.jobListExecuted = true;
+          context.ledger.markJobListExecuted();
 
           // 县级市行政层级兜底：候选人报县级市（“延吉市铁南”）时提取会把“延吉”放进
           // cityNameList，而海绵存的是 city=延边朝鲜族自治州、region=延吉市，正确坐标与
@@ -1954,15 +1935,10 @@ export function buildJobListTool(
           // 1) 工具内区级兜底（regionRelaxedToLocation）本身用的就是区中心坐标 → area_level；
           // 2) 本轮坐标与 geocode 写入回合上下文的区级锚点坐标匹配 → area_level；
           // 3) 其余（位置分享 / POI 级 geocode）→ poi 精确口径。
-          const matchedGeocodeAnchor =
-            locationLatitude != null && locationLongitude != null
-              ? (context.ledger.geo.anchors ?? []).find(
-                  (anchor) =>
-                    Math.abs(anchor.longitude - locationLongitude) <=
-                      GEOCODE_ANCHOR_COORD_TOLERANCE &&
-                    Math.abs(anchor.latitude - locationLatitude) <= GEOCODE_ANCHOR_COORD_TOLERANCE,
-                )
-              : undefined;
+          const matchedGeocodeAnchor = findMatchingGeocodeAnchor(
+            context.ledger.geo.anchors,
+            location,
+          );
           const distanceAnchor: DistanceAnchorPrecision | null = regionRelaxedToLocation
             ? { precision: 'area_level', areaName: regionRelaxedToLocation.region }
             : matchedGeocodeAnchor?.areaLevelQuery
@@ -2643,9 +2619,6 @@ export function buildJobListTool(
             result.bookedJobLookupNote =
               '以下为候选人已预约岗位的详情（含可能已停招的岗位），仅用于回答候选人对已约岗位的追问；不得据此推荐、不得再次报名，也不进入候选池。';
           }
-          const knownCityFactValue = readFactValue(context.archive.sessionFacts?.preferences?.city);
-          const knownCityForConflict =
-            typeof knownCityFactValue === 'string' ? knownCityFactValue : null;
           result.queryMeta = {
             purpose,
             ...scanMeta,
@@ -2717,7 +2690,7 @@ export function buildJobListTool(
             geoSignalConflictShadow: detectGeoSignalConflict(
               context.archive.sessionFacts?.preferences?.district ?? null,
               context.archive.sessionFacts?.preferences?.location ?? null,
-              { knownCity: knownCityForConflict },
+              { knownCity: context.archive.confirmedCity },
             ),
             distanceThresholdKm: maxKm ?? null,
             // 距离上限来源：model_range=模型显式传 location.range（候选人要求的半径），
@@ -2825,6 +2798,7 @@ export function buildJobListTool(
             });
           }
 
+          recordQuery(matchedCount);
           return result;
         } catch (err) {
           logger.error('获取岗位列表失败', err);

@@ -9,6 +9,7 @@
 import type { GeoSignalConflictShadow, ParentAdministrativeArea } from './geo.types';
 import {
   COUNTY_LEVEL_CITY_TO_PREFECTURE,
+  MUNICIPALITIES,
   UNIQUE_SUBDIVISION_TO_CITY,
   HIGH_CONFIDENCE_BARE_LOCATION_ALIASES,
 } from './administrative-division.data';
@@ -231,6 +232,8 @@ export function resolveParentAdministrativeArea(input: string): ParentAdministra
 export function resolveProvinceFromAdministrativeArea(input: string): string | null {
   const text = input.normalize('NFKC').replace(/\s+/gu, '').trim();
   if (!text) return null;
+  const municipality = MUNICIPALITIES.find((city) => text === city || text === city + '市');
+  if (municipality) return municipality + '市';
 
   const hits: Array<{ aliasLength: number; province: string }> = [];
   for (const [prefecture, province] of Object.entries(NATIONAL_PREFECTURE_TO_PROVINCE)) {

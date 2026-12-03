@@ -7,7 +7,7 @@ import type { StudentEligibility } from '@resolution/job';
 import type { TurnHints } from '@resolution/turn-hints/turn-hint.types';
 import type { PromptCorpusBlock } from '@shared-types/corpus.types';
 import type { MemoryPromptView } from './sections/semantic/memory.section';
-import type { GroupInventoryPromptView } from './sections/working/group-inventory.section';
+import type { CityGroupInventory } from '@biz/group-task/group-inventory.util';
 
 export type PromptSlot =
   | 'stable-instructions'
@@ -83,7 +83,7 @@ export interface PromptModel {
   identity: AccountIdentityPromptView;
   strategy: StrategyPromptView;
   memory?: MemoryPromptView;
-  groupInventory?: GroupInventoryPromptView;
+  groupInventory?: CityGroupInventory;
   turnHints: TurnHintsPromptView;
   hardConstraints?: HardConstraintsPromptView;
   security: PromptSecurityView;

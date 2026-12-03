@@ -6,13 +6,15 @@
 
 询问某品牌、城市或用工形式是否有岗时，条件足够就查询，条件不足先补齐；查询前不保证有岗。“成都你六姐”按候选人的求职城市查询，品牌名里的“成都”不能用来确定求职城市。一次查询只支持其实际覆盖的城市和返回的工种。
 
+复述上次零结果也须对账到实际查询的正向条件。排除的品牌不能作为查询对象，坐标附近存在多个可能地名时，只采用能明确对应到查询坐标的地点。
+
 - 状态：已裁定
 - 来源：2026-11-10 用户确认南京、苏州也在招，要求取消“成都你六姐”的城市限制。品牌消歧由策略库 R8 提供，查岗沿用 GP-01。
 - 落点：`src/agent/generator/context/sections/procedural/rules/gp.md#GP-01`
 - 落点：`src/tools/duliday-job-list.tool.ts#buildJobListTool`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#job_query_claim_without_query`
 - 落点：`src/agent/guardrail/output/rules/job-fact-reconciliation.rule.ts#detectJobQueryClaimWithoutQuery`
-- 落点：`src/resolution/signal/corpus.ts#resolveCurrentSessionDialogue`
+- 落点：`src/memory/short-term/message-window.service.ts#getMessages`
 - 验证：`tests/agent/generator/preparation/turn-context-resolver.spec.ts`
 - 验证：`tests/agent/generator/preparation/preparation.service.spec.ts`
 - 验证：`tests/agent/reply-repair/reply-repair-context.provider.spec.ts`
@@ -141,15 +143,24 @@ R8 的配置变更见[定向迁移](../../supabase/migrations/20261110080000_rem
 
 ## GP-10 拉群时机与后续边界
 
-首次报名自动邀群优先使用本次工单对应岗位的门店城市。岗位缺城市时，依次取本轮工具确权、高置信会话城市、定位锚点。来源为 2026-12-01 WP4，BadCase `by1w9i38`、`qmmu39y6`。
+首次报名自动邀群优先使用候选人本人本次预约门店的城市。门店缺城市时，先取本轮已确权且非全国搜索所得的候选人城市，再取高置信会话城市。原始参考地址和坐标仅支撑检索。门店优先的历史来源为 2026-12-01 WP4，BadCase `by1w9i38`、`qmmu39y6`。
 
 按当前邀群契约选择城市与群，已有邀请走去重；无岗收口后不主动续推，候选人提出新诉求时再处理。报名后的群用途与报名回执一致。invite_card 成功只代表邀请已发送，不代表候选人已入群；direct_add 和已核实 alreadyInGroup 分别说明本轮直接加入和原已在群。invitedGroups 邀请记录不能证明成员状态。
+
+群库按城市和行业统计。群有房间 ID，且人数未知或低于容量上限，才计入可用数。首版回复、回复修复和实际邀群共用该标准。只有完整目录显示全城可用数为零时，回复才说明暂无可用群。部分小组读取失败时，已核实的可用群仍可邀请，全城库存保持未知。回复修复优先读取首版本轮确权的城市，全国搜索唯一结果除外，再回退到高置信会话城市。
 
 - 状态：现行基线
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/reengagement/scenario-registry.ts#generationPolicy`
 - 落点：`src/tools/invite/invite-city-gate.ts`
 - 落点：`src/tools/invite/post-booking-group-invite.ts#runPostBookingGroupInvite`
+- 落点：`src/biz/group-task/group-inventory.util.ts#hasGroupCapacity`
+- 落点：`src/biz/group-task/group-inventory.util.ts#summarizeCityGroupInventory`
+- 落点：`src/agent/reply-repair/reply-repair-context.provider.ts#ReplyRepairContextProvider`
+- 验证：`tests/agent/generator/preparation/turn-data-loader.service.spec.ts`
+- 验证：`tests/agent/reply-repair/reply-repair-context.provider.spec.ts`
+- 验证：`tests/agent/reply-repair/reply-repair.agent.spec.ts`
+- 验证：`tests/biz/group-task/services/group-invite.service.spec.ts`
 - 验证：`tests/tools/invite/post-booking-group-invite.spec.ts`
 - 验证：`tests/tools/tool/duliday-interview-booking.tool.spec.ts`
 - 落点：`src/tools/invite-to-group.tool.ts#buildInviteToGroupTool`

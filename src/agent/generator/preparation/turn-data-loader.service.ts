@@ -6,6 +6,11 @@ import { MemoryService } from '@memory/memory.service';
 import { GroupResolverService } from '@biz/group-task/services/group-resolver.service';
 import { GroupMembershipService } from '@biz/group-task/services/group-membership.service';
 import type { GroupContext } from '@biz/group-task/group-task.types';
+import {
+  collectAvailableGroupCities,
+  summarizeCityGroupInventory,
+  type CityGroupInventory,
+} from '@biz/group-task/group-inventory.util';
 import { HostingMemberConfigService } from '@biz/hosting-config/services/hosting-member-config.service';
 import { BrandStateService, type TurnBrandContext } from '@memory/short-term/brand-state.service';
 import { ChatSessionService } from '@biz/message/services/chat-session.service';
@@ -14,19 +19,21 @@ import type { BrandItem } from '@sponge/sponge.types';
 import { StrategyConfigService } from '@biz/strategy/services/strategy-config.service';
 import type { StrategyConfigRecord } from '@biz/strategy/entities/strategy-config.entity';
 import { GeocodingService } from '@infra/geocoding/geocoding.service';
-import { normalizeCityName as normalizeCity } from '@resolution/geo';
-import { parseLocationShareCoordinates } from '@resolution/signal/markers';
+import {
+  parseLocationShareCoordinates,
+  parseTimeContextAt,
+  stripTimeContext,
+} from '@resolution/signal/markers';
 import { produceTurnHints } from '@resolution/turn-hints/producers/rule-track';
 import { projectTurnHints } from '@resolution/turn-hints/reducer';
-import { buildVisualSheetIndex } from '@resolution/signal/self-report';
-import type { FinalizedVisualFactSheet } from '@resolution/signal/visual';
-import { unwrapSessionFacts } from '@memory/short-term/short-term.types';
+import { parseStoredVisualFacts } from '@resolution/signal/self-report';
+import type { VisualFactEntry } from '@resolution/signal/visual';
+import { type ShortTermMessage, unwrapSessionFacts } from '@memory/short-term/short-term.types';
 import type { GeneratorInvokeParams } from '../generator.types';
 import type {
   BookingPromptSnapshot,
   RealtimeGroupStatus,
 } from '../context/sections/semantic/memory.section';
-import type { GroupInventoryPromptView } from '../context/sections/working/group-inventory.section';
 import type { NormalizedTurnInput } from './conversation-normalizer';
 import type { TurnStartMemory } from './prompt-memory-adjudicator';
 import { BookingContextLoaderService } from './booking-context-loader.service';
@@ -70,12 +77,12 @@ export interface TurnSourceSnapshot {
   memory: TurnStartMemory;
   booking: BookingPromptSnapshot;
   realtimeGroups: RealtimeGroupStatus[];
-  groupInventory: GroupInventoryPromptView | undefined;
+  groupInventory: CityGroupInventory | undefined;
   /** 加载成功的本轮群库中有空位的城市。缺省为资源未知。 */
   availableGroupCities?: ReadonlySet<string>;
   accountIdentity: { nickname: string | null; gender: string | null };
   strategyConfig: StrategyConfigRecord;
-  visualSheetsByContent: ReadonlyMap<string, FinalizedVisualFactSheet> | undefined;
+  visualFacts: readonly VisualFactEntry[] | undefined;
   turnBrandContext: TurnBrandContext;
   /** 前置解析与品牌提及集合共用；null 表示目录加载失败。 */
   brandCatalog: readonly BrandItem[] | null;
@@ -127,14 +134,25 @@ export class TurnDataLoaderService {
       return promise;
     };
     try {
-      const brandCatalogPromise = observe('brand_catalog', () => this.loadBrandCatalog(warnings));
-      const turnHintsPromise = observe('turn_hints', async () =>
-        this.detectTurnHints(
-          input.currentTurnTexts,
-          (await brandCatalogPromise) ?? [],
-          params.contactName,
-        ),
+      const visualFactsPromise = observe('visual_facts', () =>
+        this.loadVisualFactRows(params.sessionId, warnings),
       );
+      const currentImageIds = new Set(params.imageMessageIds);
+      const brandCatalogPromise = observe('brand_catalog', () => this.loadBrandCatalog(warnings));
+      const turnHintsPromise = observe('turn_hints', async () => {
+        const catalog = (await brandCatalogPromise) ?? [];
+        if (!currentImageIds.size)
+          return this.detectTurnHints(input.currentTurnTexts, catalog, params.contactName);
+        const byId = new Map(((await visualFactsPromise) ?? []).map((row) => [row.messageId, row]));
+        const images = Array.from(currentImageIds).flatMap((id) => byId.get(id) ?? []);
+        // 同正文的每张已知图片仍有独立授权域。用其记录替换本轮已有描述，避免重复提取。
+        const messages = input.currentTurnTexts.map((text) => {
+          const key = stripTimeContext(text).trim();
+          const index = images.findIndex((entry) => stripTimeContext(entry.content).trim() === key);
+          return index >= 0 ? images.splice(index, 1)[0] : text;
+        });
+        return this.detectTurnHints([...messages, ...images], catalog, params.contactName);
+      });
       const memoryPromise = turnHintsPromise.then((turnHints) =>
         observe(
           'memory',
@@ -198,7 +216,7 @@ export class TurnDataLoaderService {
         observe('strategy', () =>
           this.strategyConfig.getActiveConfig(params.strategySource ?? 'released'),
         ),
-        observe('visual_facts', () => this.loadVisualSheetIndex(params.sessionId, warnings)),
+        visualFactsPromise,
         observe('geocode', () => this.loadLocationShareAnchor(input.currentUserMessage, warnings)),
         bookingPromise,
         groupsPromise,
@@ -211,17 +229,12 @@ export class TurnDataLoaderService {
         booking,
         realtimeGroups,
         groupInventory: buildGroupInventoryView(memory, groups, this.groupMemberLimit, geo?.city),
-        availableGroupCities:
-          groups &&
-          new Set(
-            groups
-              .filter((group) => hasGroupCapacity(group, this.groupMemberLimit))
-              .map((group) => normalizeCity(group.city))
-              .filter((city): city is string => Boolean(city)),
-          ),
+        availableGroupCities: groups && collectAvailableGroupCities(groups, this.groupMemberLimit),
         accountIdentity,
         strategyConfig,
-        visualSheetsByContent: visualSheets,
+        visualFacts:
+          visualSheets &&
+          selectWindowVisualFacts(visualSheets, memory.shortTerm.messageWindow ?? [], params),
         turnBrandContext,
         brandCatalog,
         geoAnchor: geo,
@@ -308,20 +321,18 @@ export class TurnDataLoaderService {
   }
 
   private detectTurnHints(
-    currentTurnTexts: string[],
+    currentTurnTexts: readonly (string | VisualFactEntry)[],
     brandData: BrandItem[],
     contactName?: string,
   ) {
-    const texts = currentTurnTexts.map((text) => text.trim()).filter(Boolean);
-    if (texts.length === 0) return null;
-    const facts = produceTurnHints(texts, brandData, { contactName });
+    const facts = produceTurnHints(currentTurnTexts, brandData, { contactName });
     if (facts) this.logger.debug(`前置规则识别命中: ${facts.reasoning}`);
     return facts;
   }
 
   private async loadGroups(warnings: TurnSourceWarning[]): Promise<GroupContext[] | undefined> {
     try {
-      return await this.groupResolver.resolveGroups('兼职群');
+      return await this.groupResolver.resolveGroups('兼职群', { requireComplete: true });
     } catch (error) {
       this.recordWarning(warnings, 'groups', '兼职群资源读取失败（按未知降级）', error);
       return undefined;
@@ -395,12 +406,9 @@ export class TurnDataLoaderService {
     }
   }
 
-  private async loadVisualSheetIndex(
-    sessionId: string,
-    warnings: TurnSourceWarning[],
-  ): Promise<ReadonlyMap<string, FinalizedVisualFactSheet> | undefined> {
+  private async loadVisualFactRows(sessionId: string, warnings: TurnSourceWarning[]) {
     try {
-      return buildVisualSheetIndex(await this.chatSession.getVisualFacts(sessionId));
+      return parseStoredVisualFacts(await this.chatSession.getVisualFacts(sessionId));
     } catch (error) {
       this.recordWarning(warnings, 'visual_facts', '视觉事实索引装配失败，回落文本兜底', error);
       return undefined;
@@ -470,41 +478,47 @@ function buildEnrichmentIdentity(params: GeneratorInvokeParams): CandidateIdenti
   };
 }
 
-function hasGroupCapacity(group: GroupContext, memberLimit: number): boolean {
-  return (
-    Boolean(group.imRoomId) && (group.memberCount === undefined || group.memberCount < memberLimit)
-  );
-}
-
 /** 本轮确权城市优先于旧会话城市；资源读取失败时保留未知。 */
 export function buildGroupInventoryView(
   memory: TurnStartMemory,
   groups: GroupContext[] | undefined,
   groupMemberLimit: number,
   geoCity?: string,
-): GroupInventoryPromptView | undefined {
+): CityGroupInventory | undefined {
   const city =
     geoCity?.trim() ||
     projectTurnHints(memory.turnHints, { minConfidence: 'high' })?.preferences.city?.value ||
     unwrapSessionFacts(memory.shortTerm.sessionState?.facts ?? null, {
       minConfidence: 'high',
     })?.preferences.city?.value?.trim();
-  if (!city || !groups) return undefined;
+  return city && groups ? summarizeCityGroupInventory(city, groups, groupMemberLimit) : undefined;
+}
 
-  const normalizedTargetCity = normalizeCity(city);
-  const cityGroups = groups.filter((group) => normalizeCity(group.city) === normalizedTargetCity);
-  const byIndustry = new Map<string, { groupCount: number; availableCount: number }>();
-  for (const group of cityGroups) {
-    const industry = group.industry ?? '未分类';
-    const entry = byIndustry.get(industry) ?? { groupCount: 0, availableCount: 0 };
-    entry.groupCount += 1;
-    if (hasGroupCapacity(group, groupMemberLimit)) {
-      entry.availableCount += 1;
-    }
-    byIndustry.set(industry, entry);
+function selectWindowVisualFacts<T extends { messageId: string; timestamp?: string | null }>(
+  rows: readonly T[],
+  window: readonly ShortTermMessage[],
+  params: Pick<GeneratorInvokeParams, 'imageMessageIds' | 'shortTermEndTimeInclusive'>,
+) {
+  const visibleIds = new Set(params.imageMessageIds);
+  for (const message of window) {
+    if (message.messageId) visibleIds.add(message.messageId);
   }
-  const industries = Array.from(byIndustry.entries())
-    .sort((left, right) => right[1].groupCount - left[1].groupCount)
-    .map(([industry, stats]) => ({ industry, ...stats }));
-  return { city, industries };
+  // 完整的窗口按消息身份匹配。旧窗口缺 ID 才按可见时间范围匹配。
+  const needsTimeFallback = window.some((message) => !message.messageId);
+  const windowStartMs = needsTimeFallback
+    ? Math.min(
+        ...window.map((message) => {
+          if (message.timestamp != null && Number.isFinite(message.timestamp))
+            return message.timestamp;
+          const minute = parseTimeContextAt(message.content);
+          return minute == null ? Infinity : minute - 60_000;
+        }),
+      )
+    : Infinity;
+  return rows.filter((row) => {
+    if (visibleIds.has(row.messageId)) return true;
+    if (!row.timestamp || !Number.isFinite(windowStartMs)) return false;
+    const sentAt = Date.parse(row.timestamp);
+    return sentAt >= windowStartMs && sentAt <= (params.shortTermEndTimeInclusive ?? Infinity);
+  });
 }

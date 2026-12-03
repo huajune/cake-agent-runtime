@@ -391,7 +391,14 @@ describe('detectBookingReceiptMismatch — 运行时拉群后的兼职群/面试
 });
 
 
-describe('未核实的海绵重复报名', () => {
+describe('未核实的跨账号重复报名', () => {
+  it('本地跨账号查重也拦虚构预约、保留人工核实回执', () => {
+    const calls = [{ toolName: 'duliday_interview_booking', status: 'ok', result: {
+      success: false, errorType: 'booking.already_booked', alreadyBookedSource: 'active_booking_dedup', crossAccount: true,
+    } } as never];
+    expect(detectBookingReceiptMismatch('这个岗位已经约上了，明天下午去面试', calls)?.feedbackToGenerator).toContain('归属和面试安排由同事核实');
+    expect(detectBookingReceiptMismatch('这个手机号有一条报名，我请同事核实一下。', calls)).toBeNull();
+  });
   it.each(['这个岗位已经约上了，明天下午去面试', '那就约在明天'])('拦截虚构确认：%s', (reply) => {
     expect(detectBookingReceiptMismatch(reply, [{
       toolName: 'duliday_interview_booking', status: 'ok', result: {

@@ -109,22 +109,27 @@ export async function scanJobPages(
   return { jobs, meta };
 }
 
+const EMPTY_QUERY_TYPES: ReadonlySet<string> = new Set([
+  TOOL_ERROR_TYPES.JOB_LIST_NO_RESULTS,
+  TOOL_ERROR_TYPES.JOB_LIST_SCHEDULE_FILTER_EMPTY,
+  TOOL_ERROR_TYPES.JOB_LIST_LABOR_FORM_FILTER_EMPTY,
+  TOOL_ERROR_TYPES.JOB_LIST_STUDENT_FILTER_EMPTY,
+]);
+
+export function isEmptyJobQuery(errorType: string): boolean {
+  return EMPTY_QUERY_TYPES.has(errorType);
+}
+
 /** 所有本地过滤的空结果共享完整性口径，不能把未扫完的范围伪装成无岗。 */
 export function buildScannedQueryError(
   args: Parameters<typeof buildToolError>[0],
   scan: JobScanMeta | undefined,
 ) {
-  const emptyTypes: string[] = [
-    TOOL_ERROR_TYPES.JOB_LIST_NO_RESULTS,
-    TOOL_ERROR_TYPES.JOB_LIST_SCHEDULE_FILTER_EMPTY,
-    TOOL_ERROR_TYPES.JOB_LIST_LABOR_FORM_FILTER_EMPTY,
-    TOOL_ERROR_TYPES.JOB_LIST_STUDENT_FILTER_EMPTY,
-  ];
   // 有岗位因班次数据异常被剔除时，同样不能断言范围内无岗。
   const incomplete =
     scan &&
     (!scan.scanComplete || (scan.skippedInvalidWorkTime ?? 0) > 0) &&
-    emptyTypes.includes(args.errorType);
+    isEmptyJobQuery(args.errorType);
   const details = { ...args.details };
   if (incomplete) delete details.noMatchScript;
   const priorMeta =

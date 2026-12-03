@@ -2,7 +2,6 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ToolActionService } from './actions/tool-action.service';
 import { MemoryService } from '@memory/memory.service';
 import { SpongeService } from '@sponge/sponge.service';
-import { BrandResolutionService } from '@resolution/brand/brand-resolution.service';
 import {
   AiTool,
   AiToolSet,
@@ -96,7 +95,6 @@ export class ToolRegistryService {
     longTermService: LongTermService,
     opsEventsRecorder: OpsEventsRecorderService,
     handoffRecorder: HandoffRecorderService,
-    private readonly brandResolutionService: BrandResolutionService,
     agentTracer: AgentTracerService,
     collectionFormService: CollectionFormService,
     bookingSnapshotService: BookingSnapshotService,
@@ -375,7 +373,6 @@ export class ToolRegistryService {
         context.turnInput.imageMessageIds,
         context.turnInput.visualMessageTypes,
         imageUrlsByMessageId,
-        this.brandResolutionService,
       );
       validateToolContract(BUILT_IN_TOOL_CONTRACTS.save_image_description);
       tools['save_image_description'] = imgTool(context);

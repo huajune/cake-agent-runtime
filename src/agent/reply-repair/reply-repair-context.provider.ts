@@ -2,13 +2,17 @@ import { formatStoredScheduleConstraint } from '@resolution/schedule/format';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { GroupResolverService } from '@biz/group-task/services/group-resolver.service';
-import type { GroupContext } from '@biz/group-task/group-task.types';
-import { normalizeCityName as normalizeCity } from '@resolution/geo';
+import {
+  summarizeCityGroupInventory,
+  type CityGroupInventory,
+} from '@biz/group-task/group-inventory.util';
+import { getAttestedCandidateCity } from '@resolution/geo';
 import { formatExtractionFactLines } from '@memory/fact-lines.formatter';
 import { MemoryService } from '@memory/memory.service';
-import { getSessionSummaryEnd, resolveCurrentSessionDialogue } from '@resolution/signal/corpus';
+import { hasPriorCandidateTurn } from '@resolution/signal/corpus';
 import { stripTimeContext } from '@resolution/signal/markers';
-import type { InvitedGroupRecord, SessionFacts } from '@memory/short-term/short-term.types';
+import { unwrapSessionFacts, type InvitedGroupRecord } from '@memory/short-term/short-term.types';
+import type { TurnGeoSnapshot } from '@shared-types/turn.types';
 import type { RecommendedJobSummary } from '@resolution/job/types';
 import type {
   UserProfileFacts,
@@ -33,11 +37,7 @@ export interface ReplyRepairContext {
   jobLines: string[];
   /** 已邀请入群记录渲染成的行。 */
   invitedGroupLines: string[];
-  groupInventory?: {
-    city: string;
-    lines: string[];
-    hasAnyGroup: boolean;
-  };
+  groupInventory?: CityGroupInventory;
   warnings?: string[];
 }
 
@@ -76,6 +76,7 @@ export class ReplyRepairContextProvider {
     botUserId?: string;
     currentUserMessage?: string;
     shortTermEndTimeInclusive?: number;
+    turnGeo?: Pick<TurnGeoSnapshot, 'cityAttestation'>;
   }): Promise<ReplyRepairContext> {
     const memory = await this.memory.onTurnStart(
       input.corpId,
@@ -89,10 +90,7 @@ export class ReplyRepairContextProvider {
       },
     );
 
-    const { dialogue, hasPriorCandidateTurn } = resolveCurrentSessionDialogue(
-      memory.shortTerm.messageWindow,
-      getSessionSummaryEnd(input.sessionId, memory.longTerm.recentSessionSummary),
-    );
+    const dialogue = memory.shortTerm.messageWindow;
     const session = memory.shortTerm.sessionState;
     const factLines = session?.facts
       ? formatExtractionFactLines(session.facts, {
@@ -100,7 +98,9 @@ export class ReplyRepairContextProvider {
           currentBrandName: session.facts.brand?.currentBrand?.canonicalName ?? null,
         })
       : [];
-    const city = this.readCity(session?.facts ?? null);
+    const city =
+      getAttestedCandidateCity(input.turnGeo?.cityAttestation) ??
+      unwrapSessionFacts(session?.facts, { minConfidence: 'high' })?.preferences.city?.value.trim();
 
     const focusJob = this.toJobSummary(session?.currentFocusJob ?? null);
     const jobLines = [
@@ -117,7 +117,7 @@ export class ReplyRepairContextProvider {
       recentMessages: this.buildRecentMessages(dialogue),
       factLines: factLines.slice(0, MAX_FACT_LINES),
       profileLines: this.formatProfileLines(memory.longTerm.semantic.profile),
-      longTermPreferenceLines: hasPriorCandidateTurn
+      longTermPreferenceLines: hasPriorCandidateTurn(dialogue)
         ? this.formatLongTermPreferenceLines(memory.longTerm.semantic.jobIntent ?? null)
         : [],
       currentStage: memory.shortTerm.stage.currentStage ?? null,
@@ -199,63 +199,14 @@ export class ReplyRepairContextProvider {
     return `- ${group.groupName}（${group.city}${group.industry ? `/${group.industry}` : ''}，邀请于 ${group.invitedAt.slice(0, 10)}）`;
   }
 
-  private readCity(facts: SessionFacts | null): string | undefined {
-    const value = facts?.preferences?.city?.value;
-    return typeof value === 'string' && value.trim() ? value.trim() : undefined;
-  }
-
-  private async buildGroupInventory(
-    city: string,
-  ): Promise<ReplyRepairContext['groupInventory'] | undefined> {
+  private async buildGroupInventory(city: string): Promise<CityGroupInventory | undefined> {
     try {
-      const allGroups = await this.groupResolver.resolveGroups('兼职群');
-      const normalizedTargetCity = normalizeCity(city);
-      const cityGroups = allGroups.filter(
-        (group) => normalizeCity(group.city) === normalizedTargetCity,
-      );
-
-      if (cityGroups.length === 0) {
-        return {
-          city,
-          hasAnyGroup: false,
-          lines: [
-            '- 该城市暂无可用兼职群',
-            '本城市群库为空：不要承诺拉群/进群/发群邀请；礼貌说明后续有匹配会主动联系。',
-          ],
-        };
-      }
-
-      return {
-        city,
-        hasAnyGroup: true,
-        lines: this.summarizeGroups(cityGroups),
-      };
+      const allGroups = await this.groupResolver.resolveGroups('兼职群', { requireComplete: true });
+      return summarizeCityGroupInventory(city, allGroups, this.groupMemberLimit);
     } catch (error) {
       this.logger.warn(`reply repair 群资源读取失败 (city=${city}): ${(error as Error).message}`);
       return undefined;
     }
-  }
-
-  private summarizeGroups(groups: GroupContext[]): string[] {
-    const byIndustry = new Map<string, { groupCount: number; availableCount: number }>();
-    for (const group of groups) {
-      const industry = group.industry ?? '未分类';
-      const entry = byIndustry.get(industry) ?? { groupCount: 0, availableCount: 0 };
-      entry.groupCount += 1;
-      const hasCapacity =
-        group.memberCount === undefined || group.memberCount < this.groupMemberLimit;
-      if (hasCapacity) entry.availableCount += 1;
-      byIndustry.set(industry, entry);
-    }
-    return Array.from(byIndustry.entries())
-      .sort((left, right) => right[1].groupCount - left[1].groupCount)
-      .map(([industry, stats]) => {
-        const capacity =
-          stats.availableCount === stats.groupCount
-            ? '均有空位'
-            : `可用 ${stats.availableCount}/${stats.groupCount}`;
-        return `- ${industry}：${stats.groupCount} 个群（${capacity}）`;
-      });
   }
 
   private formatProfileLines(profile: UserProfileFacts | null): string[] {

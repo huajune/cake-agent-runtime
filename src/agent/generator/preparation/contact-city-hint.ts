@@ -1,4 +1,4 @@
-import { isRecognizedCityName, normalizeCityName, scanGeoSignalsFromText } from '@resolution/geo';
+import { resolveContactRegionHints } from '@resolution/geo';
 
 /**
  * 企微联系人名称（昵称 + 运营备注）里的城市线索。
@@ -10,12 +10,5 @@ export function resolveContactCityHint(
   contactName: string | undefined,
   knownCity: string | null,
 ): string | null {
-  if (knownCity) return null;
-  const normalized = contactName
-    ?.replace(/[\u0000-\u001f\u007f]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!normalized) return null;
-  const city = scanGeoSignalsFromText(normalized).city?.value ?? null;
-  return isRecognizedCityName(city) ? normalizeCityName(city) : null;
+  return knownCity ? null : resolveContactRegionHints(contactName).city;
 }

@@ -6,7 +6,7 @@ export type BookingSnapshotSignupSource = 'AI' | 'SUPPLIER' | null;
 /** 只携带识别面后岗位的字段，不给动作工具注入可操作工单。 */
 export type RecentPostInterviewEntry = Pick<
   SignupWorkOrderItem,
-  'workOrderId' | 'brandName' | 'projectName' | 'jobName'
+  'workOrderId' | 'jobId' | 'brandName' | 'projectName' | 'jobName'
 >;
 
 /**

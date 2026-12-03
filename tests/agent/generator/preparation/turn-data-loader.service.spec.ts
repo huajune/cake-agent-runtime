@@ -8,6 +8,211 @@ import { sessionFactsOf } from '../../../helpers/session-facts.fixture';
 import { testTurnHint, testTurnHints } from '../../../helpers/turn-hints.fixture';
 
 describe('TurnDataLoaderService', () => {
+  it.each([true, false])('按当前消息窗口过滤海报，兼容分钟时间与本轮消息 ID %s', async (exact) => {
+    const endTime = '2026-11-01T10:00:00+08:00';
+    const visualFacts = {
+      kind: 'job_posting',
+      rawDescription: '海报',
+      fields: [{ key: 'brand', value: '肯德基' }],
+    };
+    const getVisualFacts = jest.fn().mockResolvedValue([
+      { messageId: 'historical', content: '旧海报', visualFacts, timestamp: endTime },
+      {
+        messageId: 'fresh',
+        content: '新海报',
+        visualFacts,
+        timestamp: '2026-11-20T10:00:00.231+08:00',
+      },
+      {
+        messageId: 'earlier',
+        content: '毫秒边界前',
+        visualFacts,
+        timestamp: '2026-11-20T10:00:00.230+08:00',
+      },
+      { messageId: 'current', content: '本轮缺时间戳', visualFacts },
+      { messageId: 'unknown', content: '无法核实的旧图', visualFacts },
+    ]);
+    const onTurnStart = jest.fn().mockResolvedValue({
+      shortTerm: {
+        stage: {},
+        messageWindow: [
+          {
+            role: 'user',
+            content: '你好\n[消息发送时间：2026-11-20 10:00]',
+            timestamp: exact ? Date.parse('2026-11-20T10:00:00.231+08:00') : undefined,
+          },
+        ],
+      },
+      longTerm: {},
+    });
+    const snapshot = await buildLoader({ getVisualFacts, onTurnStart }).load(
+      {
+        callerKind: CallerKind.WECOM,
+        corpId: 'c',
+        userId: 'u',
+        sessionId: 'session',
+        imageMessageIds: ['current'],
+        messages: [],
+      } as never,
+      baseInput(),
+    );
+    expect(snapshot.visualFacts?.map((entry) => entry.content)).toEqual(
+      exact ? ['新海报', '本轮缺时间戳'] : ['新海报', '毫秒边界前', '本轮缺时间戳'],
+    );
+  });
+
+  it('only connects screenshots with identities present in the visible window', async () => {
+    const content = '[图片消息] 岗位海报';
+    const row = (messageId: string, brand: string) => ({
+      messageId,
+      content,
+      timestamp: '2026-11-20T10:00:00.000+08:00',
+      visualFacts: {
+        rawDescription: content,
+        kind: 'job_posting',
+        fields: [{ key: 'brand', value: brand }],
+      },
+    });
+    const getVisualFacts = jest
+      .fn()
+      .mockResolvedValue([row('new', '麦当劳'), row('old', '星巴克')]);
+    const onTurnStart = jest.fn().mockResolvedValue({
+      longTerm: {},
+      shortTerm: { stage: {}, messageWindow: [{ messageId: 'new', role: 'user', content }] },
+    });
+    const snapshot = await buildLoader({ getVisualFacts, onTurnStart }).load(
+      {
+        callerKind: CallerKind.WECOM,
+        corpId: 'c',
+        userId: 'u',
+        sessionId: 'chat',
+        messages: [],
+      } as never,
+      baseInput(),
+    );
+    expect(snapshot.visualFacts?.find((entry) => entry.messageId === 'new')?.sheet.fields).toEqual([
+      expect.objectContaining({ key: 'brand', value: '麦当劳' }),
+    ]);
+  });
+
+  it.each(['new', 'missing'])('本轮视觉提示只使用所指的图片 ID %s', async (messageId) => {
+    const content = '[图片消息] 招聘海报';
+    const rows = [
+      ['new', '麦当劳'],
+      ['old', '星巴克'],
+    ].map(([id, brand]) => ({
+      messageId: id,
+      content,
+      visualFacts: {
+        kind: 'job_posting',
+        rawDescription: content,
+        fields: [{ key: 'brand', value: brand }],
+      },
+    }));
+    let finish!: (result: typeof rows) => void;
+    const onTurnStart = jest.fn().mockResolvedValue(buildMemory());
+    const pending = buildLoader({
+      onTurnStart,
+      getVisualFacts: jest.fn(
+        () =>
+          new Promise<typeof rows>((resolve) => {
+            finish = resolve;
+          }),
+      ),
+      fetchBrandList: jest.fn().mockResolvedValue([
+        { name: '星巴克', aliases: [] },
+        { name: '麦当劳', aliases: [] },
+      ]),
+    }).load(
+      {
+        callerKind: CallerKind.WECOM,
+        corpId: 'c',
+        userId: 'u',
+        sessionId: 's',
+        messages: [],
+        imageMessageIds: [messageId],
+      } as never,
+      { ...baseInput(), currentTurnTexts: ['我25岁', content] },
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    try {
+      expect(onTurnStart).not.toHaveBeenCalled();
+    } finally {
+      finish(rows);
+      await pending;
+    }
+    const reasoning = onTurnStart.mock.calls[0][4].turnHints.reasoning;
+    if (messageId === 'new') expect(reasoning).toContain('麦当劳');
+    else expect(reasoning).not.toContain('麦当劳');
+    expect(reasoning).not.toContain('星巴克');
+  });
+
+  it('同轮同正文的两张海报各按自己的品牌槽提取，旧海报不进入本轮提示', async () => {
+    const content = '[图片消息] 海报';
+    const brands = ['麦当劳', '星巴克', '肯德基'];
+    const rows = brands.map((brand, index) => ({
+      messageId: String(index),
+      content,
+      visualFacts: {
+        kind: 'job_posting',
+        rawDescription: '海报',
+        fields: [{ key: 'brand', value: brand }],
+      },
+    }));
+    const onTurnStart = jest.fn().mockResolvedValue(buildMemory());
+    await buildLoader({
+      onTurnStart,
+      getVisualFacts: jest.fn().mockResolvedValue(rows),
+      fetchBrandList: jest.fn().mockResolvedValue(brands.map((name) => ({ name, aliases: [] }))),
+    }).load(
+      {
+        callerKind: CallerKind.WECOM,
+        corpId: 'c',
+        userId: 'u',
+        sessionId: 's',
+        messages: [],
+        imageMessageIds: ['1', '0'],
+      } as never,
+      { ...baseInput(), currentTurnTexts: ['我25岁', content, content] },
+    );
+    const reasoning = onTurnStart.mock.calls[0][4].turnHints.reasoning;
+    expect(reasoning).toContain('星巴克');
+    expect(reasoning).toContain('麦当劳');
+    expect(reasoning).not.toContain('肯德基');
+  });
+
+  it('keeps memory and visual IO in flight together on a text-only turn', async () => {
+    let finishVisual: (value: []) => void;
+    const visual = new Promise<[]>((resolve) => {
+      finishVisual = resolve;
+    });
+    let finishMemory: (value: ReturnType<typeof buildMemory>) => void;
+    const memory = new Promise<ReturnType<typeof buildMemory>>((resolve) => {
+      finishMemory = resolve;
+    });
+    const getVisualFacts = jest.fn(() => visual);
+    const onTurnStart = jest.fn(() => memory);
+    const load = buildLoader({ getVisualFacts, onTurnStart }).load(
+      {
+        callerKind: CallerKind.WECOM,
+        corpId: 'c',
+        userId: 'u',
+        sessionId: 'chat',
+        messages: [],
+      } as never,
+      baseInput(),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    try {
+      expect(getVisualFacts).toHaveBeenCalledTimes(1);
+      expect(onTurnStart).toHaveBeenCalledTimes(1);
+    } finally {
+      finishVisual!([]);
+      finishMemory!(buildMemory());
+      await load;
+    }
+  });
+
   it('shares the loaded brand catalog and keeps catalog failures distinct from an empty mention set', async () => {
     const fetchBrandList = jest.fn().mockRejectedValue(new Error('brand catalog down'));
     const service = buildLoader({ fetchBrandList });
@@ -108,6 +313,11 @@ describe('TurnDataLoaderService', () => {
         industry: '餐饮',
         memberCount: 100,
       },
+      { imRoomId: '', groupName: '无房间 ID', city: '上海市', industry: '餐饮', memberCount: 1 },
+      { imRoomId: 'room-2', groupName: '已满群', city: '北京', industry: '餐饮', memberCount: 200 },
+      { imRoomId: '', groupName: '待建群', city: '天津', industry: '餐饮' },
+      { imRoomId: 'room-3', groupName: '杭州餐饮群', city: '杭州市', industry: '餐饮' },
+      { imRoomId: 'room-4', groupName: '杭州零售群', city: '杭州', industry: '零售' },
     ];
     const booking = {
       load: jest.fn().mockResolvedValue({ state: 'none' }),
@@ -178,6 +388,7 @@ describe('TurnDataLoaderService', () => {
       expect.objectContaining({ includeShortTerm: true }),
     );
     expect(groupResolver.resolveGroups).toHaveBeenCalledTimes(1);
+    expect(groupResolver.resolveGroups).toHaveBeenCalledWith('兼职群', { requireComplete: true });
     expect(groupMembership.lookupUserRooms).toHaveBeenCalledWith('contact-1', expect.anything());
     expect(strategy.getActiveConfig).toHaveBeenCalledWith('testing');
     expect(booking.load).toHaveBeenCalledWith(
@@ -190,10 +401,10 @@ describe('TurnDataLoaderService', () => {
         memory,
         booking: { state: 'none' },
         realtimeGroups: [{ groupName: '上海餐饮群', city: '上海' }],
-        availableGroupCities: new Set(['上海']),
+        availableGroupCities: new Set(['上海', '杭州']),
         groupInventory: {
           city: '上海',
-          industries: [{ industry: '餐饮', groupCount: 1, availableCount: 1 }],
+          industries: [{ industry: '餐饮', groupCount: 2, availableCount: 1 }],
         },
         accountIdentity: { nickname: '小蛋', gender: '女' },
         strategyConfig: strategyRecord,
@@ -275,7 +486,7 @@ describe('TurnDataLoaderService', () => {
       persisted: false,
       nicknameBrands: [],
     });
-    expect(snapshot.visualSheetsByContent).toBeUndefined();
+    expect(snapshot.visualFacts).toBeUndefined();
     expect(snapshot.warnings.map((warning) => warning.source).sort()).toEqual([
       'account_identity',
       'brand',
@@ -495,7 +706,12 @@ function baseInput() {
 
 /** 最小 loader；只覆盖被测那一两个协作者，其余给无害缺省。 */
 function buildLoader(
-  overrides: { onTurnStart?: jest.Mock; enrich?: jest.Mock; fetchBrandList?: jest.Mock } = {},
+  overrides: {
+    getVisualFacts?: jest.Mock;
+    onTurnStart?: jest.Mock;
+    enrich?: jest.Mock;
+    fetchBrandList?: jest.Mock;
+  } = {},
 ) {
   return new TurnDataLoaderService(
     {
@@ -518,7 +734,7 @@ function buildLoader(
     {
       enrich: overrides.enrich ?? jest.fn().mockImplementation(async (snapshot) => snapshot),
     } as never,
-    { getVisualFacts: jest.fn().mockResolvedValue([]) } as never,
+    { getVisualFacts: overrides.getVisualFacts ?? jest.fn().mockResolvedValue([]) } as never,
     {
       getActiveConfig: jest
         .fn()

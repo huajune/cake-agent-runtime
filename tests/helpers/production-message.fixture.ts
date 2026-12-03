@@ -14,7 +14,7 @@ export function withTimeSuffix(text: string, suffix: string = PROD_TIME_SUFFIX):
   return `${text}\n${suffix}`;
 }
 
-/** debounce 合并批：多条带时间后缀的消息以 `\n` 拼接成单串（trailingUserContent 口径）。 */
+/** 与 normalizeTurnInput 的展示文本一致，同批带时间后缀的消息用换行拼接。 */
 export function debounceJoin(...texts: string[]): string {
   return texts.map((text) => withTimeSuffix(text)).join('\n');
 }

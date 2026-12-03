@@ -1,3 +1,7 @@
+import { normalizeProvinceName, PROVINCE_NAMES_BY_CODE } from '@resolution/geo';
+
+export { normalizeProvinceName };
+
 export const SPONGE_EDUCATION_MAPPING: Record<number, string> = {
   1: '不限',
   2: '本科',
@@ -15,42 +19,7 @@ export const SPONGE_COLLECTABLE_EDUCATION_MAPPING: Record<number, string> = Obje
   Object.entries(SPONGE_EDUCATION_MAPPING).filter(([id]) => Number(id) !== 1),
 ) as Record<number, string>;
 
-export const SPONGE_PROVINCE_MAPPING: Record<number, string> = {
-  110000: '北京市',
-  120000: '天津市',
-  130000: '河北省',
-  140000: '山西省',
-  150000: '内蒙古自治区',
-  210000: '辽宁省',
-  220000: '吉林省',
-  230000: '黑龙江省',
-  310000: '上海市',
-  320000: '江苏省',
-  330000: '浙江省',
-  340000: '安徽省',
-  350000: '福建省',
-  360000: '江西省',
-  370000: '山东省',
-  410000: '河南省',
-  420000: '湖北省',
-  430000: '湖南省',
-  440000: '广东省',
-  450000: '广西壮族自治区',
-  460000: '海南省',
-  500000: '重庆市',
-  510000: '四川省',
-  520000: '贵州省',
-  530000: '云南省',
-  540000: '西藏自治区',
-  610000: '陕西省',
-  620000: '甘肃省',
-  630000: '青海省',
-  640000: '宁夏回族自治区',
-  650000: '新疆维吾尔自治区',
-  710000: '台湾省',
-  810000: '香港特别行政区',
-  820000: '澳门特别行政区',
-};
+export const SPONGE_PROVINCE_MAPPING = PROVINCE_NAMES_BY_CODE;
 
 export const SPONGE_GENDER_MAPPING: Record<number, string> = {
   1: '男',
@@ -83,12 +52,6 @@ export const SPONGE_OPERATE_TYPE_MAPPING: Record<number, string> = {
 const SPONGE_EDUCATION_NAME_TO_ID: Record<string, number> = Object.fromEntries(
   Object.entries(SPONGE_EDUCATION_MAPPING).map(([id, name]) => [name, Number(id)]),
 );
-
-const PROVINCE_SUFFIX_PATTERN = /(省|市|壮族自治区|回族自治区|维吾尔自治区|自治区|特别行政区)$/;
-
-export function normalizeProvinceName(name: string): string {
-  return name.trim().replace(PROVINCE_SUFFIX_PATTERN, '');
-}
 
 export function getAvailableSpongeEducations(): string[] {
   return Object.values(SPONGE_COLLECTABLE_EDUCATION_MAPPING);

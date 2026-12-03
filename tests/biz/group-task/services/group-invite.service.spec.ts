@@ -25,7 +25,7 @@ import { OpsNotifierService } from '@notification/services/ops-notifier.service'
 
 describe('GroupInviteService', () => {
   const memberLimit = 200;
-  const groupResolver = { resolveGroups: jest.fn() };
+  const groupResolver = { resolveGroups: jest.fn(), readGroupDirectory: jest.fn() };
   const groupMembership = { listUserRooms: jest.fn() };
   const roomService = {
     addMemberEnterprise: jest.fn(),
@@ -72,6 +72,9 @@ describe('GroupInviteService', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    groupResolver.readGroupDirectory.mockImplementation(async (...args: unknown[]) => ({
+      groups: await groupResolver.resolveGroups(...args),
+    }));
     permits.evaluate.mockResolvedValue({ allowed: true });
     actions = createActionExecutorFixture();
     groupMembership.listUserRooms.mockResolvedValue([]);
@@ -146,6 +149,66 @@ describe('GroupInviteService', () => {
     expect(permits.evaluate).toHaveBeenCalledWith(expect.objectContaining({ action: 'proactive' }));
   });
 
+  it('有房间 ID 且未满员才向企微发邀群请求', async () => {
+    groupResolver.resolveGroups.mockResolvedValue([
+      makeGroup({ imRoomId: '', memberCount: 0 }),
+      makeGroup({ imRoomId: 'full', groupName: '上海已满群', memberCount: memberLimit }),
+    ]);
+    const result = await service.invite(input);
+    expect(result).toMatchObject({
+      success: false,
+      reason: 'group_full',
+      citySnapshot: {
+        totalGroups: 2,
+        byIndustry: [{ industry: '餐饮', groupCount: 2, availableCount: 0 }],
+      },
+    });
+    expect(opsNotifier.sendGroupFullAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        groups: [{ name: '上海已满群', memberCount: memberLimit }],
+      }),
+    );
+    expect(roomService.addMemberEnterprise).not.toHaveBeenCalled();
+  });
+
+  it('只有缺房间 ID 的群时，报告无可用群', async () => {
+    groupResolver.resolveGroups.mockResolvedValue([makeGroup({ imRoomId: '' })]);
+    expect(await service.invite(input)).toMatchObject({
+      success: false,
+      reason: 'no_group_available',
+      citySnapshot: { byIndustry: [{ industry: '餐饮', groupCount: 1, availableCount: 0 }] },
+    });
+    expect(roomService.addMemberEnterprise).not.toHaveBeenCalled();
+    expect(opsNotifier.sendGroupFullAlert).not.toHaveBeenCalled();
+  });
+
+  it('部分目录缺失时仍能邀进已找到的群，成功回执不宣称全城库存', async () => {
+    groupResolver.readGroupDirectory.mockResolvedValue({
+      groups: [makeGroup()],
+      error: new Error('第二个小组未读到'),
+    });
+    roomService.addMemberEnterprise.mockResolvedValue({ errcode: 0 });
+    const result = await service.invite(input);
+    expect(result).toMatchObject({ success: true, groupName: '上海餐饮兼职群' });
+    expect(result.citySnapshot).toBeUndefined();
+    expect(roomService.addMemberEnterprise).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { groups: [] },
+    { groups: [makeGroup({ city: '苏州' })] },
+    { groups: [makeGroup({ memberCount: memberLimit })] },
+  ])('目录不完整时，未找到可用群不能断言无群或全城满员（%j）', async ({ groups }) => {
+    groupResolver.readGroupDirectory.mockResolvedValue({
+      groups,
+      error: new Error('没有完整目录'),
+    });
+    const result = await service.invite(input);
+    expect(result).toMatchObject({ success: false, reason: 'api_failed' });
+    expect(roomService.addMemberEnterprise).not.toHaveBeenCalled();
+    expect(opsNotifier.sendGroupFullAlert).not.toHaveBeenCalled();
+  });
+
   it('does not try another group after an unknown proactive invitation', async () => {
     groupResolver.resolveGroups.mockResolvedValue([makeGroup(), makeGroup({ imRoomId: 'room-2' })]);
     roomService.addMemberEnterprise.mockRejectedValue(new Error('timeout'));
@@ -169,7 +232,11 @@ describe('GroupInviteService', () => {
   });
 
   it('treats errcode -10 as full and sends the group-full alert', async () => {
-    groupResolver.resolveGroups.mockResolvedValue([makeGroup({ memberCount: 199 })]);
+    groupResolver.resolveGroups.mockResolvedValue([
+      makeGroup({ memberCount: 199 }),
+      makeGroup({ imRoomId: '', memberCount: 0 }),
+      makeGroup({ imRoomId: 'retail', industry: '零售', memberCount: 1 }),
+    ]);
     roomService.addMemberEnterprise.mockResolvedValue({ errcode: -10, errmsg: '群人数达到上限' });
 
     const result = await service.invite(input);
@@ -178,6 +245,13 @@ describe('GroupInviteService', () => {
       success: false,
       reason: 'group_full',
       groupName: '上海餐饮兼职群',
+      citySnapshot: {
+        totalGroups: 3,
+        byIndustry: [
+          { industry: '餐饮', groupCount: 2, availableCount: 0 },
+          { industry: '零售', groupCount: 1, availableCount: 1 },
+        ],
+      },
     });
     expect(opsNotifier.sendGroupFullAlert).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -408,7 +482,7 @@ describe('GroupInviteService', () => {
   });
 
   it('observed membership does not count as a newly executed invitation', async () => {
-    groupResolver.resolveGroups.mockResolvedValue([makeGroup()]);
+    groupResolver.resolveGroups.mockResolvedValue([makeGroup({ memberCount: memberLimit })]);
     groupMembership.listUserRooms.mockResolvedValue(['room-1']);
     expect(await service.invite(input)).toMatchObject({ success: true, alreadyInGroup: true });
     expect(roomService.addMemberEnterprise).not.toHaveBeenCalled();

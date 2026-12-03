@@ -5,7 +5,7 @@ import type { PromptSection } from '@agent/generator/context/sections/section';
 import { SCENARIO_PROMPT_MANIFEST } from '@agent/generator/context/context.service';
 import type { MemoryPromptView } from '@agent/generator/context/sections/semantic/memory.section';
 import type { PromptModel } from '@agent/generator/context/context.types';
-import type { GroupInventoryPromptView } from '@agent/generator/context/sections/working/group-inventory.section';
+import type { CityGroupInventory } from '@biz/group-task/group-inventory.util';
 import { resolveCriticalTurnInstructions } from '@agent/generator/preparation/turn-context-resolver';
 import { promptModelOf } from '../../../helpers/prompt-model.fixture';
 
@@ -78,7 +78,7 @@ describe('ContextService', () => {
     currentStage?: string;
     memory?: MemoryPromptView;
     accountIdentity?: PromptModel['identity'];
-    groupInventory?: GroupInventoryPromptView;
+    groupInventory?: CityGroupInventory;
     currentUserMessage?: string;
     normalizedMessages?: Array<{ role: 'user' | 'assistant' | 'system'; content: string }>;
     inputSecurityInstruction?: string;

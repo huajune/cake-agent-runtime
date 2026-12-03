@@ -4,6 +4,7 @@ import {
   formatInterviewTimeForReply,
 } from '@tools/booking/booking-reply-format.util';
 import { parseInterviewMethod } from '@sponge/interview-method';
+import { isUnverifiedDuplicate } from '@tools/booking/duplicate-booking-receipt.util';
 
 /**
  * 转人工前的「已提交动作回执」（PRD R5.1 第 3 条）。
@@ -51,22 +52,27 @@ function describeExistingBooking(
   result: Record<string, unknown>,
 ): string | undefined {
   const guard = asRecord(result.duplicateBookingGuard);
+  const unverified = isUnverifiedDuplicate((toolName === PRECHECK_TOOL ? guard : result) ?? null);
   const prechecked =
     toolName === PRECHECK_TOOL &&
     result.success === true &&
-    result.nextAction === 'already_booked' &&
-    typeof guard?.workOrderId === 'number' &&
-    guard.workOrderId > 0;
+    ((result.nextAction === 'handoff' && unverified) ||
+      (result.nextAction === 'already_booked' &&
+        typeof guard?.workOrderId === 'number' &&
+        guard.workOrderId > 0));
   const rejected =
     toolName === BOOKING_TOOL &&
     result.errorType === 'booking.already_booked' &&
-    ['sponge_duplicate_signup', 'active_booking_dedup'].includes(
+    ['sponge_duplicate_signup', 'active_booking_dedup', 'same_turn_submitted_form'].includes(
       String(result.alreadyBookedSource),
     );
   if (!prechecked && !rejected) return undefined;
   const matchedBy = prechecked ? guard?.matchedBy : result.matchedBy;
   const scope =
     matchedBy === 'job' ? '这个岗位' : matchedBy === 'brand' ? '这个品牌' : '这个岗位或品牌';
+  if (unverified) {
+    return `这个手机号查到${scope}的报名记录，本次没有重复提交。我会请同事核实报名归属和面试安排。`;
+  }
   return `系统显示你已报过${scope}，本次没有重复提交。我会请同事核实已有报名和面试安排。`;
 }
 

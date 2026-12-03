@@ -181,6 +181,28 @@ export function parseLocalDateTime(value: string): Date | null {
   );
 }
 
+/** 工单和聊天约定时间。无偏移量按上海时间读取，带偏移量和毫秒值保留原时刻。 */
+export function parseShanghaiTimestamp(value: unknown): number | undefined {
+  if (typeof value === 'number') {
+    return Number.isFinite(new Date(value).getTime()) ? value : undefined;
+  }
+  if (typeof value !== 'string') return undefined;
+  const match =
+    /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(?::(\d{2})(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/iu.exec(
+      value.trim(),
+    );
+  if (!match) return undefined;
+  const [, day, clock, seconds = '00', fraction = '', offset = '+08:00'] = match;
+  const wallTime = `${day}T${clock}:${seconds}`;
+  // Date.parse 会把 2 月 30 日及 24:00 自动进位，不能据此移动报名界限。
+  const calendar = new Date(`${wallTime}Z`);
+  if (!Number.isFinite(calendar.getTime()) || calendar.toISOString().slice(0, 19) !== wallTime) {
+    return undefined;
+  }
+  const timestamp = Date.parse(`${wallTime}${fraction}${offset}`);
+  return Number.isFinite(timestamp) ? timestamp : undefined;
+}
+
 /**
  * 获取 Asia/Shanghai 时区的"明天"日期字符串 YYYY-MM-DD
  */

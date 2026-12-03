@@ -1,3 +1,4 @@
+import type { TurnJobsSnapshot, TurnLedger } from '@shared-types/turn.types';
 import { toErrorMessage } from '@infra/utils/error.util';
 import { Injectable, Logger } from '@nestjs/common';
 import { AlertLevel } from '@enums/alert.enum';
@@ -127,7 +128,8 @@ export class HardRulesService {
     sessionJobFactTexts?: readonly string[];
     /** 会话记忆岗位本体（与 sessionJobFactTexts 同源），供按岗位绑定回复与证据。 */
     sessionJobs?: readonly RecommendedJobSummary[];
-    previousJobQuerySignature?: string;
+    previousJobQuery?: TurnJobsSnapshot['lastQuery'] | null;
+    lookupBrandName?: TurnLedger['lookupBrandName'];
     /** 本轮查岗/预检确认过的岗位（TurnLedger fetchedJobs + attestedFocusJob）；undefined=未知。 */
     turnJobs?: readonly RecommendedJobSummary[];
     /**
@@ -334,11 +336,12 @@ export class HardRulesService {
     }
 
     // 零工具轮的岗位事实对账：宣称查过 / 报出无来源数字，两条各取高置信形态。
-    const jobQueryClaim = detectJobQueryClaimWithoutQuery(text, toolCalls, {
-      querySignature: params.previousJobQuerySignature,
-      hasSessionJobs: Boolean(params.sessionJobs?.length),
-      assistantTexts: params.priorAssistantTexts,
-    });
+    const jobQueryClaim = detectJobQueryClaimWithoutQuery(
+      text,
+      toolCalls,
+      params.previousJobQuery,
+      params.lookupBrandName,
+    );
     if (jobQueryClaim) {
       contradictions.push(jobQueryClaim);
     }

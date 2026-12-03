@@ -17,7 +17,7 @@ import {
   stripQuoteBlocks,
 } from '@resolution/signal/dialogue';
 import { stripTimeContext } from '@resolution/signal/markers';
-import { extractCandidateTexts } from '@resolution/signal/self-report';
+import { extractCandidateTexts, type CandidateCorpusOptions } from '@resolution/signal/self-report';
 export interface NameGateVerdict {
   decision: 'allow' | 'reject_collect';
   reason?: string;
@@ -79,10 +79,14 @@ export function evaluateBookingNameGate(
   return { decision: 'allow' };
 }
 
-export function isPhoneAuthoritative(phone: string, messages: readonly unknown[]): boolean {
+export function isPhoneAuthoritative(
+  phone: string,
+  messages: readonly unknown[],
+  options?: CandidateCorpusOptions,
+): boolean {
   const digits = normalizeNumericText(phone ?? '').replace(/\D/g, '');
   if (!isStorableCandidatePhone(digits) || isPlaceholderPhone(digits)) return false;
-  return extractCandidateTexts(messages).some((text) =>
+  return extractCandidateTexts(messages, options).some((text) =>
     normalizeNumericText(text).replace(/\D/g, '').includes(digits),
   );
 }
@@ -90,10 +94,11 @@ export function isPhoneAuthoritative(phone: string, messages: readonly unknown[]
 export function evaluateBookingPhoneGate(
   phone: string,
   messages: readonly unknown[],
+  options?: CandidateCorpusOptions,
 ): NameGateVerdict {
   const digits = normalizeNumericText(phone ?? '').replace(/\D/g, '');
   if (!digits) return { decision: 'allow' };
-  if (isPhoneAuthoritative(phone, messages)) return { decision: 'allow' };
+  if (isPhoneAuthoritative(phone, messages, options)) return { decision: 'allow' };
   return {
     decision: 'reject_collect',
     reason: '提交手机号在候选人直接提供的原文中不存在，必须重新索要联系方式',

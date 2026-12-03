@@ -65,6 +65,7 @@ describe('mapJobsToRecommendedSummaries', () => {
     });
     expect(summary.salaryDesc).toBeTruthy();
     expect(summary.shiftSummary).toBeTruthy();
+    expect(summary.flexibleShiftWindow).toBeNull();
   });
 
   it('rounds the synthetic _distanceKm annotation to one decimal, and keeps null when absent', () => {

@@ -278,7 +278,7 @@ export class ChatSessionService {
     content: string,
     // 视觉事实旁路：与描述同一次 update 写 visual_facts；缓存失效机制天然覆盖
     //（del → 下次 cache miss 从 DB 回填，新列随行带出）。
-    visualFacts?: Record<string, unknown>,
+    visualFacts?: Record<string, unknown> | null,
   ): Promise<boolean> {
     const { chatId } = await this.chatMessageRepository.updateContentByMessageId(
       messageId,
@@ -304,10 +304,7 @@ export class ChatSessionService {
   }
 
   /** 拉取会话内视觉消息的结构化事实（visual-fact-structuring 消费侧读路径）。 */
-  async getVisualFacts(
-    chatId: string,
-    options?: { sinceTimestamp?: number; limit?: number },
-  ): Promise<Array<{ content: string; visualFacts: Record<string, unknown> }>> {
+  async getVisualFacts(chatId: string, options?: { sinceTimestamp?: number; limit?: number }) {
     return this.chatMessageRepository.getVisualFactsByChat(chatId, options);
   }
 

@@ -1,5 +1,3 @@
-import type { User } from '@supabase/supabase-js';
-
 export interface Tenant {
   id: string;
   name: string;
@@ -32,15 +30,6 @@ export function isDashboardAdministrator(
   account: Pick<DashboardAccount, 'loginName' | 'organization'>,
 ): boolean {
   return account.loginName === DASHBOARD_ADMIN_LOGIN && account.organization === 'headquarters';
-}
-
-export function isConfirmedDashboardAdminUser(user: User): boolean {
-  return Boolean(
-    user.email === DASHBOARD_ADMIN_EMAIL &&
-      user.email_confirmed_at &&
-      !user.phone &&
-      user.app_metadata?.cake_dashboard_account?.login_name === DASHBOARD_ADMIN_LOGIN,
-  );
 }
 
 /** Mainland local numbers and explicitly international E.164 numbers are accepted. */

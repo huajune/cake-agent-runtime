@@ -16,6 +16,11 @@ import type { BrandItem } from '@/sponge/sponge.types';
 import { stripLocationShareMarkup, stripTimeContext } from '@resolution/signal/markers';
 import { maskSelfIntroductionValue } from '@resolution/signal/self-introduction';
 import { readBrandIdMentions } from '@resolution/signal/brand-id';
+import {
+  isResumeImageDescription,
+  visualJobNames,
+  type FinalizedVisualFactSheet,
+} from '@resolution/signal/visual';
 import { listUniqueDistrictCityEntries } from '@resolution/geo';
 import {
   BRAND_CONFIDENCE,
@@ -154,6 +159,21 @@ export function candidateBrandText(text: string, contactName?: string): string {
  */
 function stripLocationShareSegments(text: string): string {
   return stripLocationShareMarkup(text, ' ');
+}
+
+/** 回合内和异步补写均依同一张图判来源，简历只贡献履历信号。 */
+export function resolveVisualBrands(
+  sheet: FinalizedVisualFactSheet,
+  catalog: readonly BrandItem[],
+): BrandResolution[] {
+  const names =
+    !sheet.degraded && sheet.kind === 'job_posting'
+      ? visualJobNames(sheet, false)
+      : [sheet.rawDescription];
+  const signals = names.flatMap((name) => resolveBrands(name, 'image_description', catalog));
+  return sheet.kind === 'resume' || isResumeImageDescription(sheet.rawDescription)
+    ? signals.map((signal) => ({ ...signal, historyContext: true }))
+    : signals;
 }
 
 /**

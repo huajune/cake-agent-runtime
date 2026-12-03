@@ -1,9 +1,4 @@
-import {
-  extractMessageText,
-  parseTimeContextAt,
-  stripFriendVerifyGreeting,
-  stripMessageDecorations,
-} from './markers';
+import { extractMessageText, stripFriendVerifyGreeting, stripMessageDecorations } from './markers';
 import type { CorpusBlock, CorpusDomain, CorpusRole } from '@shared-types/corpus.types';
 
 /**
@@ -18,6 +13,9 @@ export function buildConversationCorpus(messages: readonly unknown[]): CorpusBlo
     return [
       {
         id: `conversation-${index}`,
+        ...(typeof record.messageId === 'string' && record.messageId
+          ? { messageId: record.messageId }
+          : {}),
         domain: semantic.domain,
         role: semantic.role,
         content: record.content,
@@ -32,12 +30,16 @@ export function selectCorpusMessages(
     domains: readonly CorpusDomain[];
     roles: readonly CorpusRole[];
   },
-): Array<{ role: CorpusRole; content: unknown }> {
+): Array<Pick<CorpusBlock, 'role' | 'content' | 'messageId'>> {
   const domains = new Set(selection.domains);
   const roles = new Set(selection.roles);
   return blocks
     .filter((block) => domains.has(block.domain) && roles.has(block.role))
-    .map((block) => ({ role: block.role, content: block.content }));
+    .map(({ role, content, messageId }) => ({
+      role,
+      content,
+      ...(messageId ? { messageId } : {}),
+    }));
 }
 
 /**
@@ -47,55 +49,49 @@ export function selectCorpusMessages(
  */
 export function selectEvidenceDialogueMessages(
   blocks: readonly CorpusBlock[],
-): Array<{ role: CorpusRole; content: unknown }> {
+): Array<Pick<CorpusBlock, 'role' | 'content' | 'messageId'>> {
   return selectCorpusMessages(blocks, {
     domains: ['evidence'],
     roles: ['user', 'assistant'],
   });
 }
 
-/** 最近摘要按候选人和账号召回，只有同一聊天的结束时间可用于裁剪。 */
-export function getSessionSummaryEnd(
-  sessionId: string,
-  summary?: { sessionId: string; endTime: string } | null,
-): string | undefined {
-  return summary && summary.sessionId === sessionId ? summary.endTime : undefined;
+/** 按原序取尾部连续的候选人消息；证据对话视图只按对话角色分界。 */
+export function selectTrailingUserMessages<T>(messages: readonly T[], end = messages.length): T[] {
+  let start = end;
+  while (start > 0) {
+    const message = messages[start - 1];
+    if (!message || typeof message !== 'object' || !('role' in message) || message.role !== 'user')
+      break;
+    start--;
+  }
+  return messages.slice(start, end);
 }
 
-/** 按上次会话的结束时间裁剪滚动窗口，生成消息、证据与回复修复共用同一边界。 */
-export function selectCurrentSessionMessages<T extends { role: string; content: unknown }>(
+/**
+ * 保留最近的连续咨询段。缺时间戳的消息保留原顺序，不打断两条有效时间的比较。
+ */
+export function sliceLatestEpisode<T>(
   messages: readonly T[],
-  previousSessionEnd?: string,
-): readonly T[] {
-  const end = Date.parse(previousSessionEnd ?? '');
-  if (!Number.isFinite(end)) return messages;
-
-  let lastStamped = -1;
-  let afterEnd = false;
-  const current = messages.filter((message, index) => {
-    const at = parseTimeContextAt(extractMessageText(message.content));
-    if (at !== null) {
-      lastStamped = index;
-      afterEnd = at > end;
-    }
-    return afterEnd;
-  });
-  if (lastStamped < 0) return messages;
-  if (current.length > 0) return current;
-  // 旧窗口有时间戳、回调末尾暂未打标时，保留仍待回复的本轮输入。
-  const tail = messages.slice(lastStamped + 1);
-  return tail.slice(tail.map((message) => message.role).lastIndexOf('assistant') + 1);
+  gapMs: number,
+  getTimestamp: (message: T) => number | null,
+): T[] {
+  let next: number | null = null;
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const at = getTimestamp(messages[index]);
+    if (at == null || !Number.isFinite(at)) continue;
+    if (next !== null && next - at >= gapMs) return messages.slice(index + 1);
+    next = at;
+  }
+  return messages.slice();
 }
 
-export function resolveCurrentSessionDialogue<T extends { role: string; content: unknown }>(
-  messages: readonly T[],
-  previousSessionEnd?: string,
-): { dialogue: readonly T[]; hasPriorCandidateTurn: boolean } {
-  const dialogue = selectCurrentSessionMessages(messages, previousSessionEnd);
-
+export function hasPriorCandidateTurn(
+  dialogue: readonly { role: string; content: unknown }[],
+): boolean {
   // 末尾连发都属本轮；只有经理已回应过本次会话的候选人发言，才展示历史意向。
   const reply = dialogue.map((message) => message.role).lastIndexOf('assistant');
-  const hasPriorCandidateTurn =
+  return (
     reply > 0 &&
     dialogue
       .slice(0, reply)
@@ -105,8 +101,8 @@ export function resolveCurrentSessionDialogue<T extends { role: string; content:
           stripFriendVerifyGreeting(
             stripMessageDecorations(extractMessageText(message.content)),
           ).trim().length > 0,
-      );
-  return { dialogue, hasPriorCandidateTurn };
+      )
+  );
 }
 
 function classifyMessageRole(role: unknown): { domain: CorpusDomain; role: CorpusRole } {

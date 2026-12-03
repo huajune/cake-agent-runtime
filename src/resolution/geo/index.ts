@@ -40,6 +40,9 @@ export {
   mentionsPlaceNameStandalone,
 } from './whitelist-scanner';
 export { scanGeoSignalsFromText } from './geo-text-scan';
+export { resolveContactRegionHints } from './contact-region-hint';
+export { normalizeProvinceName, PROVINCE_NAMES_BY_CODE } from './province.data';
+export { getAttestedCandidateCity } from './city-adjudicator';
 export { maskCityPrefixedBusinessNames } from './city-prefixed-business-names';
 export { pruneGeoPreferencesForCity } from './preference-prune';
 export { hasGenericAmbiguousSuffix, GENERIC_AMBIGUOUS_SUFFIXES } from './ambiguous-place.policy';

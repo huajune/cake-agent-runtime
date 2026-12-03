@@ -1,8 +1,9 @@
+import { selectTrailingUserMessages } from '@resolution/signal/corpus';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ModelMessage } from 'ai';
 import { SpongeService } from '@sponge/sponge.service';
 import type { PostProcessingStatus, PostProcessingStepStatus } from '@shared-types/tracking.types';
-import type { CityAttestation } from '@shared-types/turn.types';
+import type { CityAttestation, TurnJobsSnapshot } from '@shared-types/turn.types';
 import { resolveBrands } from '@resolution/brand/brand-matcher';
 import { filterNicknameBrandIntents } from '@resolution/brand/intent-producer';
 import type { BrandResolution } from '@resolution/brand/brand-resolution.types';
@@ -12,7 +13,7 @@ import { ConsolidationSchedulerService } from './long-term/consolidation-schedul
 import { SessionStateService } from './short-term/session-state.service';
 import { SessionWorkbenchService } from './short-term/workbench.service';
 import { MessageWindowService } from './short-term/message-window.service';
-import { stripQuotedBlocks, stripTimeContext } from '@resolution/signal/markers';
+import { extractCandidateTexts } from '@resolution/signal/self-report';
 import type { MemoryRecallContext } from './recall.types';
 import type { ShortTermMessage } from './short-term/short-term.types';
 import type { WeworkSessionState } from './short-term/short-term.types';
@@ -35,7 +36,7 @@ export interface MemoryLifecycleTurnContext {
   /** 本轮工具查到的候选池；回合结束时统一写入会话记忆。 */
   candidatePool?: RecommendedJobSummary[] | null;
   /** 本轮 duliday_job_list 查询签名；回合结束时写入会话记忆，供下一轮重复查询检测。 */
-  jobListQuerySignature?: string | null;
+  lastJobListQuery?: TurnJobsSnapshot['lastQuery'] | null;
   /** 候选人微信昵称；facts.brand 首次初始化（seed，§9.4）用。 */
   contactName?: string;
   /** 本轮图片描述的品牌解析结果（save_image_description execute 内同步产出，§10.2）。 */
@@ -128,7 +129,11 @@ export class MemoryLifecycleService {
     const [rawShortTermMessages, sessionState, stageState, profile, longTermPreferences] =
       await Promise.all([
         includeShortTerm
-          ? this.loadShortTermMessages(sessionId, options?.shortTermEndTimeInclusive)
+          ? this.loadShortTermMessages(
+              sessionId,
+              options?.shortTermEndTimeInclusive,
+              currentUserMessage,
+            )
           : Promise.resolve([]),
         this.session.getSessionState(corpId, userId, sessionId),
         this.workbench.getStage(corpId, userId, sessionId),
@@ -140,6 +145,7 @@ export class MemoryLifecycleService {
       rawShortTermMessages,
       includeShortTerm ? currentUserMessage : undefined,
       sessionId,
+      options?.shortTermEndTimeInclusive,
     );
 
     const turnHints = options?.turnHints ?? null;
@@ -149,20 +155,6 @@ export class MemoryLifecycleService {
     }
 
     const hasOwnSessionMemory = this.hasStructuredSessionMemoryState(sessionState);
-    const lastProcessedAt = Date.parse(sessionState?.lastProcessedCandidateMessageAt ?? '');
-    const isReturningFirstTurn =
-      !Number.isFinite(lastProcessedAt) ||
-      Date.now() - lastProcessedAt >= this.configuredConsolidationGapMs();
-    const recentSessionSummary =
-      botUserId && isReturningFirstTurn
-        ? ((await this.longTerm.getSessionSummaries(corpId, userId, botUserId))
-            ?.filter(
-              (entry) =>
-                entry.sessionId && entry.endTime && Number.isFinite(Date.parse(entry.endTime)),
-            )
-            .sort((a, b) => Date.parse(a.endTime!) - Date.parse(b.endTime!))
-            .at(-1) ?? null)
-        : null;
     const snapshot: MemoryRecallContext = {
       shortTerm: {
         messageWindow: shortTermMessages,
@@ -173,26 +165,21 @@ export class MemoryLifecycleService {
       turnHints,
       longTerm: {
         semantic: { profile, jobIntent: longTermPreferences },
-        ...(recentSessionSummary ? { recentSessionSummary } : {}),
       },
     };
 
     return snapshot;
   }
 
-  private configuredConsolidationGapMs(): number {
-    // 与闲置 episode 判据同源，由 scheduler 暴露配置，避免另立固定天数。
-    return this.consolidationScheduler.idleGapMs;
-  }
-
   private loadShortTermMessages(
     sessionId: string,
     endTimeInclusive?: number,
+    currentUserMessage?: string,
   ): Promise<ShortTermMessage[]> {
     if (endTimeInclusive === undefined) {
       return this.shortTerm.getMessages(sessionId);
     }
-    return this.shortTerm.getMessages(sessionId, { endTimeInclusive });
+    return this.shortTerm.getMessages(sessionId, { endTimeInclusive, currentUserMessage });
   }
 
   /**
@@ -205,6 +192,7 @@ export class MemoryLifecycleService {
     messages: ShortTermMessage[],
     fallbackUserMessage: string | undefined,
     sessionId: string,
+    timestamp?: number,
   ): ShortTermMessage[] {
     if (messages.length > 0) return messages;
     const trimmed = fallbackUserMessage?.trim();
@@ -213,7 +201,9 @@ export class MemoryLifecycleService {
     this.logger.warn(
       `短期记忆为空，使用 fallback 消息兜底: sessionId=${sessionId}, len=${trimmed.length}`,
     );
-    return [{ role: 'user', content: trimmed }];
+    return [
+      { role: 'user', content: trimmed, ...(Number.isFinite(timestamp) ? { timestamp } : {}) },
+    ];
   }
 
   async onTurnEnd(ctx: MemoryLifecycleTurnContext, assistantText?: string): Promise<void> {
@@ -375,10 +365,11 @@ export class MemoryLifecycleService {
       steps.push(this.buildSkippedStep('save_candidate_pool', '本轮没有 candidatePool 需要写入'));
     }
 
-    if (ctx.jobListQuerySignature) {
+    const query = ctx.lastJobListQuery;
+    if (query) {
       const querySignatureResult = await this.runMeasuredStep('save_job_list_query', async () => {
         await this.session.saveLastJobListQuery(ctx.corpId, ctx.userId, ctx.sessionId, {
-          signature: ctx.jobListQuerySignature as string,
+          ...query,
           turnId: ctx.logicalTurnId ?? ctx.messageId ?? null,
           updatedAtMs: Date.now(),
         });
@@ -471,6 +462,7 @@ export class MemoryLifecycleService {
         flatMessages,
         ctx.turnHints,
         ctx.laborFormIntent,
+        ctx.contactName,
       );
     });
     // LLM 提取降级（fallback 空值）若被吞掉、step 仍标 success，提取实际成功率
@@ -519,7 +511,9 @@ export class MemoryLifecycleService {
       brandData = [];
     }
 
-    const userTexts = this.collectTrailingUserTexts(ctx.normalizedMessages);
+    const userTexts = extractCandidateTexts(selectTrailingUserMessages(ctx.normalizedMessages), {
+      includeVisualSelfReports: false,
+    });
     const fallbackResolutions = options.llmDegraded
       ? userTexts.flatMap((text) => resolveBrands(text, 'user_text', brandData, ctx.contactName))
       : [];
@@ -542,19 +536,6 @@ export class MemoryLifecycleService {
   }
 
   /** 末尾连续 user 块的纯文本（剥引用块 + 时间后缀），供品牌规则轨解析。 */
-  private collectTrailingUserTexts(messages: ModelMessage[]): string[] {
-    const texts: string[] = [];
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const message = messages[i];
-      if (message.role !== 'user') break;
-      const text = stripQuotedBlocks(
-        stripTimeContext(this.extractTextFromContent(message.content)),
-      ).trim();
-      if (text) texts.unshift(text);
-    }
-    return texts;
-  }
-
   private createTimedTask<T>(name: string, task: () => Promise<T>): TimedTask<T> {
     const timings = {
       startedAt: Date.now(),

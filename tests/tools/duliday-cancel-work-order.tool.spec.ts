@@ -10,7 +10,7 @@ describe('buildCancelWorkOrderTool', () => {
     getWorkOrderById: jest.fn(),
   };
   const opsEventsRecorder = { recordEvent: jest.fn() };
-  const longTermService = { clearActiveBooking: jest.fn(), getActiveBookings: jest.fn() };
+  const longTermService = { clearActiveBooking: jest.fn(), tryGetActiveBookings: jest.fn() };
   const privateChatNotifier = { notifyInterviewCancellation: jest.fn() };
 
   const mockContext: ToolBuildContext = createToolContext({
@@ -51,7 +51,7 @@ describe('buildCancelWorkOrderTool', () => {
     });
     opsEventsRecorder.recordEvent.mockResolvedValue(true);
     longTermService.clearActiveBooking.mockResolvedValue(undefined);
-    longTermService.getActiveBookings.mockResolvedValue([
+    longTermService.tryGetActiveBookings.mockResolvedValue([
       { work_order_id: 123, linked_at: '2026-07-01T00:00:00Z' },
     ]);
     privateChatNotifier.notifyInterviewCancellation.mockResolvedValue(true);
@@ -122,6 +122,15 @@ describe('buildCancelWorkOrderTool', () => {
         { bookingSnapshot: bookingSnapshot as never },
       )(ctx);
 
+    it.each([true, false])('仅当轮已核验本人真实工单可自助取消 %s', async (ownedByCandidate) => {
+      const ctx = mergeToolContext(mockContext, { ledger: {}, archive: { bookingWorkOrders: [] } });
+      longTermService.tryGetActiveBookings.mockResolvedValue([{ work_order_id: 464227, job_id: 529005 }]);
+      ctx.ledger.recordConfirmedBooking({ jobId: 529005, workOrderId: 464227, ownedByCandidate });
+      const result = await exec(buildWithSnapshot(ctx), { workOrderId: 464227, cancelReasonId: 12010 });
+      expect(spongeService.cancelWorkOrder).toHaveBeenCalledTimes(ownedByCandidate ? 1 : 0);
+      expect(result).toMatchObject({success: ownedByCandidate});
+    });
+
     it('快照里通过本人校验的带外工单视同自有：放行取消、事件带 source=oob、失效快照缓存', async () => {
       bookingSnapshot.invalidate.mockClear();
       const ctx = mergeToolContext(mockContext, {
@@ -181,7 +190,9 @@ describe('buildCancelWorkOrderTool', () => {
     });
 
     it('rejects a workOrderId outside the active_booking set (记忆残留/臆造工单)', async () => {
-      const tool = buildTool();
+      const tool = buildTool(mergeToolContext(mockContext, {
+        archive: { recentPostInterviewEntries: [{ workOrderId: 999, jobId: 71 }] },
+      }));
       const result = await exec(tool, { workOrderId: 999, cancelReasonId: 12010 });
 
       expect(result).toMatchObject({
@@ -220,12 +231,24 @@ describe('buildCancelWorkOrderTool', () => {
       expect(spongeService.getWorkOrderById).not.toHaveBeenCalled();
     });
 
-    it('degrades to allow when active_booking read fails (本地存储故障不阻断)', async () => {
-      longTermService.getActiveBookings.mockRejectedValue(new Error('supabase down'));
-      const tool = buildTool();
-      const result = await exec(tool, { workOrderId: 123, cancelReasonId: 12010 });
-
-      expect(result).toMatchObject({ success: true, workOrderId: 123 });
+    it.each([
+      { owned: true, allowed: true },
+      { owned: false, allowed: false },
+      { owned: undefined, allowed: false },
+    ])('指针不可用时只有已验名的本人单可取消：$owned', async ({ owned, allowed }) => {
+      longTermService.tryGetActiveBookings.mockResolvedValue(null);
+      const context = mergeToolContext(mockContext, {
+        archive: { bookingWorkOrders: owned === undefined ? [] : [
+          { workOrderId: 123, jobId: 71, source: 'out_of_band', ownedByCandidate: owned },
+        ] },
+      });
+      const result = await exec(buildTool(context), { workOrderId: 123, cancelReasonId: 12010 });
+      expect(spongeService.cancelWorkOrder).toHaveBeenCalledTimes(allowed ? 1 : 0);
+      if (allowed) expect(result.success).toBe(true);
+      else {
+        expect(result.errorType).toBe(TOOL_ERROR_TYPES.CANCEL_WORK_ORDER_NOT_OWNED);
+        expect(result._replyInstruction).toContain('request_handoff');
+      }
     });
   });
 
@@ -451,9 +474,9 @@ describe('buildCancelWorkOrderTool', () => {
 
   describe('失败回执自带转人工（PRD R5.1：删「说衔接语 + 调 request_handoff」互斥指令）', () => {
     const contextWithFocus = mergeToolContext(mockContext, {
+      ledger: { jobs: { currentFocusJob: { jobId: 528546 } as never } },
       archive: {
         currentStage: 'interview_booked',
-        currentFocusJob: { jobId: 528546 } as never,
         activeBookingJobIds: [528546],
       },
       turnInput: {
@@ -498,7 +521,7 @@ describe('buildCancelWorkOrderTool', () => {
           origin: 'tool_failure',
           reasonCode: 'modify_appointment',
           workOrderId: 123,
-          jobId: 528546,
+          jobId: null,
           stage: 'interview_booked',
           botImId: 'bot-im-1',
           recordHandoff: true,

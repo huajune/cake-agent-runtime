@@ -8,14 +8,14 @@
 
 | 作用域              | 当前内容                          | 生命周期 / 边界   | 存储                              |
 | ------------------- | --------------------------------- | ----------------- | --------------------------------- |
-| short-term 消息窗口 | 原始对话窗口                      | **滚动 7 天**     | 锚点 = 本批之前候选人最后一次开口 |
+| short-term 消息窗口 | 原始对话窗口                      | **滚动 7 天**     | 以当前咨询段末条消息为锚 |
 | short-term 会话状态 | facts、工作台、阶段指针           | **7 天**          | Redis                             |
 | 咨询段（episode）   | 本次连续咨询的消息切片            | **闲置 7 天**划界 | 无独立存储层                      |
 | long-term 关系档    | semantic 档案/意向、episodic 摘要 | 持久              | Supabase + Redis 缓存             |
 
 三个对外口径固定为 **7d / 7d / 7d**：消息回看窗口滚动 7 天、会话状态 TTL 7 天、闲置沉淀间隙 7 天。沉淀间隙（`MEMORY_SETTLEMENT_GAP_DAYS`）不得配成小于 sessionTtl：否则会话存活期间即发生沉淀，会话会读回自己刚沉淀的长期记忆。`factsv2:` 的实际 TTL 额外加 12 小时，只是保证 delayed job 先读取再过期的安全余量，不构成新的业务生命周期。
 
-**短期不等于单次咨询。** 代码里的 session 是 `chatId`，即候选人 × bot 的关系，可跨多次咨询长期存在；业务里的 session 是连续咨询段，由闲置 7 天计算得到。消息窗口按上次开口滚动回看 7 天，回访时捡回上一段咨询尾部，便于重建上下文。episode 只是裁剪与沉淀的计算边界，没有自己的 Redis key、表或目录。
+一个 `chatId` 表示同一候选人与 bot 的长期关系。相邻消息间隔满 7 天时，新消息开始一段咨询。窗口、事实抽取与沉淀共用这个断层判据，历史摘要由 `recall_history` 按需读取。
 
 ## 当前目录
 
@@ -96,7 +96,6 @@ interface MemoryRecallContext {
   turnHints: TurnHints | null;
   longTerm: {
     semantic: SemanticMemory;
-    recentSessionSummary?: SummaryEntry | null;
   };
   _warnings?: string[];
 }
@@ -105,7 +104,7 @@ interface MemoryRecallContext {
 - `shortTerm.sessionState` 是 `factsv2:` hash 的结构化投影。
 - `shortTerm.stage` 是会话状态部件；因为仍使用独立 `stage:` key，所以并列注入。
 - `turnHints` 只在当前轮生效，必须经过回合末验证与置信度合并后才能成为持久事实。
-- 回访首轮注入最近一段有效摘要（最多 300 码点）；更早摘要显式调用 `recall_history`，不每轮注入完整数组。
+- 历史咨询摘要由 `recall_history` 按需读取。
 
 Prompt 内的 `[会话记忆]`、`[用户档案]`、`[本轮解析线索]` 等标签是模型可见契约，代码字段重排不改变这些文本。
 
@@ -113,9 +112,9 @@ Prompt 内的 `[会话记忆]`、`[用户档案]`、`[本轮解析线索]` 等�
 
 ### 消息窗口
 
-`MessageWindowService` 从 `chat_messages` 读取最近 N 条（硬上限 300），在内存套滚动 7 天窗口（锚点 = 本批之前候选人最后一次开口），再按本批上界与字符数裁剪。窗口比会话状态存活更久是设计意图：状态过期后，回访仍可利用原文重建上下文。
+缓存和数据库均提供最近 N 条消息（最多 300 条）。`MessageWindowService` 先应用本批截止时间，再取最新连续咨询段，以段内末条消息为锚保留最近 7 天，最后按字符预算裁剪。对话生成、守卫、回复修复和主动复聊读取同一窗口。
 
-「滚动 7 天」是**相对锚点**而非相对当前时间，实际跨度可能远大于 7 天：连续未获回复的候选人消息（skip_reply、守卫静默、投递失败都不落 assistant 行）会并进同一批，把锚点一路往前推；首次咨询找不到更早的开口时整段不裁。真正的物理封顶是 300 条 + 字符预算。
+闲置满 7 天后收到新消息，回访首轮从这条消息开始。只有主动复聊、尚未收到新消息时，时间锚仍是已有消息，当前咨询段可继续读取。
 
 ### 会话状态与工作台
 
@@ -257,7 +256,7 @@ Redis hash 没有字段级 TTL，因此 `factsv2:` 内的 facts 与 workbench �
 3. 独立 `stage:` 阶段指针；
 4. 当前候选人 × bot 的长期 profile 与 job intent。
 
-回访首轮（会话缺失或距上轮已满沉淀间隙）自动读取最近一段有效摘要，正文最多 300 个码点；连续轮次不重复注入，更早历史由 `recall_history` 按需读取。
+历史咨询摘要由 `recall_history` 在需要时查询。
 
 返回两层召回契约后，`PreparationService` 才可调用
 `SnapshotEnrichmentService` 补齐当轮快照的缺失线索；这是 generator 备料步骤，

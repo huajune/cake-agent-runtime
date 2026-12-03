@@ -56,8 +56,7 @@ describe('ReplyRepairAgent', () => {
         invitedGroupLines: ['- 上海餐饮兼职群（上海/餐饮，邀请于 2026-07-09）'],
         groupInventory: {
           city: '上海',
-          hasAnyGroup: true,
-          lines: ['- 餐饮：1 个群（均有空位）'],
+          industries: [{ industry: '餐饮', groupCount: 1, availableCount: 1 }],
         },
       },
     });
@@ -92,6 +91,30 @@ describe('ReplyRepairAgent', () => {
       { role: 'assistant', content: '可以，我帮你看看' },
     ]);
     expect(call.system).not.toContain('## 近期对话');
+  });
+
+  it.each([
+    { city: '杭州', industries: [] },
+    { city: '杭州', industries: [{ industry: '餐饮', groupCount: 2, availableCount: 0 }] },
+  ])('全城没有可用群时，修复提示只说明暂无可用群（%j）', async (groupInventory) => {
+    await service.repair({
+      originalReply: '我拉你进群',
+      violations: [],
+      ruleIds: [],
+      toolCalls: [],
+      repairContext: {
+        recentMessages: [],
+        factLines: [],
+        profileLines: [],
+        longTermPreferenceLines: [],
+        jobLines: [],
+        invitedGroupLines: [],
+        groupInventory,
+      },
+    });
+    const prompt = llm.generate.mock.calls[0][0].system;
+    expect(prompt).toContain('## 可用群库（杭州）\n- 该城市暂无可用兼职群');
+    expect(prompt).not.toContain('餐饮：');
   });
 
   it('strips markdown fences from model output', async () => {
@@ -137,6 +160,23 @@ describe('ReplyRepairAgent', () => {
     const prompt = llm.generate.mock.calls[0][0];
     expect(prompt.system).toContain('预约已经存在');
     expect(prompt.system).toContain('9月25日（周五）14:00');
+    expect(JSON.stringify(prompt)).not.toContain('468104');
+  });
+
+  it('跨账号同手机号的回执仅给修复模型核实归属的事实', async () => {
+    await service.repair({
+      userMessage: '报上了吗', originalReply: '约好了',
+      violations: [{ type: 'booking_receipt_mismatch', evidence: '归属待查', suggestion: '人工核实' }],
+      feedbackToGenerator: '核实归属', ruleIds: ['booking_receipt_mismatch'],
+      toolCalls: [{ toolName: 'duliday_interview_booking', args: {}, result: {
+        success: false, errorType: 'booking.already_booked', crossAccount: true,
+        _existingInterviewTimeHuman: '周五14:20', existingWorkOrderId: 468104,
+      } }],
+    });
+    const prompt = llm.generate.mock.calls[0][0];
+    expect(prompt.system).toContain('工单归属和面试安排待人工核实');
+    expect(prompt.system).not.toContain('预约已经存在');
+    expect(JSON.stringify(prompt)).not.toContain('周五14:20');
     expect(JSON.stringify(prompt)).not.toContain('468104');
   });
 

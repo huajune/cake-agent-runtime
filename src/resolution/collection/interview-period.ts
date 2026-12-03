@@ -46,14 +46,19 @@ export function flexibleWindowCoversPeriod(
  * 优先按结构化 `requestedPeriod` 做纯小时区间校验；仅在旧草稿或调用方未传结构化半天时，
  * 回退到最小半天词比对。
  */
-export function selectedInterviewPeriodConflicts(
-  time?: string,
-  current?: string,
-  saved?: string,
-  _messages: readonly unknown[] = [],
-  slot?: LiveBookableInterviewSlot,
-  explicitPeriod?: InterviewPeriod,
-): boolean {
+export function selectedInterviewPeriodConflicts({
+  time,
+  current,
+  saved,
+  slot,
+  explicitPeriod,
+}: {
+  time?: string;
+  current?: string;
+  saved?: string;
+  slot?: LiveBookableInterviewSlot;
+  explicitPeriod?: InterviewPeriod;
+}): boolean {
   const hour = time?.match(/\s(\d{2}):\d{2}/u)?.[1];
   if (!hour) return false;
   const period =

@@ -1,4 +1,8 @@
+import { readEpisodeWindow } from '../../../helpers/episode-window.fixture';
 import { OutputGuardrailService } from '@agent/guardrail/output/output-guardrail.service';
+import { createTurnLedger } from '@agent/generator/preparation/turn-ledger';
+import { buildBrandQueryPlan } from '@tools/job-list/brand-query.util';
+import { buildJobListQuerySignature } from '@tools/shared/job-list-query-signature';
 import { HardRulesService } from '@agent/guardrail/output/rules/hard-rules.service';
 import { AlertNotifierService } from '@notification/services/alert-notifier.service';
 import { Test, type TestingModule } from '@nestjs/testing';
@@ -46,6 +50,115 @@ describe('OutputGuardrailService', () => {
       systemConfig as never,
       ruleGuard as never,
       shortTerm as never,
+    );
+  });
+
+  it('新会话不能使用上段的薪资、社保提问和助手重复文本', async () => {
+    useActualRules();
+    shortTerm.getMessages.mockResolvedValue(
+      await readEpisodeWindow([
+        { role: 'user', content: '有社保吗？\n[消息发送时间：2026-09-01 09:59]' },
+        { role: 'assistant', content: '时薪25元/时\n[消息发送时间：2026-09-01 10:00]' },
+        { role: 'user', content: '看看岗位\n[消息发送时间：2026-09-20 09:00]' },
+      ]),
+    );
+    const decision = await service.check({
+      chatId: 'chat',
+      userId: 'user',
+      userMessage: '看看岗位',
+      toolCalls: [],
+      reply: '时薪25元/时，岗位提供公积金。',
+    });
+    expect(decision.ruleIds).toEqual(
+      expect.arrayContaining(['job_fact_without_provenance', 'proactive_insurance_policy_mention']),
+    );
+    expect(ruleGuard.check.mock.calls[0][0]).toMatchObject({
+      priorAssistantTexts: [],
+      humanRecruiterTexts: [],
+      recentUserTexts: [expect.stringContaining('看看岗位')],
+    });
+  });
+
+  it('回访回调尚未写入且下一批已入库时，守卫仍只采信本批可见消息', async () => {
+    const cutoff = Date.parse('2026-11-20T09:00:00+08:00');
+    useActualRules();
+    shortTerm.getMessages.mockImplementation((_chatId, options) =>
+      readEpisodeWindow(
+        [
+          { role: 'assistant', content: '时薪25元/时', timestamp: cutoff - 19 * 86_400_000 },
+          { role: 'user', content: '有社保吗', timestamp: cutoff + 1000 },
+        ],
+        options,
+      ),
+    );
+    const decision = await service.check({
+      chatId: 'chat',
+      userId: 'user',
+      userMessage: '你好',
+      shortTermEndTimeInclusive: cutoff,
+      toolCalls: [],
+      reply: '时薪25元/时，岗位提供公积金。',
+    });
+    expect(decision.ruleIds).toEqual(
+      expect.arrayContaining(['job_fact_without_provenance', 'proactive_insurance_policy_mention']),
+    );
+    expect(ruleGuard.check.mock.calls[0][0]).toMatchObject({
+      priorAssistantTexts: [],
+      recentUserTexts: [],
+    });
+  });
+
+  it('先前展示过其他品牌，仍可复述最近一次同品牌零结果', async () => {
+    useActualRules();
+    const catalog = [{ id: 42, name: '麦当劳', aliases: ['金拱门'] }];
+    const plan = buildBrandQueryPlan({ brandAliasList: ['金拱门'], brandIdList: [], catalog });
+    const signature = buildJobListQuerySignature({
+      cityNameList: [],
+      regionNameList: [],
+      projectNameList: [],
+      projectIdList: [],
+      storeNameList: [],
+      jobCategoryList: [],
+      jobIdList: [],
+      salaryPeriodNameList: [],
+      brandAliasList: plan.queryBrandAliasList,
+      brandIdList: plan.queryBrandIdList,
+      brandFilterMode: 'enforce',
+    });
+    expect(JSON.parse(signature)).toMatchObject({ brandAlias: [], brandId: [42] });
+    const guard = new OutputGuardrailService(
+      systemConfig as never,
+      ruleGuard as never,
+      shortTerm as never,
+      undefined,
+      {
+        getSessionState: jest.fn().mockResolvedValue({
+          presentedJobs: [{ jobId: 1, brandName: '品牌A' }],
+          lastJobListQuery: {
+            signature,
+            turnId: 'other',
+            resultCount: 0,
+          },
+        }),
+      } as never,
+    );
+    const input = {
+      chatId: 'chat',
+      corpId: 'c',
+      userId: 'u',
+      sessionId: 'chat',
+      toolCalls: [],
+      turnLedger: createTurnLedger({ brandCatalog: catalog }),
+      reply: '没查到麦当劳门店。',
+    };
+    const decision = await guard.check(input);
+    expect(decision.ruleIds).not.toContain('job_query_claim_without_query');
+    expect(ruleGuard.check.mock.calls[0][0].sessionJobs).toHaveLength(1);
+    expect((await guard.check({ ...input, reply: '没查到品牌A门店。' })).ruleIds).toContain(
+      'job_query_claim_without_query',
+    );
+    expect((await guard.check({ ...input, turnLedger: createTurnLedger() })).ruleIds).toContain(
+      'job_query_claim_without_query',
     );
   });
 
@@ -332,7 +445,6 @@ describe('OutputGuardrailService', () => {
             job_id: 100,
             interview_time: '2026-09-25 14:00:00',
           }),
-          expect.objectContaining({ work_order_id: 2, job_id: 200, interview_time: null }),
         ],
       }),
     );
@@ -355,6 +467,47 @@ describe('OutputGuardrailService', () => {
       }),
     );
   });
+
+  it.each([
+    { pointerId: 82, ownedByCandidate: false, blocked: true },
+    { pointerId: 83, ownedByCandidate: false, blocked: false },
+    { pointerId: null, ownedByCandidate: undefined, blocked: true },
+    { pointerId: 82, ownedByCandidate: undefined, blocked: false },
+  ])(
+    '完成态守卫核对工单归属 $ownedByCandidate 后使用同岗指针 $pointerId',
+    async ({ pointerId, ownedByCandidate, blocked }) => {
+      useActualRules();
+      const guard = new OutputGuardrailService(
+        systemConfig as never,
+        ruleGuard as never,
+        shortTerm as never,
+        {
+          tryGetActiveBookings: jest
+            .fn()
+            .mockResolvedValue(
+              pointerId == null
+                ? []
+                : [{ work_order_id: pointerId, job_id: 100, linked_at: new Date().toISOString() }],
+            ),
+        } as never,
+        undefined,
+        {
+          peekForCandidate: jest.fn().mockResolvedValue({
+            entries: [{ workOrderId: 82, jobId: 100, ownedByCandidate }],
+            fetchedAt: Date.now(),
+          }),
+        } as never,
+      );
+      const decision = await guard.check({
+        reply: '已经帮你约好了。',
+        toolCalls: [],
+        corpId: 'corp-1',
+        userId: 'user-1',
+        memorySnapshot: { currentFocusJob: { jobId: 100 } } as never,
+      });
+      expect(decision.blockedRuleIds).toEqual(blocked ? ['booking_done_claim_no_work_order'] : []);
+    },
+  );
 
   it('带 sessionId 时读会话记忆岗位摘要并压成 sessionJobFactTexts 传给规则层', async () => {
     const sessionFacts = {

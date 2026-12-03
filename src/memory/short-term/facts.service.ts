@@ -1,3 +1,4 @@
+import { selectTrailingUserMessages, sliceLatestEpisode } from '@resolution/signal/corpus';
 import {
   admitPreferenceEvidence,
   formatPreferenceEvidenceIssue,
@@ -65,7 +66,11 @@ import type { BrandResolution } from '@resolution/brand/brand-resolution.types';
 import { produceValidatedBrandIntents } from '@resolution/brand/intent-producer';
 import { decideGeoPreferenceClear } from '@resolution/geo/preference-clear';
 import { normalizeCityName, pruneGeoPreferencesForCity } from '@resolution/geo';
-import { adjudicateCityClaims, cityClaimFromFact } from '@resolution/geo/city-adjudicator';
+import {
+  adjudicateCityClaims,
+  cityClaimFromFact,
+  type CityAdjudicationDecision,
+} from '@resolution/geo/city-adjudicator';
 import { decideLaborFormIntent, type LaborFormIntentDecision } from '@resolution/labor-form';
 import { parseTimeContextAt, stripTimeContext } from '@resolution/signal/markers';
 import { formatCurrentTime } from '@infra/utils/date.util';
@@ -400,18 +405,30 @@ export class SessionFactsService {
     userId: string,
     sessionId: string,
     preferences: SessionFacts['preferences'],
-  ): Promise<void> {
+  ): Promise<CityAdjudicationDecision | undefined> {
     const state = await this.getSessionState(corpId, userId, sessionId);
     const base = state.facts ?? (SessionFactsSchema.parse(FALLBACK_EXTRACTION) as SessionFacts);
+    const { city, ...otherPreferences } = preferences;
+    const decision =
+      isSessionFactValue(city) && typeof city.value === 'string'
+        ? adjudicateCityClaims(cityClaimFromFact(base.preferences.city), cityClaimFromFact(city))
+            .decision
+        : undefined;
+    if (
+      decision &&
+      decision !== 'adopt' &&
+      Object.values(otherPreferences).every((value) => value == null)
+    )
+      return decision;
+    const updated = this.mergePreferences(base.preferences, { ...otherPreferences, city: null });
+    if (city && (!decision || decision === 'adopt')) updated.city = city;
     const merged = SessionFactsSchema.parse({
       interview_info: base.interview_info,
-      preferences: this.pruneCrossCityGeoPreferences(
-        this.mergePreferences(base.preferences, preferences),
-        { corpId, userId, sessionId },
-      ),
+      preferences: this.pruneCrossCityGeoPreferences(updated, { corpId, userId, sessionId }),
       brand: base.brand,
     }) as SessionFacts;
     await this.patchSessionState(corpId, userId, sessionId, { facts: merged });
+    return decision;
   }
 
   /**
@@ -519,24 +536,10 @@ export class SessionFactsService {
     const normalized = normalizeCityName(attestation.city);
     if (!normalized) return 'skipped_invalid';
 
-    const state = await this.getSessionState(corpId, userId, sessionId);
-    const previous = state.facts?.preferences.city ?? null;
     const confidence =
       attestation.source === 'geocode_unique' && attestation.nationwideSearch === true
         ? 'medium'
         : 'high';
-    const incoming = cityClaimFromFact({
-      value: normalized,
-      confidence,
-      source: 'system',
-      evidence: attestation.evidence,
-      extractedAt: new Date().toISOString(),
-    });
-    const adjudication = adjudicateCityClaims(cityClaimFromFact(previous), incoming);
-    if (adjudication.decision === 'reject_invalid') return 'skipped_invalid';
-    if (adjudication.decision === 'same_value') return 'skipped_same_city';
-    if (adjudication.decision !== 'adopt') return 'skipped_city_conflict';
-
     const preferences = (
       SessionFactsSchema.parse({
         ...FALLBACK_EXTRACTION,
@@ -551,8 +554,10 @@ export class SessionFactsService {
         },
       }) as SessionFacts
     ).preferences;
-    await this.savePreferences(corpId, userId, sessionId, preferences);
-    return 'written';
+    const decision = await this.savePreferences(corpId, userId, sessionId, preferences);
+    if (decision === 'reject_invalid') return 'skipped_invalid';
+    if (decision === 'same_value') return 'skipped_same_city';
+    return decision === 'adopt' ? 'written' : 'skipped_city_conflict';
   }
 
   private deriveReengagementState(
@@ -721,39 +726,48 @@ export class SessionFactsService {
     corpId: string,
     userId: string,
     sessionId: string,
-    messages: { role: string; content: string }[],
+    messages: { role: string; content: string; timestamp?: number }[],
     turnHints: TurnHints | null = null,
     preparedLaborFormIntent?: LaborFormIntentDecision,
+    contactName?: string,
   ): Promise<{ llmDegraded: boolean; brandIntents: BrandResolution[] }> {
     const dialogueMessages = messages.filter(
       (message) =>
         (message.role === 'user' || message.role === 'assistant') &&
         message.content.trim().length > 0,
     );
-    if (dialogueMessages.length === 0) return { llmDegraded: false, brandIntents: [] };
-
-    const scopedMessages = this.trimToCurrentSessionSegment(dialogueMessages);
+    const scopedMessages = sliceLatestEpisode(
+      dialogueMessages,
+      this.config.consolidationGapSeconds * 1000,
+      (message) => message.timestamp ?? parseTimeContextAt(message.content),
+    );
     const rendered = scopedMessages.map(
       (message) => `${message.role === 'user' ? '用户' : '助手'}: ${message.content}`,
     );
     const userMessages = scopedMessages
       .filter((message) => message.role === 'user')
       .map((message) => message.content);
-    const currentTurnUserTexts: string[] = [];
-    for (let index = scopedMessages.length - 1; index >= 0; index--) {
-      if (scopedMessages[index].role !== 'user') break;
-      currentTurnUserTexts.unshift(scopedMessages[index].content);
-    }
+    const currentTurnUserTexts = selectTrailingUserMessages(scopedMessages).map(
+      (message) => message.content,
+    );
     // 合并轮的连续用户消息同属本轮，与班次引文核验的范围保持一致。
-    const currentCount = Math.max(1, currentTurnUserTexts.length);
-    const currentMessage = rendered.slice(-currentCount).join('\n');
-    const history = rendered.slice(0, -currentCount);
-    const lastUserText = stripTimeContext(userMessages.at(-1) ?? '').trim();
+    const currentCount = currentTurnUserTexts.length;
+    if (
+      !currentCount &&
+      !turnHints?.claims.length &&
+      (!preparedLaborFormIntent || preparedLaborFormIntent.kind === 'ignore')
+    ) {
+      return { llmDegraded: false, brandIntents: [] };
+    }
+    const currentStart = rendered.length - currentCount;
+    const currentMessage = rendered.slice(currentStart).join('\n');
+    const history = rendered.slice(0, currentStart);
+    const lastUserText = stripTimeContext(currentTurnUserTexts.at(-1) ?? '').trim();
     const laborFormDecision = preparedLaborFormIntent ?? decideLaborFormIntent(lastUserText);
     const previousFacts = await this.getFacts(corpId, userId, sessionId);
 
     const brandData = await this.sponge.fetchBrandList();
-    const aliasHints = detectBrandAliasHints(userMessages, brandData);
+    const aliasHints = detectBrandAliasHints(userMessages, brandData, contactName);
     const extractionHistory = previousFacts
       ? history.slice(-this.config.sessionExtractionIncrementalMessages)
       : history;
@@ -942,16 +956,6 @@ export class SessionFactsService {
       preferences.location = this.preferenceTombstone('候选人明确表示地点不限');
     }
     this.applyLaborFormIntent(preferences, llmOutcome, laborFormDecision);
-
-    // city 的所有写方共用同一个裁决器。
-    const incomingCity = preferences.city;
-    if (isSessionFactValue(incomingCity) && typeof incomingCity.value === 'string') {
-      const adjudication = adjudicateCityClaims(
-        cityClaimFromFact(previousFacts?.preferences.city ?? null),
-        cityClaimFromFact(incomingCity),
-      );
-      if (adjudication.decision !== 'adopt') preferences.city = null;
-    }
 
     await this.savePreferences(corpId, userId, sessionId, preferences);
 
@@ -1203,32 +1207,6 @@ export class SessionFactsService {
         degraded: true,
       };
     }
-  }
-
-  /**
-   * 把对话裁剪到"当前会话段"：从最后一条消息往回扫，相邻消息时间差 ≥ consolidationGap
-   * 即视为旧会话边界并截断（与 ConsolidationService 的断层语义一致）。
-   *
-   * 时间戳从消息内容的 `[消息发送时间：…]` 后缀解析（短期记忆注入，见
-   * MessageParser.injectTimeContext）；无法解析的消息保守视为同一会话。
-   */
-  private trimToCurrentSessionSegment<T extends { content: string }>(messages: T[]): T[] {
-    const gapMs = this.config.consolidationGapSeconds * 1000;
-    let laterTs: number | null = null;
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const ts = this.parseMessageSentAt(messages[i].content);
-      if (ts === null) continue;
-      if (laterTs !== null && laterTs - ts >= gapMs) {
-        return messages.slice(i + 1);
-      }
-      laterTs = ts;
-    }
-    return messages;
-  }
-
-  /** 解析 `[消息发送时间：12:11 星期三]` 后缀（北京时间）为毫秒时间戳。 */
-  private parseMessageSentAt(content: string): number | null {
-    return parseTimeContextAt(content);
   }
 
   private serializeStateContent(content: Partial<WeworkSessionState>): Partial<WeworkSessionState> {

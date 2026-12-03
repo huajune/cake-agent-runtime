@@ -128,6 +128,27 @@ describe('CandidateProgressService', () => {
     ]);
     expect(await service.readGuardBookings('corp', 'person')).toHaveLength(1);
   });
+  it('合并守卫工单时排除快照明确为他人的指针，保留本人快照和同岗其他工单', async () => {
+    snapshot.peekForCandidate.mockResolvedValue({
+      entries: [
+        { workOrderId: 82, jobId: 100, ownedByCandidate: false },
+        { workOrderId: 83, jobId: 100, ownedByCandidate: true, interviewTime: '2026-12-04 09:30' },
+        { workOrderId: 84, jobId: 100 },
+        { workOrderId: 85, jobId: 100 },
+      ],
+      fetchedAt: Date.now(),
+    });
+    longTerm.tryGetActiveBookings.mockResolvedValue([
+      { work_order_id: 82, job_id: 100, linked_at: '2026-12-03' },
+      { work_order_id: 83, job_id: 100, linked_at: '2026-12-03' },
+      { work_order_id: 84, job_id: 100, linked_at: '2026-12-03' },
+    ]);
+
+    expect(await service.readGuardBookings('corp', 'person')).toEqual([
+      expect.objectContaining({ work_order_id: 83, interview_time: '2026-12-04 09:30:00' }),
+      { work_order_id: 84, job_id: 100, linked_at: '2026-12-03' },
+    ]);
+  });
   it('records disagreement using the same source batch while keeping the old result', async () => {
     sponge.fetchSignupWorkOrders.mockResolvedValue({
       candidateName: '虚构本人甲',

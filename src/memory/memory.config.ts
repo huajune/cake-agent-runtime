@@ -66,18 +66,8 @@ export class MemoryConfig {
   readonly consolidationGapSeconds: number;
 
   /**
-   * 滚动历史窗口（秒）：从「本批之前候选人最后一次开口」往前回看多久。
-   *
-   * 锚点不是当前时间：候选人隔半月回访时，按 now 回看 7 天必然为空、只剩长期记忆；
-   * 锚在上一次开口，回访能捡回上一段咨询的最后 7 天原文，连续咨询时两者等价。
-   * 与 `sessionTtl` 分离：会话状态（Redis facts）过期是正常的，原文仍要能追溯。
-   * 锚点在 MessageWindowService 内推导，调用方不传批次边界。
-   *
-   * ⚠️ 这不是「距今 7 天」的硬上界：锚点会随连续未获回复的候选人消息一起后滑
-   * （skip_reply / 守卫静默 / 投递失败都不落 assistant 行），首次咨询（找不到更早的
-   * 开口）则完全不裁。此时真正的封顶是 `sessionWindowMaxMessages`（300 条）与
-   * `sessionWindowMaxChars`（字符预算），窗口跨度可以远超 7 天。
-   *
+   * 当前连续咨询段的最大回看时长（秒），以段内最新消息的时间为锚。
+   * 该窗口同样适用于主动复聊，读取时间不会移动消息边界。
    * 默认 7 天（MEMORY_HISTORY_WINDOW_DAYS）。
    */
   readonly historyWindowSeconds: number;

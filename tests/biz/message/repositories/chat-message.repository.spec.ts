@@ -13,6 +13,7 @@ function makeQueryMock(result: { data?: unknown; error?: unknown; count?: number
     'delete',
     'eq',
     'neq',
+    'not',
     'gte',
     'lte',
     'gt',
@@ -64,6 +65,33 @@ describe('ChatMessageRepository', () => {
 
   it('should be defined', () => {
     expect(repository).toBeDefined();
+  });
+
+  it('returns visual message identity and time with the stored facts', async () => {
+    const timestamp = '2026-11-20T02:00:00.231Z';
+    const facts = { kind: 'job_posting' };
+    const query = makeQueryMock({
+      data: [{ message_id: 'image-1', content: '岗位海报', visual_facts: facts, timestamp }],
+    });
+    mockSupabaseClient.from.mockReturnValue(query);
+    const rows = await repository.getVisualFactsByChat('chat', {
+      sinceTimestamp: Date.parse(timestamp),
+    });
+    expect(query.select).toHaveBeenCalledWith('message_id,content,visual_facts,timestamp');
+    expect(query.gte).toHaveBeenCalledWith('timestamp', timestamp);
+    expect(rows).toEqual([
+      { messageId: 'image-1', content: '岗位海报', visualFacts: facts, timestamp },
+    ]);
+  });
+
+  it('图片降级显式清空旧 sheet，普通正文更新可保留原结构', async () => {
+    const query = makeQueryMock({ data: [{ chat_id: 'chat' }] });
+    mockSupabaseClient.from.mockReturnValue(query);
+    await repository.updateContentByMessageId('image', '风景照片', null);
+    expect(query.update).toHaveBeenLastCalledWith({ content: '风景照片', visual_facts: null });
+    await repository.updateContentByMessageId('image', '新正文');
+    expect(query.update).toHaveBeenLastCalledWith({ content: '新正文' });
+    expect(query.eq).toHaveBeenLastCalledWith('message_id', 'image');
   });
 
   // ==================== saveChatMessage ====================

@@ -1,3 +1,4 @@
+import { isUnverifiedDuplicate } from '@tools/booking/duplicate-booking-receipt.util';
 // business-rules: IB-04, IB-09
 import { createOutputRuleFinding } from '../output-rule-catalog';
 import type { AgentToolCall } from '@shared-types/agent-telemetry.types';
@@ -275,8 +276,7 @@ function describeAlreadyBookedDenial(
   const asksDateAgain = DATE_ASK_PATTERN.test(replyText) && !CONFIRMATION_PATTERN.test(replyText);
   const result = asRecord(alreadyBooked.result);
   const unverifiedConfirmation =
-    result?.alreadyBookedSource === 'sponge_duplicate_signup' &&
-    result.crossAccount !== false &&
+    isUnverifiedDuplicate(result) &&
     !BOOKING_FAILURE_ACKNOWLEDGED_PATTERN.test(replyText) &&
     (CONFIRMATION_PATTERN.test(replyText) ||
       BOOKING_SETTLED_CLAIM_PATTERN.test(replyText) ||
@@ -284,16 +284,21 @@ function describeAlreadyBookedDenial(
   if (!deniesBooking && !asksDateAgain && !unverifiedConfirmation) return null;
 
   const existingTime = readExistingInterviewTimeHuman(alreadyBooked);
+  if (isUnverifiedDuplicate(result)) {
+    return {
+      label: '同一手机号查到重复报名，工单归属和面试安排待人工核实。',
+      suggestion:
+        '如实告知同一手机号有报名记录，已有报名的归属和面试安排由同事核实；不要确认已约上、补收资料或承诺重提。',
+    };
+  }
   if (result?.alreadyBookedSource === 'sponge_duplicate_signup') {
     return {
       label: '海绵已确认候选人报过该岗位或品牌，回复不得改写为报名失败或要求重新提交。',
       suggestion:
-        result.crossAccount !== false
-          ? '如实告知系统显示已报过该岗位或品牌，已有报名的归属和面试安排由同事核实；不要声称本次申请的时间已经约上，不要补收资料或承诺重提。'
-          : '如实告知已有报名，不用再提交；' +
-            (existingTime
-              ? `面试时间按工单登记的「${existingTime}」播报。`
-              : '工单未记录面试时间，安排待通知，不得把本次申请时间当成已确认。'),
+        '如实告知已有报名，不用再提交；' +
+        (existingTime
+          ? `面试时间按工单登记的「${existingTime}」播报。`
+          : '工单未记录面试时间，安排待通知，不得把本次申请时间当成已确认。'),
     };
   }
   return {
@@ -428,7 +433,7 @@ function findActiveWorkOrderGuard(toolCalls: AgentToolCall[]): {
   for (const call of [...toolCalls].reverse()) {
     if (call.toolName !== 'duliday_interview_precheck' || call.status === 'error') continue;
     const guard = asRecord(asRecord(call.result)?.duplicateBookingGuard);
-    if (!guard) continue;
+    if (!guard || isUnverifiedDuplicate(guard)) continue;
     return {
       workOrderId: typeof guard.workOrderId === 'number' ? guard.workOrderId : undefined,
       interviewTime: typeof guard.interviewTime === 'string' ? guard.interviewTime : undefined,

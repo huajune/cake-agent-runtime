@@ -14,10 +14,11 @@ import type { AgentStepDetail } from '@shared-types/agent-telemetry.types';
 import { HUMAN_AGENT_MESSAGE_MARKER } from '@shared-types/corpus.types';
 import { isHumanAgentTextMessage } from '@biz/message/utils/message-provenance.util';
 import type { FollowUpJob } from './follow-up-scheduler.service';
-import { parseInterviewTimestamp, type FollowUpScenario } from './scenario-registry';
+import { parseShanghaiTimestamp } from '@infra/utils/date.util';
+import type { FollowUpScenario } from './scenario-registry';
 import type { ReengagementBookingContext } from './booking-context';
 import { parseInterviewMethod, requiresStoreVisit } from '@sponge/interview-method';
-import { parseTimeContextAt, stripTimeContext } from '@resolution/signal/markers';
+import { stripTimeContext } from '@resolution/signal/markers';
 import { hasAttestedAiDeadline } from './ai-interview-deadline';
 import { redactCandidatePhones } from '@resolution/candidate/phone';
 import {
@@ -221,7 +222,17 @@ export class ReengagementAgent {
     // 只投影场景字段、最小状态和脱敏记忆，不把 trigger / memory 整包序列化进 prompt。
     const composeNow = Date.now();
     const systemPrompt = this.buildSystemPrompt(ctx, memory, composeNow);
-    const messages = this.buildConversationMessages(ctx, memory);
+    const candidateNames = this.collectCandidateNames(ctx, memory);
+    const redactedHistory = memory.recentMessages.map((entry) => {
+      let content = entry.content;
+      for (const name of candidateNames) content = content.replaceAll(name, '（姓名已省略）');
+      return { ...entry, content: redactCandidatePhones(content, '（手机号已省略）') };
+    });
+    const messages = redactedHistory.map((entry) => ({
+      role: entry.role,
+      content:
+        (isHumanAgentTextMessage(entry) ? `${HUMAN_AGENT_MESSAGE_MARKER}\n` : '') + entry.content,
+    }));
     const modelOverride = await this.resolveModelOverride();
 
     const aiStartAt = Date.now();
@@ -285,7 +296,7 @@ export class ReengagementAgent {
         : (output.blockReason ?? 'none');
       const temporalCorrection: { text: string; reason?: string } =
         output.decision === 'send' && blockReason === 'none'
-          ? this.correctInterviewTemporalFacts(ctx, output, memory, composeNow)
+          ? this.correctInterviewTemporalFacts(ctx, output, redactedHistory, composeNow)
           : { text: output.message };
       const text = temporalCorrection.text;
       const usage = this.normalizeUsage(result.usage);
@@ -351,7 +362,7 @@ export class ReengagementAgent {
         };
       }
 
-      const addressedCandidateName = this.collectCandidateNames(ctx, memory)
+      const addressedCandidateName = candidateNames
         .filter((name) => Array.from(name).length >= 2)
         .find((name) => text.includes(name));
       if (addressedCandidateName) {
@@ -458,7 +469,7 @@ export class ReengagementAgent {
     if (this.isInterviewTimeMismatchFlagged(output)) {
       if (!this.isInterviewTimeMismatchScenario(ctx))
         return 'interview_time_mismatch_not_applicable';
-      const chatAgreedInterviewAt = parseInterviewTimestamp(output.chatAgreedInterviewTime?.trim());
+      const chatAgreedInterviewAt = parseShanghaiTimestamp(output.chatAgreedInterviewTime?.trim());
       if (chatAgreedInterviewAt == null) return 'interview_time_mismatch_without_time';
       const workOrderInterviewAt = ctx.bookingContext?.interviewAt;
       if (
@@ -500,7 +511,7 @@ export class ReengagementAgent {
   ): string {
     const aiReminder = this.isAiInterviewReminder(ctx);
     const remoteReminderClock = aiReminder
-      ? 'AI 面试的工单时段只用于调度。提醒按原通知入口完成，只转述本岗位流程或真实通知明确给出的截止时间；没有明确截止就不报钟点。按通知的消息发送时间换算上海日期：昨天说的“明天”是今天。岗位如明确写“报名次日”，以本工单报名完成时间换算。相对时限缺少参照日期时，省略具体时间。'
+      ? 'AI 面试的工单时段只用于调度。提醒按原通知入口完成，只转述本岗位流程或真实通知明确给出的截止时间。报名时间已知时，只采信本次报名后候选人或真人经理的通知。没有明确截止就不报钟点。按通知发送当天的上海日期换算，昨天说的“明天”是今天。岗位如明确写“报名次日”，以本工单报名完成时间换算。相对时限缺少参照日期时，省略具体时间。'
       : '提醒钟点一律按工单时间。';
     return [
       '你是「独立客」的招募经理，正在企业微信上为大型企业开展招聘，帮候选人对接合适的岗位，覆盖蓝领和白领岗位。候选人看到的这个企微账号就是你本人。此刻候选人已经沉默或到了某个关键节点，你要主动发一条简短、自然的消息，把 TA 往前推进一步。',
@@ -678,7 +689,7 @@ export class ReengagementAgent {
     const workOrderInterviewAt = ctx.bookingContext?.interviewAt;
     if (workOrderId == null || workOrderInterviewAt == null) return undefined;
     const chatAgreedInterviewTime = output.chatAgreedInterviewTime?.trim() ?? '';
-    const chatAgreedInterviewAt = parseInterviewTimestamp(chatAgreedInterviewTime);
+    const chatAgreedInterviewAt = parseShanghaiTimestamp(chatAgreedInterviewTime);
     if (chatAgreedInterviewAt == null) return undefined;
     if (
       Math.abs(chatAgreedInterviewAt - workOrderInterviewAt) < INTERVIEW_TIME_MATCH_TOLERANCE_MS
@@ -786,10 +797,13 @@ export class ReengagementAgent {
       );
       // 报名完成时间是区分“预约当轮告知”与“另行发出的提醒”的客观锚点，
       // 供 interview_reminder_already_sent 口径判定使用。
-      if (isOnboarding && Number.isFinite(ctx.jobData.anchorAt)) {
-        lines.push(`- 面试通过时间：${formatShanghaiTime(ctx.jobData.anchorAt)}`);
-      } else if (Number.isFinite(ctx.jobData.anchorAt)) {
-        lines.push(`- 报名完成时间：${formatShanghaiTime(ctx.jobData.anchorAt)}`);
+      const anchorAt = isOnboarding
+        ? ctx.jobData.anchorAt
+        : (parseShanghaiTimestamp(booking?.signUpTime) ?? ctx.jobData.anchorAt);
+      if (Number.isFinite(anchorAt)) {
+        lines.push(
+          `- ${isOnboarding ? '面试通过时间' : '报名完成时间'}：${formatShanghaiTime(anchorAt)}`,
+        );
       }
       if (!isOnboarding) {
         lines.push(`- 面试形式：${booking?.interviewType ?? '工单未提供，不得猜测'}`);
@@ -825,19 +839,6 @@ export class ReengagementAgent {
       }
     }
     return lines.length > 0 ? lines.join('\n') : '（无额外状态信息）';
-  }
-
-  private buildConversationMessages(
-    ctx: ReengagementComposeContext,
-    memory: ReengagementMemorySnapshot,
-  ): Array<{ role: 'user' | 'assistant'; content: string }> {
-    const candidateNames = this.collectCandidateNames(ctx, memory);
-    return memory.recentMessages.map((message) => ({
-      role: message.role,
-      content:
-        (isHumanAgentTextMessage(message) ? `${HUMAN_AGENT_MESSAGE_MARKER}\n` : '') +
-        this.redactPersonalIdentifiers(message.content, candidateNames),
-    }));
   }
 
   private formatFactLines(
@@ -918,18 +919,10 @@ export class ReengagementAgent {
     return [...names].sort((a, b) => b.length - a.length);
   }
 
-  private redactPersonalIdentifiers(text: string, candidateNames: string[]): string {
-    let redacted = text;
-    for (const name of candidateNames) {
-      redacted = redacted.split(name).join('（姓名已省略）');
-    }
-    return redactCandidatePhones(redacted, '（手机号已省略）');
-  }
-
   private correctInterviewTemporalFacts(
     ctx: ReengagementComposeContext,
     output: ReengagementOutput,
-    memory: ReengagementMemorySnapshot,
+    messages: ReengagementMemorySnapshot['recentMessages'],
     now: number,
   ): { text: string; reason?: string } {
     const message = output.message;
@@ -937,27 +930,12 @@ export class ReengagementAgent {
       return { text: message };
     }
     if (this.isAiInterviewReminder(ctx)) {
-      const names = this.collectCandidateNames(ctx, memory);
-      const sources = memory.recentMessages
-        .filter((entry) => entry.role === 'user' || isHumanAgentTextMessage(entry))
-        .map((entry) => ({
-          text: this.redactPersonalIdentifiers(stripTimeContext(entry.content), names),
-          sentAt: parseTimeContextAt(entry.content),
-        }));
-      for (const text of [
-        ctx.bookingContext?.aiProcessRemark,
-        ctx.bookingContext?.interviewRequirement,
-      ]) {
-        if (text) sources.push({ text, sentAt: null });
-      }
       if (
-        hasAttestedAiDeadline(
-          message,
-          output.aiDeadlineQuote ?? '',
-          sources,
+        hasAttestedAiDeadline(message, output.aiDeadlineQuote ?? '', {
+          messages,
+          booking: ctx.bookingContext,
           now,
-          parseInterviewTimestamp(ctx.bookingContext?.signUpTime),
-        )
+        })
       )
         return { text: message };
       return {

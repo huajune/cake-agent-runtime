@@ -192,6 +192,35 @@ describe('GroupResolverService', () => {
       expect(mockRoomService.getRoomSimpleList).toHaveBeenCalledTimes(2);
     });
 
+    it('并发读取共用一份目录，尽力读取保留已知群，缺失小组不能证明库存为零或被缓存', async () => {
+      const partial = new GroupResolverService(
+        { get: () => '甲:a,乙:b' } as never,
+        mockRoomService as never,
+      );
+      mockRoomService.getRoomSimpleList
+        .mockResolvedValueOnce(makeListResponse(23))
+        .mockRejectedValueOnce(new Error('上游超时'));
+      const bestEffort = partial.resolveGroups('兼职群');
+      await expect(partial.resolveGroups('兼职群', { requireComplete: true })).rejects.toThrow(
+        '上游超时',
+      );
+      expect((await bestEffort).map((g) => g.memberCount)).toEqual([23]);
+      expect(mockRoomService.getRoomSimpleList).toHaveBeenCalledTimes(2);
+      mockRoomService.getRoomSimpleList.mockResolvedValue({ code: 0, data: [] });
+      await expect(partial.resolveGroups('兼职群', { requireComplete: true })).resolves.toEqual([]);
+      expect(mockRoomService.getRoomSimpleList).toHaveBeenCalledTimes(4);
+    });
+
+    it.each([
+      { code: 401, data: [] },
+      { code: 0, data: null },
+      { code: 0, data: { code: 401, data: [] } },
+      undefined,
+    ])('上游无效响应不等于真实空目录（%j）', async (response) => {
+      mockRoomService.getRoomSimpleList.mockResolvedValueOnce(response);
+      await expect(service.resolveGroups('兼职群', { requireComplete: true })).rejects.toThrow();
+    });
+
     it('应解析小组接口返回的兼职群错序标签', async () => {
       mockRoomService.getRoomSimpleList.mockResolvedValueOnce({
         data: {

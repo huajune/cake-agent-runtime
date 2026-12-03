@@ -354,18 +354,6 @@ export function bookingFollowUpAnchorId(
 }
 
 /**
- * 面试时间原始值 → 毫秒时间戳。接受数字时间戳或 `YYYY-MM-DD HH:mm`（海绵格式，按 Asia/Shanghai 解析）。
- * booking-context 工单上下文解析与 oob-work-order 带外核验共用（均在 processor 到点执行），保证两处口径一致。
- */
-export function parseInterviewTimestamp(raw: unknown): number | undefined {
-  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
-  if (typeof raw !== 'string' || raw.trim().length === 0) return undefined;
-  const normalized = raw.includes('T') ? raw : raw.replace(' ', 'T') + '+08:00';
-  const ts = Date.parse(normalized);
-  return Number.isFinite(ts) ? ts : undefined;
-}
-
-/**
  * 场景当前是否放开真发（场景级灰度 × 报名后大开关叠加）。
  *
  * - 场景开关：托管配置 reengagementScenarioRollout[code]，未配置回退 defaultRolloutEnabled

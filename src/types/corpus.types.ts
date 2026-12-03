@@ -14,6 +14,8 @@ export type CorpusRole = 'system' | 'user' | 'assistant' | 'tool';
 export interface CorpusBlock<TContent = unknown> {
   /** 同一批次内稳定、可排障的块标识。 */
   id: string;
+  /** 原始消息身份；旧记录及教学块可无此值。 */
+  messageId?: string;
   domain: CorpusDomain;
   role: CorpusRole;
   content: TContent;

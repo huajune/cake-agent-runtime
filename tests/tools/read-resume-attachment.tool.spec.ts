@@ -11,6 +11,7 @@ import { TOOL_ERROR_TYPES } from '@tools/shared/tool-error-types';
 import { strToU8, zipSync } from 'fflate';
 import { createToolContext } from '../helpers/tool-context.fixture';
 import { createTurnLedger } from '@agent/generator/preparation/turn-ledger';
+import { buildSaveImageDescriptionTool } from '@tools/save-image-description.tool';
 
 jest.mock('@tools/resume/pdf-text.util', () => ({
   extractPdfText: jest.fn(),
@@ -99,30 +100,43 @@ describe('buildReadResumeAttachmentTool', () => {
     attachments?: ResumeAttachment[];
     resumeRequired?: boolean;
     mentionedBrands?: string[];
+    priorPoster?: boolean;
   }) {
     const attachments = options?.attachments ?? [
       { fileUrl: resumeUrl, fileName: '兮兮简历.pdf', messageId: 'message-1' },
     ];
-    const context = createToolContext({
-      archive: {
-        currentFocusJob: {
-          jobId: 528751,
-          brandName: '测试品牌',
-          jobName: '服务员',
-          storeName: '测试门店',
-          cityName: '上海',
-          regionName: '徐汇区',
-          laborForm: '全职',
-          salaryDesc: null,
-          jobCategoryName: null,
-          resumeRequired: options?.resumeRequired ?? true,
-        },
-      },
-    });
+    const context = createToolContext();
     context.ledger = createTurnLedger({
+      currentFocusJob: {
+        jobId: 528751,
+        brandName: '测试品牌',
+        jobName: '服务员',
+        storeName: '测试门店',
+        cityName: '上海',
+        regionName: '徐汇区',
+        laborForm: '全职',
+        salaryDesc: null,
+        jobCategoryName: null,
+        resumeRequired: options?.resumeRequired ?? true,
+      },
       mentionedBrands: options?.mentionedBrands,
       brandCatalog: [{ id: 1, name: '肯德基', aliases: ['KFC'] }],
     });
+    if (options?.priorPoster) {
+      const save = buildSaveImageDescriptionTool({ updateMessageContent: jest.fn() } as never, [
+        'message-1',
+      ])(context);
+      await save.execute!(
+        {
+          messageId: 'message-1',
+          description: 'KFC 招聘',
+          kind: 'job_posting',
+          fields: [{ key: 'brand', value: 'KFC' }],
+        },
+        {} as never,
+      );
+      expect(context.ledger.currentCandidateBrand?.canonicalName).toBe('肯德基');
+    }
     const built = buildReadResumeAttachmentTool(attachments, {
       llm,
       resolveReadTarget,
@@ -199,6 +213,23 @@ describe('buildReadResumeAttachmentTool', () => {
     expect(result).toMatchObject({ success: true, sheetRecorded: false });
     expect(context.ledger.mentionedBrands).toEqual(new Set(['肯德基']));
   });
+
+  it.each([false, true])(
+    '同一消息读成简历后更新报名品牌与提及，仅保留独立文本来源 %s',
+    async (spoken) => {
+      const { context, result } = await executeTool({
+        priorPoster: true,
+        mentionedBrands: spoken ? ['肯德基'] : [],
+      });
+      expect(result).toMatchObject({ success: true, sheetRecorded: true });
+      expect(context.ledger.currentCandidateBrand).toBeNull();
+      expect(context.ledger.visual.brandResolutions).toEqual([]);
+      expect(context.ledger.mentionedBrands).toEqual(new Set(spoken ? ['肯德基'] : []));
+      expect(context.ledger.visual.byMessageId.get('message-1')?.content).toBe(
+        messageWriteback.mock.calls[0][1],
+      );
+    },
+  );
 
   it('dispatches a real docx archive and returns extracted text', async () => {
     const documentXml =

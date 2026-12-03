@@ -183,9 +183,12 @@ export function buildReadResumeAttachmentTool(
           if (resolvedAttachment.messageId) {
             const sheet = buildResumeFactSheet(extraction, returnedText);
             if (!sheet.degraded) {
-              context.ledger.recordVisualFacts(sheet, { messageId: resolvedAttachment.messageId });
-              sheetRecorded = true;
               const content = buildResumeMessageContent(resolvedAttachment, returnedText);
+              context.ledger.recordVisualFacts(sheet, {
+                messageId: resolvedAttachment.messageId,
+                content,
+              });
+              sheetRecorded = true;
               messageWrittenBack = await deps.messageWriteback(
                 resolvedAttachment.messageId,
                 content,
@@ -205,7 +208,7 @@ export function buildReadResumeAttachmentTool(
               `messageId=${resolvedAttachment.messageId ?? 'missing'}`,
           );
           // 无 messageId 时也会把真实简历文本交给模型，品牌提及不能因未写视觉 sheet 而丢失。
-          context.ledger.recordMentionedBrands([returnedText]);
+          if (!sheetRecorded) context.ledger.recordMentionedBrands([returnedText]);
           return {
             success: true,
             fileUrl: resolvedAttachment.fileUrl,

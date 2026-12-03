@@ -802,7 +802,7 @@ export class ChatMessageRepository extends BaseRepository {
     content: string,
     // 视觉事实旁路（visual-fact-structuring §3.3）：与描述文本同一次 update 落
     // visual_facts jsonb，保证 sheet 与 content 永远同源成对（后写者赢，不撕裂）。
-    visualFacts?: Record<string, unknown>,
+    visualFacts?: Record<string, unknown> | null,
   ): Promise<{ chatId: string | null }> {
     if (!this.isAvailable()) {
       return { chatId: null };
@@ -861,23 +861,26 @@ export class ChatMessageRepository extends BaseRepository {
     }
   }
 
-  /**
-   * 拉取会话内视觉消息的结构化事实（visual-fact-structuring 消费侧读路径）。
-   *
-   * 供事实抽取/geocode 锚点按「剥时间后缀的窗口内容」匹配 sheet——消息窗口对象
-   * 不携带 messageId 贯穿到抽取层，内容等值匹配是最小侵入的关联方式（描述由
-   * updateMessageContent 整条写入，窗口读到的 content 与库中逐字一致）。
-   */
+  /** 读取带原始消息身份和发送时间的视觉事实，供消息窗口关联。 */
   async getVisualFactsByChat(
     chatId: string,
     options?: { sinceTimestamp?: number; limit?: number },
-  ): Promise<Array<{ content: string; visualFacts: Record<string, unknown> }>> {
+  ): Promise<
+    Array<{
+      messageId: string;
+      content: string;
+      visualFacts: Record<string, unknown>;
+      timestamp?: string | null;
+    }>
+  > {
     if (!this.isAvailable()) return [];
     try {
       const results = await this.select<{
+        message_id: string;
         content: string;
         visual_facts: Record<string, unknown> | null;
-      }>('content,visual_facts', (q) => {
+        timestamp?: string | null;
+      }>('message_id,content,visual_facts,timestamp', (q) => {
         let query = q.eq('chat_id', chatId).not('visual_facts', 'is', null);
         if (options?.sinceTimestamp) {
           query = query.gte('timestamp', new Date(options.sinceTimestamp).toISOString());
@@ -886,7 +889,12 @@ export class ChatMessageRepository extends BaseRepository {
       });
       return results
         .filter((row) => row.visual_facts != null)
-        .map((row) => ({ content: row.content, visualFacts: row.visual_facts! }));
+        .map((row) => ({
+          messageId: row.message_id,
+          content: row.content,
+          visualFacts: row.visual_facts!,
+          timestamp: row.timestamp,
+        }));
     } catch (error) {
       this.logger.error(`拉取视觉事实失败 [${chatId}]:`, error);
       return [];

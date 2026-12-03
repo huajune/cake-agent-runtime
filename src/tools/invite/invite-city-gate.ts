@@ -1,11 +1,23 @@
 // business-rules: GEO-04, GP-10
-import { normalizeCityName as normalizeCity, isConcreteCityScope } from '@resolution/geo';
-import { mentionsPlaceNameStandalone, scanGeoSignalsFromText } from '@resolution/geo';
-import { isAssistantQuestionConfirmedInDialogue } from '@resolution/notary/dialogue-confirmation';
+import {
+  getAttestedCandidateCity,
+  isConcreteCityScope,
+  isRecognizedCityName,
+  mentionsPlaceNameStandalone,
+  normalizeCityName as normalizeCity,
+  scanGeoSignalsFromText,
+} from '@resolution/geo';
+import {
+  hasUnreservedAffirmation,
+  readAdjacentReplies,
+} from '@resolution/notary/dialogue-confirmation';
+import { selectEvidenceDialogueMessages } from '@resolution/signal/corpus';
 import { extractDialogueTurns } from '@resolution/signal/dialogue';
+import { extractCandidateTexts } from '@resolution/signal/self-report';
 import type { FinalizedVisualFactSheet } from '@resolution/signal/visual';
 import { mapLocationCityCandidates } from '@resolution/turn-hints/admission';
 import type { ToolBuildContext } from '@shared-types/tool.types';
+import { resolveEffectiveOwnedBookings } from '@tools/shared/turn-job-context';
 
 /**
  * invite_to_group 城市 provenance gate（tool guardrail，纯函数）。
@@ -15,8 +27,8 @@ import type { ToolBuildContext } from '@shared-types/tool.types';
  * ② 候选人本会话原文里出现过该城市（含定位消息渲染文本），或
  * ③ 候选人原文命中 @resolution/geo 地名白名单（区名唯一映射 / 高置信地标），
  *   且推导城市与入参一致（district_inference），或
- * ④ 本轮 geocode unique 解析确权过该城市（turn_geocode），或
- * ⑤ 本轮地图截图的城市字段（turn_map_screenshot），或
+ * ④ 本轮定位分享或有城市出处的 geocode 确权（turn_geocode），或
+ * ⑤ 当前咨询段地图截图的城市字段（turn_map_screenshot），或
  * ⑥ 候选人当前已在该城市的兼职群（实时核验结果，realtime_group），或
  * ⑦ 候选人在途预约工单的门店在该城市（booking_store），或
  * ⑧ 招募经理问过「你是在 X 对吧」且候选人下一条是肯定应答（confirmed_question，
@@ -66,21 +78,14 @@ export interface InviteCityGateInput {
   userTexts: readonly string[];
   /** prep 时刻一次性扫描出的区名/地标城市集合。 */
   geoSignalCities: ReadonlySet<string>;
+  /** 地理账本裁决后的本轮候选人城市，已排除全国搜索唯一命中。 */
+  attestedCity?: string | null;
   /**
-   * 本轮 geocode unique 解析确权的城市（context.ledger.geo.anchors）。
-   *
-   * 城市确权在回合收尾才写档、下轮才进 sessionCity；geocode → job_list → invite
-   * 可能发生在同一轮，因此闸门还要直接消费本轮刚确权的
-   * 城市。这里把轮内锚点作为第四档出处直接消费——与 save_attested_city 同一
-   * 证据源（amap 解析，外生非模型自报），只是消费时机提前到轮内。
-   */
-  turnResolvedCities?: readonly (string | null | undefined)[];
-  /**
-   * 本轮视觉事实 sheet（context.ledger.visual.factSheets，visual-fact-structuring R3）。
+   * 当前咨询段的视觉事实（context.ledger.visual.allSheets）。
    * map_location 截图的城市字段是候选人位置证据，作第五档出处；job_posting 的
    * 门店城市不算，因为它不表示候选人所在地。
    */
-  turnVisualSheets?: ReadonlyArray<{ messageId: string; sheet: FinalizedVisualFactSheet }>;
+  turnVisualSheets?: readonly FinalizedVisualFactSheet[];
   /**
    * 候选人当前已在的兼职群城市（与 prompt [候选人当前所在兼职群] 同源的实时核验结果，
    * 核验失败为空）。群成员关系是候选人所在城市的强外生证据。
@@ -92,27 +97,38 @@ export interface InviteCityGateInput {
    */
   bookingStoreCities?: readonly string[];
   /**
-   * 本会话对话消息（user/assistant 原始 transport messages），用于识别「招募经理问
+   * 本会话证据对话消息，用于识别「招募经理问
    * 你是在 X 对吧 → 候选人肯定应答」的确认链。
    */
   dialogueMessages?: readonly unknown[];
 }
 
-/** 工具上下文里⑥–⑧ 三档出处的统一取数，geocode 与 invite 两个消费方共用一份口径。 */
+/** 群成员和本人预约的城市也供全国搜索结果交叉核对。 */
 export function collectCityGateContextInputs(
   context: ToolBuildContext,
-  bookedJobCity?: string | null,
-): Pick<InviteCityGateInput, 'realtimeGroupCities' | 'bookingStoreCities' | 'dialogueMessages'> {
+): Pick<InviteCityGateInput, 'realtimeGroupCities' | 'bookingStoreCities'> {
   return {
     realtimeGroupCities: (context.archive.realtimeGroupCities ?? []).filter(isConcreteCityScope),
-    bookingStoreCities: [
-      bookedJobCity,
-      // 非本人快照仅供展示；指针路径未显式标记归属，由 active_booking 保证。
-      ...(context.archive.bookingWorkOrders ?? [])
-        .filter((workOrder) => workOrder.ownedByCandidate !== false)
-        .map((workOrder) => workOrder.storeCity),
-    ].filter((city): city is string => Boolean(city && isConcreteCityScope(city))),
-    dialogueMessages: context.turnInput.messages,
+    bookingStoreCities: resolveEffectiveOwnedBookings(context)
+      .map((booking) => booking.storeCity)
+      .filter((city): city is string => Boolean(city && isConcreteCityScope(city))),
+  };
+}
+
+export function buildCityGateInput(
+  context: ToolBuildContext,
+  options: Pick<InviteCityGateInput, 'requestedCity' | 'sessionCity'>,
+): InviteCityGateInput {
+  const { corpusBlocks, messages } = context.turnInput;
+  const dialogueMessages = corpusBlocks ? selectEvidenceDialogueMessages(corpusBlocks) : messages;
+  return {
+    ...options,
+    dialogueMessages,
+    userTexts: extractCandidateTexts(dialogueMessages, { includeVisualSelfReports: false }),
+    geoSignalCities: context.ledger.geo.signalCities,
+    attestedCity: getAttestedCandidateCity(context.ledger.geo.cityAttestation),
+    turnVisualSheets: context.ledger.visual.allSheets,
+    ...collectCityGateContextInputs(context),
   };
 }
 
@@ -150,10 +166,7 @@ export function evaluateInviteCityGate(input: InviteCityGateInput): InviteCityGa
   // 本轮 geocode 确权档：同样优先于 session 冲突判定——本轮解析基于候选人
   // 本轮位置线索（geocode 自身有 anchor gate 防错解析），代表当前位置；
   // 会话档案的冲突不覆盖规则仍由 saveToolAttestedCity 在收尾时把关。
-  const turnResolved = (input.turnResolvedCities ?? [])
-    .map((city) => normalizeCity(city ?? null))
-    .filter(Boolean);
-  if (turnResolved.includes(requested)) {
+  if (normalizeCity(input.attestedCity) === requested) {
     return { decision: 'allow', matchedBy: 'turn_geocode' };
   }
 
@@ -161,10 +174,11 @@ export function evaluateInviteCityGate(input: InviteCityGateInput): InviteCityGa
   // sheet 的城市字段是候选人用来指自己位置的证据，经 geo 白名单归一后作第五档
   // 出处。job_posting / 聊天截图的城市不进本档（那是门店/他人的位置）。
   const sheetCities = new Set<string>();
-  for (const entry of input.turnVisualSheets ?? []) {
-    for (const candidate of mapLocationCityCandidates(entry.sheet)) {
-      const scan = scanGeoSignalsFromText(candidate);
-      const city = scan.city?.value ? normalizeCity(scan.city.value) : null;
+  for (const sheet of input.turnVisualSheets ?? []) {
+    for (const candidate of mapLocationCityCandidates(sheet)) {
+      const city = normalizeCity(
+        isRecognizedCityName(candidate) ? candidate : scanGeoSignalsFromText(candidate).city?.value,
+      );
       if (city) sheetCities.add(city);
     }
   }
@@ -177,17 +191,17 @@ export function evaluateInviteCityGate(input: InviteCityGateInput): InviteCityGa
     return { decision: 'allow', matchedBy: 'realtime_group' };
   }
 
-  // 在途预约门店档：候选人已约面的门店在该城市。
-  if (normalizeCitySet(input.bookingStoreCities).has(requested)) {
-    return { decision: 'allow', matchedBy: 'booking_store' };
-  }
-
   // 问答确认档：招募经理问「你是在 X 对吧」且候选人下一条为肯定短答。
   if (
     input.dialogueMessages?.length &&
     isCityConfirmedByCandidate(requested, input.dialogueMessages)
   ) {
     return { decision: 'allow', matchedBy: 'confirmed_question' };
+  }
+
+  // 门店支持预约相关操作，独立的本人位置证据优先保留其出处。
+  if (normalizeCitySet(input.bookingStoreCities).has(requested)) {
+    return { decision: 'allow', matchedBy: 'booking_store' };
   }
 
   if (session) {
@@ -209,20 +223,20 @@ function normalizeCitySet(cities: readonly string[] | undefined): Set<string> {
 const SENTENCE_SPLIT_RE = /[。！？!?\n；;]+/u;
 // 只公证“你（现在）在 X（这边）吗/对吧”这一封闭问句形态；
 // 岗位意向、工作经历等含城市的其他问题不能据肯定短答推成当前位置。
-const CITY_LOCATION_PREFIX_RE = /(?:你|您)(?:现在|目前)?(?:是)?在\s*$/u;
+const CITY_LOCATION_PREFIX_RE = /(?:你|您)(?:现在|目前)?(?:是)?在\s*/u;
 const CITY_LOCATION_SUFFIX_RE =
-  /^(?:市)?(?:这边|这里|这儿|附近)?\s*(?:对吧|对吗|对么|对不对|是吗|是么|是吧|吗|么|吧)$/u;
+  /(?:市)?(?:这边|这里|这儿|附近)?\s*(?:对吧|对吗|对么|对不对|是吗|是么|是吧|吗|么|吧)$/u;
 
-function extractCityConfirmationQuestion(assistantText: string, city: string): string | null {
+function extractConfirmationCity(assistantText: string): string | null {
   for (const raw of assistantText.split(SENTENCE_SPLIT_RE)) {
     const sentence = raw.trim();
-    if (!sentence || !mentionsPlaceNameStandalone(sentence, city)) continue;
-    const cityIndex = sentence.indexOf(city);
-    if (
-      CITY_LOCATION_PREFIX_RE.test(sentence.slice(0, cityIndex)) &&
-      CITY_LOCATION_SUFFIX_RE.test(sentence.slice(cityIndex + city.length))
-    )
-      return sentence;
+    const prefix = CITY_LOCATION_PREFIX_RE.exec(sentence);
+    if (!prefix) continue;
+    const rest = sentence.slice(prefix.index + prefix[0].length);
+    const suffix = CITY_LOCATION_SUFFIX_RE.exec(rest);
+    if (!suffix) continue;
+    const city = normalizeCity(rest.slice(0, suffix.index).trim());
+    if (city && isRecognizedCityName(city)) return city;
   }
   return null;
 }
@@ -230,31 +244,26 @@ function extractCityConfirmationQuestion(assistantText: string, city: string): s
 /**
  * 候选人最近一次城市证据是否仍支持「你是在 X 对吧」的肯定应答。
  *
- * 问句与应答的相邻绑定、肯定词表判定都交给 @resolution/notary 的
- * isAssistantQuestionConfirmedInDialogue；只传入当前问答对，避免重复问句绑定到旧答案。
+ * 连续应答由同一公证原语读取，保留意见与改口优先于先前的肯定。
  * 后来的城市陈述或另一轮城市问答会覆盖旧确认，不能让旧确认穿透 session 冲突闸。
  */
 function isCityConfirmedByCandidate(city: string, messages: readonly unknown[]): boolean {
-  const turns = extractDialogueTurns(messages);
-  for (let index = turns.length - 1; index >= 0; index -= 1) {
-    const answer = turns[index];
-    if (answer.role !== 'user') continue;
-    const statedCity = normalizeCity(scanGeoSignalsFromText(answer.text).city?.value ?? null);
-    if (statedCity && statedCity !== city) return false;
-
-    const previous = turns[index - 1];
-    if (previous?.role !== 'assistant') continue;
-    const questionCity = normalizeCity(scanGeoSignalsFromText(previous.text).city?.value ?? null);
+  const dialogue = extractDialogueTurns(messages).map(({ role, text }) => ({
+    role,
+    content: text,
+  }));
+  let end = dialogue.length;
+  while (end > 0) {
+    const { question, questionIndex, answers } = readAdjacentReplies(dialogue, end);
+    end = questionIndex;
+    for (const answer of answers) {
+      const statedCity = normalizeCity(scanGeoSignalsFromText(answer).city?.value);
+      if (statedCity && statedCity !== city) return false;
+    }
+    if (!question || !answers.length) continue;
+    const questionCity = extractConfirmationCity(question);
     if (!questionCity) continue;
-    const question = extractCityConfirmationQuestion(previous.text, questionCity);
-    if (!question) continue;
-    return (
-      questionCity === city &&
-      isAssistantQuestionConfirmedInDialogue(question, answer.text, [
-        { role: 'assistant', content: previous.text },
-        { role: 'user', content: answer.text },
-      ])
-    );
+    return questionCity === city && hasUnreservedAffirmation(answers);
   }
   return false;
 }

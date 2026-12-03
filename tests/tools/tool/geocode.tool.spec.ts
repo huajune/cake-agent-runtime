@@ -1,5 +1,8 @@
+import { finalizeVisualFactSheet } from '@resolution/signal/visual';
 import { Logger } from '@nestjs/common';
+import { z } from 'zod';
 import { buildGeocodeTool } from '@tools/geocode.tool';
+import { buildJobListTool } from '@tools/duliday-job-list.tool';
 import { GeocodingService } from '@infra/geocoding/geocoding.service';
 import type { GeocodeCandidate } from '@infra/geocoding/geocoding.types';
 import { TOOL_ERROR_TYPES } from '@tools/shared/tool-error-types';
@@ -414,7 +417,10 @@ describe('geocode tool', () => {
       const contextualTool = buildGeocodeTool(mockGeocodingService)(
         createToolContext({
           session: { userId: 'test-user', corpId: 'test-corp', sessionId: 'test-session' },
-          turnInput: { geocodeLocationAnchor: anchor },
+          turnInput: {
+            messages: [{ role: 'user', content: '我在上海，帮我看看附近的工作。' }],
+            geocodeLocationAnchor: anchor,
+          },
         }),
       );
       return (contextualTool as unknown as { execute: ExecuteFn }).execute;
@@ -427,6 +433,67 @@ describe('geocode tool', () => {
       referenceText: '上海嘉定同济园是吧，我看下',
       evidence: '人工招募经理消息：上海嘉定同济园是吧，我看下',
     };
+
+    it.each([
+      { spoken: null, requested: null, scoped: false },
+      { spoken: '北京', requested: '北京', scoped: false },
+      { spoken: '上海', requested: '上海', scoped: true },
+    ])('真人参考地址纠偏只定坐标，原查询城市 $requested 决定确权等级', async (row) => {
+      const ctx = createToolContext({
+        turnInput: {
+          messages: [
+            {
+              role: 'user',
+              content: row.spoken ? `我在${row.spoken}，查一下同济园` : '查一下同济园',
+            },
+          ],
+          geocodeLocationAnchor: manualAnchor,
+        },
+      });
+      mockGeocodingService.searchCandidates
+        .mockResolvedValueOnce([makeCandidate({ district: '杨浦区', poiName: '同济绿园' })])
+        .mockResolvedValueOnce([makeCandidate({ district: '嘉定区', poiName: '同济园地铁站' })]);
+      const run = (buildGeocodeTool(mockGeocodingService)(ctx) as unknown as { execute: ExecuteFn })
+        .execute;
+      const result = await run({ address: '同济园', city: row.requested });
+      expect(result).toMatchObject({ resolution: 'unique', result: { district: '嘉定区' } });
+      expect(mockGeocodingService.searchCandidates).toHaveBeenNthCalledWith(
+        1,
+        '同济园',
+        row.requested,
+      );
+      expect(mockGeocodingService.searchCandidates).toHaveBeenNthCalledWith(
+        2,
+        '上海嘉定同济园',
+        '上海',
+      );
+      expect(ctx.ledger.geo.cityAttestation).toMatchObject({
+        city: '上海市',
+        nationwideSearch: !row.scoped,
+      });
+
+      mockGeocodingService.searchCandidates.mockResolvedValue([]);
+      await run({ address: '步行中心', city: '上海' });
+      expect(mockGeocodingService.searchCandidates).toHaveBeenLastCalledWith(
+        '步行中心',
+        row.scoped ? '上海' : null,
+      );
+    });
+
+    it('模型用真人参考点城市直接限定搜索时先核实，不能给本人位置确权', async () => {
+      const ctx = createToolContext({ turnInput: { geocodeLocationAnchor: manualAnchor } });
+      mockGeocodingService.searchCandidates.mockResolvedValue([
+        makeCandidate({ district: '嘉定区' }),
+      ]);
+      const run = (buildGeocodeTool(mockGeocodingService)(ctx) as unknown as { execute: ExecuteFn })
+        .execute;
+      expect(await run({ address: '同济园', city: '上海' })).toMatchObject({
+        resolution: 'needs_confirmation',
+        _cityIgnoredReason: 'city_unverified',
+      });
+      expect(mockGeocodingService.searchCandidates).toHaveBeenCalledWith('同济园', null);
+      expect(ctx.ledger.geo.cityAttestation).toBeUndefined();
+    });
 
     it('首查错到杨浦时带完整锚点重查，并只返回嘉定坐标（batch_6a4f77b6）', async () => {
       (mockGeocodingService.searchCandidates as jest.Mock)
@@ -845,6 +912,34 @@ describe('geocode tool', () => {
   });
 
   describe('城市出处回执与全国搜交叉核对（BadCase 复核 [17]：佛山候选人说王府井被推北京）', () => {
+    it.each(['resume', 'job_posting'] as const)(
+      '地址公证按消息 ID 区分同正文的简历和招聘图 %s',
+      async (kind) => {
+        const content = '[图片消息] 地址：漕宝路';
+        const images = (['resume', 'job_posting'] as const).map((type) => ({
+          messageId: type,
+          content,
+          sheet: finalizeVisualFactSheet(
+            { kind: type, fields: [{ key: 'address', value: '漕宝路' }] },
+            content,
+          ),
+        }));
+        const ctx = createToolContext({
+          ledger: { initialVisualFacts: images },
+          turnInput: {
+            corpusBlocks: [
+              { id: 'evidence', messageId: kind, role: 'user', domain: 'evidence', content },
+            ],
+          },
+        });
+        (mockGeocodingService.searchCandidates as jest.Mock).mockResolvedValue([]);
+        const result = await run(ctx, { address: '漕宝路' });
+        expect(result._addressProvenance).toMatchObject({
+          matchedBy: kind === 'resume' ? 'candidate_text' : 'tool_result',
+        });
+      },
+    );
+
     it('全国群不构成城市冲突，唯一全国搜索结果仍可使用', async () => {
       const ctx = createToolContext({
         session: { userId: 'u', corpId: 'c', sessionId: 's' },
@@ -895,6 +990,61 @@ describe('geocode tool', () => {
       (buildGeocodeTool(mockGeocodingService)(ctx) as unknown as { execute: ExecuteFn }).execute(
         args,
       ) as Promise<Record<string, unknown>>;
+
+    it('上海定位分享后北京解析坐标仍可用于查岗，后续城市限定只采信上海', async () => {
+      const ctx = createToolContext({
+        turnInput: {
+          messages: [{ role: 'user', content: '想看看王府井大街附近的兼职' }],
+          geocodeLocationAnchor: {
+            city: '北京',
+            districts: [],
+            source: 'human_agent',
+            referenceText: '经理提到的另一个工作地点',
+            evidence: '真人地址参考',
+          },
+        },
+      });
+      ctx.ledger.recordGeoResolution({
+        city: '上海',
+        longitude: 121.5,
+        latitude: 31.2,
+        areaName: null,
+        areaLevelQuery: false,
+        evidence: '候选人定位分享',
+        source: 'location_share',
+      });
+      const beijing = wangfujingBeijing();
+      mockGeocodingService.searchCandidates.mockResolvedValueOnce([beijing]);
+      const resolved = await run(ctx, { address: '王府井大街' });
+      const location = { longitude: beijing.longitude, latitude: beijing.latitude };
+      expect(resolved).toMatchObject({ resolution: 'unique', result: location });
+      expect(ctx.ledger.geo.cityAttestation).toMatchObject({
+        city: '上海',
+        source: 'location_share',
+      });
+      expect(ctx.ledger.geo.anchors).toContainEqual(
+        expect.objectContaining({ ...location, city: '北京市' }),
+      );
+
+      const sponge = {
+        fetchJobs: jest.fn().mockResolvedValue({ jobs: [], total: 0 }),
+        fetchBrandList: jest.fn().mockResolvedValue([]),
+      };
+      const jobs = buildJobListTool(
+        sponge as never,
+        { recordEvent: jest.fn() } as never,
+        mockGeocodingService,
+      )(ctx);
+      const args = (jobs.inputSchema as z.ZodType).parse({ location });
+      await jobs.execute!(args, { toolCallId: 'lookup', messages: [], context: {} });
+      expect(sponge.fetchJobs.mock.calls[0][0].location).toMatchObject(location);
+
+      mockGeocodingService.searchCandidates.mockResolvedValue([]);
+      await run(ctx, { address: '王府井大街', city: '北京' });
+      expect(mockGeocodingService.searchCandidates).toHaveBeenLastCalledWith('王府井大街', null);
+      await run(ctx, { address: '王府井大街', city: '上海' });
+      expect(mockGeocodingService.searchCandidates).toHaveBeenLastCalledWith('王府井大街', '上海');
+    });
 
     it('杭州标准地址可以按首次回执重调，仍须本人确认相同地点才写锚点', async () => {
       const address = '浙江省杭州市拱墅区万达广场';
@@ -1060,9 +1210,7 @@ describe('geocode tool', () => {
       const ctx = foshanGroupContext({
         archive: {
           realtimeGroupCities: ['佛山'],
-          sessionFacts: {
-            preferences: { city: { value: '北京', confidence: 'high', source: 'system' } },
-          } as unknown as ToolBuildContext['archive']['sessionFacts'],
+          confirmedCity: '北京',
         },
       });
 
@@ -1125,6 +1273,67 @@ describe('geocode tool', () => {
       },
     );
 
+    it.each(['booking', 'map', 'confirmed_question'] as const)(
+      '按已有出处查岗，只有独立的本人位置证据进入城市确权 %s',
+      async (source) => {
+        const sheet = finalizeVisualFactSheet(
+          { kind: 'map_location', fields: [{ key: 'city', value: '杭州市' }] },
+          '杭州市地图',
+        );
+        const ctx = createToolContext({
+          ledger: {
+            initialVisualFacts:
+              source === 'map'
+                ? [{ messageId: 'map', content: '[图片消息] 杭州市地图', sheet }]
+                : [],
+          },
+          turnInput: {
+            messages:
+              source === 'confirmed_question'
+                ? [
+                    { role: 'assistant', content: '你现在在杭州吗？' },
+                    { role: 'user', content: '是的' },
+                  ]
+                : [{ role: 'user', content: '文三路附近' }],
+          },
+        });
+        if (source !== 'map')
+          ctx.ledger.recordConfirmedBooking({
+            jobId: 2,
+            storeCity: '杭州',
+            ownedByCandidate: true,
+          });
+        expect(ctx.ledger.geo.cityAttestation).toBeUndefined();
+        (mockGeocodingService.searchCandidates as jest.Mock).mockResolvedValue([
+          makeCandidate({
+            city: '杭州市',
+            district: '西湖区',
+            poiName: '文三路',
+            formattedAddress: '杭州市西湖区文三路',
+            longitude: 120.13,
+            latitude: 30.28,
+          }),
+        ]);
+        const result = await run(ctx, { address: '文三路', city: '杭州' });
+        expect(result.resolution).toBe('unique');
+        expect(mockGeocodingService.searchCandidates).toHaveBeenCalledWith('文三路', '杭州');
+        expect(ctx.ledger.geo.anchors.at(-1)).toMatchObject({
+          city: '杭州市',
+          longitude: 120.13,
+          latitude: 30.28,
+        });
+        if (source === 'booking') {
+          expect(ctx.ledger.drain().geo.cityAttestation).toBeUndefined();
+          expect(String(result._cityConfirmed)).toContain('查询地点');
+        } else {
+          expect(ctx.ledger.geo.cityAttestation).toMatchObject({
+            city: '杭州市',
+            nationwideSearch: false,
+          });
+        }
+      },
+    );
+
     it('非本人预约不能授权 city 限定搜索或写入城市锚点', async () => {
       (mockGeocodingService.searchCandidates as jest.Mock).mockResolvedValue([wangfujingFoshan()]);
       const ctx = createToolContext({
@@ -1157,9 +1366,7 @@ describe('geocode tool', () => {
       const ctx = foshanGroupContext({
         archive: {
           realtimeGroupCities: ['佛山'],
-          sessionFacts: {
-            preferences: { city: { value: '北京', confidence: 'high', source: 'system' } },
-          } as unknown as ToolBuildContext['archive']['sessionFacts'],
+          confirmedCity: '北京',
         },
       });
 
@@ -1292,9 +1499,7 @@ describe('geocode tool', () => {
       const ctx = createToolContext({
         session: { contactName: '佛山招聘' },
         archive: {
-          sessionFacts: {
-            preferences: { city: { value: '上海', confidence: 'high', source: 'system' } },
-          } as unknown as ToolBuildContext['archive']['sessionFacts'],
+          confirmedCity: '上海',
         },
         turnInput: { messages: [{ role: 'user', content: `我在${address}` }] },
       });
@@ -1341,6 +1546,50 @@ describe('geocode tool', () => {
         await run(createToolContext({ session: { contactName } }), { address: '中心文化公园' }),
       ).toMatchObject({ resolution });
     });
+    it('备注里的广州不能为工具传入的广州作证', async () => {
+      const ctx = createToolContext({
+        session: { contactName: '上海小笼包 广州' },
+        turnInput: { messages: [{ role: 'user', content: '中心文化公园附近' }] },
+      });
+      (mockGeocodingService.searchCandidates as jest.Mock).mockResolvedValue([
+        makeCandidate({ city: '广州市', province: '广东省', poiName: '中心文化公园' }),
+      ]);
+      const result = await run(ctx, { address: '中心文化公园', city: '广州' });
+      expect(result).toMatchObject({
+        resolution: 'needs_confirmation',
+        _cityIgnoredReason: 'city_unverified',
+      });
+      expect(result._replyInstruction).not.toContain('上海小笼包');
+    });
+    it('归档北京时，只确认了全国命中的地点名不能跳过对苏州的跨城确认', async () => {
+      const ctx = createToolContext({
+        archive: {
+          confirmedCity: '北京',
+          sessionFacts: {
+            preferences: { city: { value: '苏州', confidence: 'high' } },
+          } as ToolBuildContext['archive']['sessionFacts'],
+        },
+        turnInput: {
+          messages: [
+            { role: 'assistant', content: '你说的是中心文化公园，对吗？' },
+            { role: 'user', content: '是的' },
+          ],
+        },
+      });
+      (mockGeocodingService.searchCandidates as jest.Mock).mockResolvedValue([
+        makeCandidate({
+          city: '苏州市',
+          province: '江苏省',
+          poiName: '中心文化公园',
+          formattedAddress: '江苏省苏州市中心文化公园',
+        }),
+      ]);
+      expect(await run(ctx, { address: '中心文化公园' })).toMatchObject({
+        resolution: 'needs_confirmation',
+        resolvedCity: '苏州市',
+      });
+      expect(ctx.ledger.geo.cityAttestation).toBeUndefined();
+    });
 
     it.each([
       ['广西KFC 恒隆汇', 'needs_confirmation'],
@@ -1362,9 +1611,7 @@ describe('geocode tool', () => {
     it('上海会话的泥城语音被转写为宜城，外省行政区命中仍先求证', async () => {
       const ctx = createToolContext({
         archive: {
-          sessionFacts: {
-            preferences: { city: { value: '上海', confidence: 'high', source: 'system' } },
-          } as unknown as ToolBuildContext['archive']['sessionFacts'],
+          confirmedCity: '上海',
         },
         turnInput: { messages: [{ role: 'user', content: '宜城' }] },
       });
@@ -1472,6 +1719,7 @@ describe('geocode tool', () => {
         turnInput: { messages: [{ role: 'user', content: '我现在在上海' }] },
         archive: sessionCity
           ? {
+              confirmedCity: sessionCity,
               sessionFacts: {
                 preferences: {
                   city: { value: sessionCity, confidence: 'high', evidence: 'explicit_city' },
@@ -1533,6 +1781,36 @@ describe('geocode tool', () => {
       expect(result._cityConflictNotice).toContain('禁止静默');
       // 冲突只做知情披露，解析结果本身不被改写
       expect((result.result as Record<string, unknown>).city).toBe('上海市');
+    });
+    it('本轮改说苏州万达时，冲突提醒仍使用已归档的北京', async () => {
+      const source = '我改到苏州万达广场附近找';
+      const ctx = createToolContext({
+        turnInput: { messages: [{ role: 'user', content: source }] },
+        archive: {
+          confirmedCity: '北京',
+          sessionFacts: {
+            preferences: { city: { value: '苏州', confidence: 'high' } },
+          } as ToolBuildContext['archive']['sessionFacts'],
+        },
+      });
+      (mockGeocodingService.searchCandidates as jest.Mock).mockResolvedValue([
+        makeCandidate({
+          city: '苏州市',
+          province: '江苏省',
+          poiName: '苏州万达广场',
+          formattedAddress: '江苏省苏州市苏州万达广场',
+        }),
+      ]);
+      const execute = (
+        buildGeocodeTool(mockGeocodingService)(ctx) as unknown as { execute: ExecuteFn }
+      ).execute;
+      const result = (await execute({ address: '苏州万达广场', city: '苏州' })) as Record<
+        string,
+        unknown
+      >;
+      expect(result.resolution).toBe('unique');
+      expect(result._cityConflictNotice).toContain('北京');
+      expect(result._cityConflictNotice).toContain('苏州市');
     });
 
     it('会话记忆城市与解析城市一致（市后缀差异归一）→ 不附冲突披露', async () => {
@@ -1669,6 +1947,7 @@ describe('geocode tool', () => {
       expect(ctx.ledger.geo.anchors[0]).toMatchObject({
         areaLevelQuery: false,
         areaName: null,
+        referenceText: '九亭',
       });
     });
 

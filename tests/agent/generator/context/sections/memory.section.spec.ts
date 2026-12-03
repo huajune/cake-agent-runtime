@@ -1,20 +1,28 @@
+import { createToolContext } from '../../../../helpers/tool-context.fixture';
+import { resolveEffectiveActiveBookingJobIds } from '@tools/shared/turn-job-context';
 import { MemorySection } from '@agent/generator/context/sections/semantic/memory.section';
 import { resolveContactCityHint } from '@agent/generator/preparation/contact-city-hint';
 import type { MemoryPromptView } from '@agent/generator/context/sections/semantic/memory.section';
 import {
   hasCurrentBookingInformation,
+  NO_BOOKING_STATUS_BLOCK,
   renderBookingPrompt,
   visibleBookingEntries,
-  visibleBookingJobIds,
-  visibleBookingWorkOrders,
+  projectVisibleBookingOrders,
+  type BookingPromptSnapshot,
 } from '@agent/generator/context/sections/semantic/memory.section';
 import type { RecommendedJobSummary } from '@resolution/job/types';
 import { promptModelOf, renderSection } from '../../../../helpers/prompt-model.fixture';
 
+function visibleBookingJobIds(snapshot: BookingPromptSnapshot) {
+  return resolveEffectiveActiveBookingJobIds(createToolContext({ archive: projectVisibleBookingOrders(snapshot) }));
+}
+
 describe('MemorySection', () => {
-  it('面后工单只显示岗位与对接规则，绝不授权动作，也不呈现无工单兜底', () => {
+  it('无在途时同时显示预约状态和面后对接规则，面后单只供识别岗位', () => {
     const post = {
       workOrderId: 72990,
+      jobId: 81234,
       brandName: '肯德基',
       projectName: '城南店',
       jobName: '服务员',
@@ -24,8 +32,10 @@ describe('MemorySection', () => {
     expect(rendered).toContain('[近期已通过/待入职工单]');
     expect(rendered).toContain('肯德基 · 城南店 · 服务员');
     expect(rendered).toContain('request_handoff(reasonCode="onboarding_paperwork")');
-    expect(rendered).not.toMatch(/当前预约信息|72990|没有任何进行中/);
-    expect(visibleBookingWorkOrders(snapshot)).toEqual([]);
+    expect(rendered).toContain(NO_BOOKING_STATUS_BLOCK);
+    expect(rendered).not.toMatch(/当前预约信息|72990|81234/);
+    expect(projectVisibleBookingOrders(snapshot).bookingWorkOrders).toEqual([]);
+    expect(visibleBookingJobIds(snapshot)).toEqual([]);
     expect(hasCurrentBookingInformation(snapshot)).toBe(false);
     expect(renderBookingPrompt({ state: 'none' })).toContain('没有任何进行中');
   });
@@ -96,10 +106,6 @@ describe('MemorySection', () => {
       memory: {
         ...memory,
         isOpening: false,
-        recentSessionSummary: {
-          endTime: '2026-09-01',
-          summary: '此前问过岗位',
-        } as MemoryPromptView['recentSessionSummary'],
         adjudication: {
           ...memory.adjudication,
           jobIntent: {
@@ -118,8 +124,7 @@ describe('MemorySection', () => {
     expect(followup).toContain('[历史求职意向]');
     expect(followup).toContain('天津');
     expect(followup).toContain('未经候选人在本次对话确认');
-    expect(followup).toContain('只有候选人本次确认后');
-    expect(followup).toContain('此前问过岗位');
+    expect(followup).not.toContain('[最近一次咨询摘要]');
   });
 
   it('联系人名称城市线索：有值时只渲染事实，不带行为教学；无值不渲染', () => {
@@ -211,10 +216,19 @@ describe('MemorySection', () => {
       ],
     };
 
-    expect(visibleBookingWorkOrders(snapshot)).toEqual([
+    expect(projectVisibleBookingOrders(snapshot).bookingWorkOrders).toEqual([
       expect.objectContaining({ workOrderId: 464227, jobId: 529005, source: 'out_of_band' }),
     ]);
-    expect(visibleBookingWorkOrders({ state: 'none' })).toEqual([]);
+    expect(projectVisibleBookingOrders({ state: 'none' }).bookingWorkOrders).toEqual([]);
+  });
+
+  it('同号他人的工单即使也存在于指针快照，工具仍保留归属并排除本人岗位', () => {
+    const snapshot = {
+      state: 'active' as const, source: 'active_booking' as const, syncing: false,
+      entries: [{ ownedByCandidate: false, workOrder: { workOrderId: 77, jobId: 42, jobName: '店员' } as never }],
+    };
+    expect(projectVisibleBookingOrders(snapshot).bookingWorkOrders).toMatchObject([{workOrderId: 77, ownedByCandidate: false}]);
+    expect(visibleBookingJobIds(snapshot)).toEqual([]);
   });
 
   it('treats a syncing-only snapshot as visible booking information', () => {
@@ -339,7 +353,7 @@ describe('MemorySection', () => {
     expect(rendered).toContain('12月3日15:30前完成');
     expect(rendered).not.toContain('2026-12-02 14:00');
     expect(rendered).not.toContain('上海市某工作门店');
-    expect(visibleBookingWorkOrders(snapshot)[0].interviewTime).toBe('2026-12-02 14:00');
+    expect(projectVisibleBookingOrders(snapshot).bookingWorkOrders[0].interviewTime).toBe('2026-12-02 14:00');
   });
 
   it('admits a numeric-string jobId into provenance, matching the rendered prompt', () => {

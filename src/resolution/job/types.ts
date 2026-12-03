@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { WELFARE_KINDS } from '@shared-types/welfare.types';
+import type { JobSchedule, TimeRange } from '@resolution/schedule/types';
 
 /** 候选岗位池摘要中的福利档位。 */
 export const RecommendedJobWelfareKindSchema = z.enum(WELFARE_KINDS);
@@ -49,6 +50,9 @@ export const JobStudentTierSchema = z.enum(JOB_STUDENT_TIERS);
 
 export type JobStudentTier = z.infer<typeof JobStudentTierSchema>;
 
+export type FlexibleShiftWindowSummary = TimeRange &
+  Pick<Extract<JobSchedule, { arrangementType: '灵活排班' }>, 'minimumMinutes'>;
+
 /** 候选岗位池摘要 — 复用 jobId 和补充查询。 */
 export interface RecommendedJobSummary {
   jobId: number;
@@ -67,8 +71,10 @@ export interface RecommendedJobSummary {
    * 不能用综合薪资的“元/月”替代结算周期。
    */
   settlementSummary?: string | null;
-  /** 班次摘要（由 composeShiftTimeText 生成）。null 表示工具调用时未获取到班次数据。 */
+  /** 供展示的班次摘要。null 表示工具调用时未获取到班次数据。 */
   shiftSummary?: string | null;
+  /** 灵活排班的区间与每班时长；旧岗位摘要可能仅有展示文案。 */
+  flexibleShiftWindow?: FlexibleShiftWindowSummary | null;
   /** 最近一次预检取得的面试时段，仅为时刻作证。可约日期仍以实时预检为准。 */
   interviewTimeRanges?: string[];
   jobCategoryName: string | null;
@@ -102,6 +108,13 @@ export const RecommendedJobSummarySchema = z.object({
   salaryDesc: z.string().nullable(),
   settlementSummary: z.string().nullable().optional(),
   shiftSummary: z.string().nullable().optional(),
+  flexibleShiftWindow: z
+    .object({
+      startMinute: z.number().int(),
+      endMinute: z.number().int(),
+      minimumMinutes: z.number().int(),
+    })
+    .nullish(),
   interviewTimeRanges: z.array(z.string()).optional(),
   jobCategoryName: z.string().nullable(),
   ageRequirement: z.string().nullable().optional(),
