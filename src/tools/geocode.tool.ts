@@ -44,9 +44,9 @@ import {
   evaluateInviteCityGate,
   type InviteCityGateVerdict,
 } from '@tools/invite/invite-city-gate';
-import { extractDialogueTurns, extractUserTexts } from '@resolution/signal/dialogue';
+import { extractDialogueTurns } from '@resolution/signal/dialogue';
 import { selectEvidenceDialogueMessages } from '@resolution/signal/corpus';
-import { extractCandidateTextsFromCorpus } from '@resolution/signal/self-report';
+import { extractCandidateTexts } from '@resolution/signal/self-report';
 import { HUMAN_AGENT_MESSAGE_MARKER } from '@shared-types/corpus.types';
 import {
   evaluateGeocodeAddressProvenance,
@@ -103,7 +103,7 @@ const DESCRIPTION = `将地名或地址解析为标准化的省/市/区/镇层�
 
 ## 返回三态
 - \`resolution=unique\` + 扁平 \`result\`：单城唯一命中，直接把 result 当结果用，组装 location 走 duliday_job_list
-  - **解析成功即城市已确认**：结果第一个字段 \`_cityConfirmed\` 已写明"已确认城市：XX"。**此后禁止再向候选人询问已确认的城市**，也禁止宣称该位置未找到——应直接按已确认城市与坐标查岗。仅当结果带 \`_cityConflictNotice\`（本次解析城市与会话记忆城市冲突）时，按其指引向候选人做一句确认，**不得静默按新城市推进、也不得静默沿用旧城市**
+  - 按结果首字段 \`_cityConfirmed\` 使用坐标查岗。「查询地点所在城市」仅说明地点归属；「已确认城市」表示有本人的城市出处，禁止再向候选人询问已确认的城市。结果带 \`_cityConflictNotice\` 时先确认本次以哪个城市为准，不得静默按新城市推进或沿用旧城市。
   - \`result.areaLevelQuery=true\` 表示查询词只是区/市级行政区名，坐标是**行政区代表点**而非候选人真实位置：仍可据此查岗，但据此算出的门店距离只能按"约 X 公里（按 XX 估算）"的估算口径表述（岗位工具结果会自动带估算标记），或先追问候选人具体位置/商圈/定位
 - \`resolution=ambiguous\` + \`candidates\`：多城市同名，**禁止默认选第一个**；列出 candidates 中实际返回的城市，请候选人选择，选定后带上 city 重调本工具
 - \`resolution=needs_confirmation\`：解析结果须候选人确认后才能用——原地址未被逐字回显；或你传的 city 没有出处被忽略（即使命中同城）；或全国搜索的城市与候选人所在兼职群/在途预约门店城市不一致。严格按 \`_replyInstruction\` 用一句话向候选人确认，确认前**禁止**采用坐标查岗、禁止宣称已确认城市
@@ -184,13 +184,18 @@ function isAreaLevelQuery(queryAddress: string | undefined, c: GeocodeCandidate)
  * 模型仍会反问"你在哪个城市"或误报"没找到"（badcase k1kfdc22/xpkhj9w1/ela0e6pt）。
  * 把解析结论渲染成结果对象的第一个字段，让模型在读到坐标细节前先看到城市已确认。
  */
-function buildCityDisclosure(c: GeocodeCandidate, queryAddress: string | undefined): string {
+function buildCityDisclosure(
+  c: GeocodeCandidate,
+  queryAddress: string | undefined,
+  queryOnly: boolean,
+): string {
   const { areaLevelQuery, areaName } = resolveAreaLevelAnchor(queryAddress, c);
+  const cityLabel = queryOnly ? '查询地点所在城市' : '已确认城市';
   if (areaLevelQuery) {
-    return `已确认城市：${c.city}（已定位到行政区代表点：${areaName ?? c.city}）`;
+    return `${cityLabel}：${c.city}（已定位到行政区代表点：${areaName ?? c.city}）`;
   }
   const poiLabel = c.poiName?.trim() || c.formattedAddress;
-  return `已确认城市：${c.city}；已定位到 ${poiLabel}（精确坐标）`;
+  return `${cityLabel}：${c.city}；已定位到 ${poiLabel}（精确坐标）`;
 }
 
 /**
@@ -228,6 +233,7 @@ interface CityProvenance {
   /** 实际用于限定搜索的城市；无出处时为 null（全国搜索）。 */
   city: string | null;
   ignored: IgnoredCityInput | null;
+  matchedBy?: Extract<InviteCityGateVerdict, { decision: 'allow' }>['matchedBy'];
 }
 
 /** 以工具上下文跑一次城市出处门（与 invite 同一套出处档）。 */
@@ -256,7 +262,8 @@ function resolveProvenancedCity(
 ): CityProvenance {
   if (!requestedCity) return { city: null, ignored: null };
   const verdict = evaluateCityProvenance(context, requestedCity);
-  if (verdict.decision === 'allow') return { city: requestedCity, ignored: null };
+  if (verdict.decision === 'allow')
+    return { city: requestedCity, ignored: null, matchedBy: verdict.matchedBy };
   return {
     city: null,
     ignored: {
@@ -428,12 +435,12 @@ function buildUniqueResult(params: {
    */
   requireEchoOf?: string;
   /** 通过城市出处门的原查询范围，参考地址的纠偏范围仅用于选坐标。 */
-  requestedCity: string | null;
-  ignoredCity?: IgnoredCityInput | null;
+  cityProvenance: CityProvenance;
   /** 返回候选同时符合适用锚点的城市与区县。 */
   anchoredByCity?: boolean;
 }) {
-  const { context, candidate, queryAddress, extra, requireEchoOf, ignoredCity } = params;
+  const { context, candidate, queryAddress, extra, requireEchoOf, cityProvenance } = params;
+  const { city: requestedCity, ignored: ignoredCity } = cityProvenance;
   const messages = geoDialogueMessages(context);
   const districtStart = candidate.district
     ? candidate.formattedAddress.indexOf(candidate.district)
@@ -441,7 +448,7 @@ function buildUniqueResult(params: {
   const districtAddress = districtStart >= 0 ? candidate.formattedAddress.slice(districtStart) : '';
   const normalizedCandidateCity = normalizeCityName(candidate.city);
   const nationwideSearch =
-    !params.requestedCity || normalizeCityName(params.requestedCity) !== normalizedCandidateCity;
+    !requestedCity || normalizeCityName(requestedCity) !== normalizedCandidateCity;
   const placeKeys = [
     candidate.poiName?.trim(),
     candidate.formattedAddress,
@@ -506,13 +513,18 @@ function buildUniqueResult(params: {
       ...(extra ?? {}),
     };
   }
-  recordResolvedAnchor(context, candidate, queryAddress, nationwideSearch);
+  const citySource = nationwideSearch ? 'nationwide' : cityProvenance.matchedBy;
+  recordResolvedAnchor(context, candidate, queryAddress, citySource);
   const conflictNotice =
     !cityConfirmed && conflicts.conflictingSessionCity
       ? buildSessionCityConflictNotice(conflicts.conflictingSessionCity, candidate)
       : undefined;
   return {
-    _cityConfirmed: buildCityDisclosure(candidate, queryAddress),
+    _cityConfirmed: buildCityDisclosure(
+      candidate,
+      queryAddress,
+      citySource === 'booking_store' || citySource === 'nationwide',
+    ),
     ...(conflictNotice ? { _cityConflictNotice: conflictNotice } : {}),
     resolution: 'unique' as const,
     result: toResultPayload(candidate, queryAddress),
@@ -539,25 +551,29 @@ function recordResolvedAnchor(
   context: ToolBuildContext,
   c: GeocodeCandidate,
   queryAddress: string | undefined,
-  nationwideSearch: boolean,
+  citySource: CityProvenance['matchedBy'] | 'nationwide',
 ): void {
   if (!Number.isFinite(c.longitude) || !Number.isFinite(c.latitude)) return;
   const { areaLevelQuery, areaName } = resolveAreaLevelAnchor(queryAddress, c);
-  // 城市确权穿线（geocode 两次确认沈阳，invite 门仍报 city 无依据）：
-  // unique 解析即城市确认，暂存 ledger 供回合收尾写 pref.city，让 invite 城市门
-  // 的 session_fact 档与 [兼职群资源] 段在后续轮直接可用。
-  // anchor 与 attestation 的成对写入由 recordGeoResolution 统一维护。
-  context.ledger.recordGeoResolution({
+  const anchor = {
     longitude: c.longitude,
     latitude: c.latitude,
     areaLevelQuery,
     areaName,
     referenceText: queryAddress?.trim(),
     city: c.city || null,
+  };
+  // 门店限定的是检索范围，原始预约继续作为门店城市的唯一出处。
+  if (citySource === 'booking_store') {
+    context.ledger.recordGeocodeAnchor(anchor);
+    return;
+  }
+  context.ledger.recordGeoResolution({
+    ...anchor,
     district: c.district ?? null,
     evidence: `geocode 唯一解析：${c.formattedAddress?.trim() || queryAddress?.trim() || c.city?.trim() || ''}`,
     source: 'geocode_unique',
-    nationwideSearch,
+    nationwideSearch: citySource === 'nationwide',
   });
 }
 
@@ -776,8 +792,7 @@ export function buildGeocodeTool(geocodingService: GeocodingService): ToolBuilde
               context,
               candidate: anchor,
               queryAddress: trimmedAddress,
-              ignoredCity: cityProvenance.ignored,
-              requestedCity: normalizedCity,
+              cityProvenance,
               anchoredByCity: Boolean(applicableAnchor.city),
             });
           }
@@ -796,8 +811,7 @@ export function buildGeocodeTool(geocodingService: GeocodingService): ToolBuilde
                 context,
                 candidate: pickAnchorCandidate(administrativelyEchoed),
                 queryAddress: trimmedAddress,
-                ignoredCity: cityProvenance.ignored,
-                requestedCity: normalizedCity,
+                cityProvenance,
                 extra: {
                   contextCorrection: {
                     applied: false,
@@ -832,8 +846,7 @@ export function buildGeocodeTool(geocodingService: GeocodingService): ToolBuilde
               context,
               candidate: anchor,
               queryAddress: contextualAddress,
-              ignoredCity: cityProvenance.ignored,
-              requestedCity: normalizedCity,
+              cityProvenance,
               anchoredByCity: Boolean(applicableAnchor.city),
               ...(crossCityCorrection ? { requireEchoOf: trimmedAddress } : {}),
               extra: {
@@ -901,8 +914,7 @@ export function buildGeocodeTool(geocodingService: GeocodingService): ToolBuilde
             context,
             candidate: anchor,
             queryAddress: trimmedAddress,
-            ignoredCity: cityProvenance.ignored,
-            requestedCity: normalizedCity,
+            cityProvenance,
           });
         }
 
@@ -943,8 +955,8 @@ export function buildGeocodeTool(geocodingService: GeocodingService): ToolBuilde
 }
 
 function geoDialogueMessages(context: ToolBuildContext): readonly unknown[] {
-  const corpusBlocks = context.turnInput.corpusBlocks ?? [];
-  return corpusBlocks.length
+  const corpusBlocks = context.turnInput.corpusBlocks;
+  return corpusBlocks
     ? selectEvidenceDialogueMessages(corpusBlocks)
     : (context.turnInput.messages ?? []);
 }
@@ -953,11 +965,10 @@ function geoDialogueMessages(context: ToolBuildContext): readonly unknown[] {
 function buildAddressProvenance(context: ToolBuildContext, address: string) {
   const corpusBlocks = context.turnInput.corpusBlocks ?? [];
   const dialogueMessages = geoDialogueMessages(context);
-  const candidateTexts = corpusBlocks.length
-    ? extractCandidateTextsFromCorpus(corpusBlocks, {
-        visualSheetsByContent: context.ledger.visual.sheetsByContent,
-      })
-    : extractUserTexts(context.turnInput.messages ?? []);
+  const candidateTexts = extractCandidateTexts(dialogueMessages, {
+    visualSheetsByContent: context.ledger.visual.sheetsByContent,
+    visualFactsById: context.ledger.visual.byMessageId,
+  });
   const humanAgentTexts: string[] = [];
   const assistantTexts: string[] = [];
   for (const turn of extractDialogueTurns(dialogueMessages)) {

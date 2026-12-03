@@ -1,10 +1,14 @@
-import { formatLocalDate } from '@infra/utils/date.util';
+import { formatLocalDate, parseShanghaiTimestamp } from '@infra/utils/date.util';
 import { parseChineseNumberUnder100 } from '@resolution/candidate/value-shape';
 import { isHumanAgentTextMessage } from '@biz/message/utils/message-provenance.util';
-import { parseTimeContextAt, stripTimeContext } from '@resolution/signal/markers';
+import {
+  isVisualDescriptionText,
+  parseTimeContextAt,
+  stripMessageDecorations,
+  stripTimeContext,
+} from '@resolution/signal/markers';
 import type { ProactiveMemoryRecall } from '@memory/memory.service';
 import type { ReengagementBookingContext } from './booking-context';
-import { parseInterviewTimestamp } from './scenario-registry';
 
 const DAY_MS = 86_400_000;
 const CLOCK =
@@ -127,7 +131,7 @@ export function hasAttestedAiDeadline(
     now: number;
   },
 ): boolean {
-  const signupAt = parseInterviewTimestamp(booking?.signUpTime);
+  const signupAt = parseShanghaiTimestamp(booking?.signUpTime);
   const facts = deadlineFacts(normalizeNotice(message), now, now, signupAt);
   if (!facts.length) return true;
   const cited = normalizeNotice(quote);
@@ -147,9 +151,10 @@ export function hasAttestedAiDeadline(
   if (
     messages.some((entry) => {
       if (entry.role !== 'user' && !isHumanAgentTextMessage(entry)) return false;
+      if (isVisualDescriptionText(entry.content)) return false;
       const sentAt = messageSentAt(entry);
       if (signupAt !== undefined && (sentAt === null || sentAt < signupAt)) return false;
-      return supportsQuote(stripTimeContext(entry.content), sentAt);
+      return supportsQuote(stripMessageDecorations(entry.content), sentAt);
     })
   )
     return true;

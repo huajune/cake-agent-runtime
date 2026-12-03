@@ -13,6 +13,9 @@ export function buildConversationCorpus(messages: readonly unknown[]): CorpusBlo
     return [
       {
         id: `conversation-${index}`,
+        ...(typeof record.messageId === 'string' && record.messageId
+          ? { messageId: record.messageId }
+          : {}),
         domain: semantic.domain,
         role: semantic.role,
         content: record.content,
@@ -27,12 +30,16 @@ export function selectCorpusMessages(
     domains: readonly CorpusDomain[];
     roles: readonly CorpusRole[];
   },
-): Array<{ role: CorpusRole; content: unknown }> {
+): Array<Pick<CorpusBlock, 'role' | 'content' | 'messageId'>> {
   const domains = new Set(selection.domains);
   const roles = new Set(selection.roles);
   return blocks
     .filter((block) => domains.has(block.domain) && roles.has(block.role))
-    .map((block) => ({ role: block.role, content: block.content }));
+    .map(({ role, content, messageId }) => ({
+      role,
+      content,
+      ...(messageId ? { messageId } : {}),
+    }));
 }
 
 /**
@@ -42,7 +49,7 @@ export function selectCorpusMessages(
  */
 export function selectEvidenceDialogueMessages(
   blocks: readonly CorpusBlock[],
-): Array<{ role: CorpusRole; content: unknown }> {
+): Array<Pick<CorpusBlock, 'role' | 'content' | 'messageId'>> {
   return selectCorpusMessages(blocks, {
     domains: ['evidence'],
     roles: ['user', 'assistant'],

@@ -84,6 +84,16 @@ describe('ChatMessageRepository', () => {
     ]);
   });
 
+  it('图片降级显式清空旧 sheet，普通正文更新可保留原结构', async () => {
+    const query = makeQueryMock({ data: [{ chat_id: 'chat' }] });
+    mockSupabaseClient.from.mockReturnValue(query);
+    await repository.updateContentByMessageId('image', '风景照片', null);
+    expect(query.update).toHaveBeenLastCalledWith({ content: '风景照片', visual_facts: null });
+    await repository.updateContentByMessageId('image', '新正文');
+    expect(query.update).toHaveBeenLastCalledWith({ content: '新正文' });
+    expect(query.eq).toHaveBeenLastCalledWith('message_id', 'image');
+  });
+
   // ==================== saveChatMessage ====================
 
   describe('saveChatMessage', () => {

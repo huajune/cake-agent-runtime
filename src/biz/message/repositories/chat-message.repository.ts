@@ -802,7 +802,7 @@ export class ChatMessageRepository extends BaseRepository {
     content: string,
     // 视觉事实旁路（visual-fact-structuring §3.3）：与描述文本同一次 update 落
     // visual_facts jsonb，保证 sheet 与 content 永远同源成对（后写者赢，不撕裂）。
-    visualFacts?: Record<string, unknown>,
+    visualFacts?: Record<string, unknown> | null,
   ): Promise<{ chatId: string | null }> {
     if (!this.isAvailable()) {
       return { chatId: null };

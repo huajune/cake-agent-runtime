@@ -114,8 +114,6 @@ export function adjudicateCityClaims(
   if (!existing) return { decision: 'adopt', accepted: incoming };
   const previous = normalizeCityName(existing.value);
   const next = normalizeCityName(incoming.value);
-  if (previous === next) return { decision: 'same_value', accepted: existing };
-
   // 存量污染自愈：非法 archive 不享受任何水位保护。
   if (!previous || !isRecognizedCityName(previous)) {
     return { decision: 'adopt', accepted: incoming };
@@ -126,6 +124,7 @@ export function adjudicateCityClaims(
   const incomingScore =
     CONFIDENCE_PRIORITY[incoming.confidence] * 10 + PRODUCER_PRIORITY[incoming.producer];
   if (incomingScore > existingScore) return { decision: 'adopt', accepted: incoming };
+  if (previous === next) return { decision: 'same_value', accepted: existing };
   if (incomingScore < existingScore) {
     return { decision: 'reject_lower_priority', accepted: existing };
   }

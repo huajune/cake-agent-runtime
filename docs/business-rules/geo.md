@@ -54,12 +54,17 @@
 
 本轮本人预约的门店城市按预约来源供邀群核对。代报与未核验的同号工单只供人工核实，候选人的定位确权仍由地理账本维护。
 
-地理编码的城市入参和邀群共用城市出处门。定位分享优先于同轮异城地址解析，全国搜索的唯一结果可供查岗使用坐标。群邀请仍须有独立的候选人城市证据。
+地理编码的城市入参和邀群共用城市出处门。仅凭本人预约门店限定地理查询时，查岗可用返回的坐标，门店城市仍只保存在预约记录里。定位分享后连续查询同城及异城地点，城市账本保留定位分享的原始证据。全国搜索唯一命中可供查岗，后续本人同城定位可以提升会话城市的置信度。
+
+邀群遇到未核实的城市时，按本批次每张图片的消息 ID 检查保存状态。已有描述的图片沿用原记录，只对缺描述的地图提示补录。
 
 - 状态：现行基线
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/tools/geocode.tool.ts#buildGeocodeTool`
 - 落点：`src/tools/invite/invite-city-gate.ts#buildCityGateInput`
+- 落点：`src/resolution/geo/city-adjudicator.ts#adjudicateCityClaims`
+- 验证：`tests/tools/invite/group-invite-pipeline.spec.ts`
+- 验证：`tests/memory/short-term/session-state.service.spec.ts`
 - 落点：`src/tools/invite/post-booking-group-invite.ts#runPostBookingGroupInvite`
 - 验证：`tests/tools/tool/geocode.tool.spec.ts`
 - 验证：`tests/tools/invite/invite-city-gate.spec.ts`

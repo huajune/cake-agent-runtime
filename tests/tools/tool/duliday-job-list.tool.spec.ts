@@ -556,7 +556,20 @@ describe('buildJobListTool', () => {
         ...mockContext,
         recordJobListQuery,
         geocodeAnchors: [
-          { longitude: 116.4, latitude: 39.9, areaName: '朝阳区', areaLevelQuery: true, city: '北京' },
+          {
+            longitude: 116.4,
+            latitude: 39.9,
+            areaName: '朝阳区',
+            areaLevelQuery: true,
+            city: '北京',
+          },
+          {
+            longitude: coords.longitude + 0.001,
+            latitude: coords.latitude,
+            areaName: '邻近地标',
+            areaLevelQuery: false,
+            city: '上海',
+          },
           {
             ...coords,
             areaName: null,
@@ -572,6 +585,38 @@ describe('buildJobListTool', () => {
       resultCount: 0,
       signature: expect.any(String),
       areaName: '陆家嘴',
+    });
+  });
+
+  it('多个相邻地名都在坐标误差内且无精确匹配时，零结果不能作具体地名的证据', async () => {
+    mockSpongeService.fetchJobs.mockResolvedValue({ jobs: [], total: 0 });
+    const recordJobListQuery = jest.fn();
+    await executeTool(
+      {
+        ...mockContext,
+        recordJobListQuery,
+        geocodeAnchors: [
+          {
+            longitude: 121.501,
+            latitude: 31.2,
+            areaName: '地点甲',
+            areaLevelQuery: false,
+            city: '上海',
+          },
+          {
+            longitude: 121.499,
+            latitude: 31.2,
+            areaName: '地点乙',
+            areaLevelQuery: false,
+            city: '上海',
+          },
+        ],
+      },
+      { ...defaultInput, location: { longitude: 121.5, latitude: 31.2 } },
+    );
+    expect(recordJobListQuery).toHaveBeenCalledWith({
+      signature: expect.any(String),
+      resultCount: 0,
     });
   });
 
@@ -2254,6 +2299,55 @@ describe('buildJobListTool', () => {
       );
       expect(result._replyInstruction).not.toContain('若这个品牌名不是候选人说的');
     });
+
+    it.each([false, true])(
+      '带说明的图文消息逐段核验，截图发布方只在手打也提及时可作查岗出处 %s',
+      async (typed) => {
+        const text = '[图片消息] 发布方星巴克';
+        const spoken = typed ? '想看星巴克的岗位' : '还有岗位吗';
+        const context = createToolContext({
+          ledger: {
+            initialVisualFacts: [
+              {
+                messageId: 'poster',
+                content: text,
+                sheet: {
+                  kind: 'job_posting',
+                  degraded: false,
+                  rawDescription: '发布方星巴克',
+                  fields: [{ key: 'publisher', value: '星巴克', ownership: 'publisher' }],
+                },
+              },
+            ],
+          },
+          turnInput: {
+            corpusBlocks: [
+              {
+                id: 'block',
+                messageId: 'poster',
+                role: 'user',
+                domain: 'evidence',
+                content: [
+                  { type: 'text', text },
+                  { type: 'text', text: spoken },
+                ],
+              },
+            ],
+            currentUserMessage: text + '\n' + spoken,
+          },
+        });
+        const result = await executeTool(context, {
+          ...defaultInput,
+          cityNameList: ['佛山'],
+          brandAliasList: ['星巴克'],
+        });
+        expect(result.errorType).toBe(
+          typed
+            ? TOOL_ERROR_TYPES.JOB_LIST_NO_RESULTS
+            : TOOL_ERROR_TYPES.JOB_LIST_BRAND_NO_PROVENANCE,
+        );
+      },
+    );
 
     it('截图视觉事实里出现过的品牌名算出处', async () => {
       const context = createToolContext({

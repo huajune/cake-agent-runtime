@@ -1,13 +1,13 @@
 import { createTurnLedger } from '@agent/generator/preparation/turn-ledger';
 import { BookingContextLoaderService } from '@agent/generator/preparation/booking-context-loader.service';
 import { buildToolContext } from '@agent/generator/preparation/tool-context.builder';
+import { resolveEffectiveActiveBookingJobIds, resolveEffectiveFocusJob } from '@tools/shared/turn-job-context';
 import { buildRequestHandoffTool } from '@tools/request-handoff.tool';
 import type { TurnSourceSnapshot } from '@agent/generator/preparation/turn-data-loader.service';
 import type { BrandItem } from '@sponge/sponge.types';
 import type { CorpusBlock } from '@shared-types/corpus.types';
 import type { RecommendedJobSummary } from '@resolution/job/types';
 import { bookingBrandMismatch } from '@tools/booking/booking-guards.util';
-import { resolveBrands } from '@resolution/brand/brand-matcher';
 import { finalizeVisualFactSheet } from '@resolution/signal/visual';
 import { cityFixture, sessionFactsOf } from '../../../helpers/session-facts.fixture';
 import { readEpisodeWindow } from '../../../helpers/episode-window.fixture';
@@ -114,8 +114,8 @@ describe('resolveTurnContext', () => {
   it.each([
     ['麦当劳还有吗？我想报这个', '星巴克', '麦当劳'],
     ['麦当劳还有吗？我想报这个', '小龙', '麦当劳'],
-    ['小龙', '星巴克', null],
-    ['小龙和麦当劳还有吗？', '星巴克', null],
+    ['小龙', '星巴克', '星巴克'],
+    ['小龙和麦当劳还有吗？', '星巴克', '麦当劳'],
     ['不要星巴克', '星巴克', null],
     ['以前在麦当劳工作过', '星巴克', '星巴克'],
     ['你好', '小龙', null],
@@ -130,9 +130,15 @@ describe('resolveTurnContext', () => {
     (input.sources as TurnSourceSnapshot).brandCatalog = catalog;
     input.normalizedInput.currentTurnTexts = [text!];
     const ledger = createTurnLedger(resolveTurnContext(input).ledgerSeed);
-    ledger.recordImageBrands(resolveBrands(image, 'image_description', catalog), {
-      messageId: 'posting',
-    });
+    ledger.recordVisualFacts(
+      finalizeVisualFactSheet(
+        { kind: 'job_posting', fields: [{ key: 'brand', value: image }] },
+        image!,
+      ),
+      {
+        messageId: 'posting',
+      },
+    );
     expect(ledger.currentCandidateBrand?.canonicalName ?? null).toBe(expected);
     for (const target of ['麦当劳', '星巴克']) {
       const job = { basicInfo: { jobId: 1, brandName: target } };
@@ -189,9 +195,15 @@ describe('resolveTurnContext', () => {
     const ledger = createTurnLedger(resolveTurnContext(input).ledgerSeed);
     expect(ledger.currentCandidateBrand?.canonicalName ?? null).toBe(expected);
     if (expected) {
-      ledger.recordImageBrands(resolveBrands('麦当劳', 'image_description', catalog), {
-        messageId: '本轮图',
-      });
+      ledger.recordVisualFacts(
+        finalizeVisualFactSheet(
+          { kind: 'job_posting', fields: [{ key: 'brand', value: '麦当劳' }] },
+          '麦当劳新岗位',
+        ),
+        {
+          messageId: '本轮图',
+        },
+      );
       expect(ledger.currentCandidateBrand?.canonicalName).toBe('麦当劳');
       expect(ledger.visual.brandResolutions).toHaveLength(1);
     }
@@ -688,11 +700,13 @@ function collect(
   contactName?: string,
 ): ReadonlySet<string> | null {
   const input = buildResolverInput({ contactName });
-  return resolveTurnContext({
-    ...input,
-    sources: { ...(input.sources as TurnSourceSnapshot), ...snapshot },
-    conversationCorpusBlocks: blocks,
-  }).ledgerSeed.mentionedBrands as ReadonlySet<string> | null;
+  return createTurnLedger(
+    resolveTurnContext({
+      ...input,
+      sources: { ...(input.sources as TurnSourceSnapshot), ...snapshot },
+      conversationCorpusBlocks: blocks,
+    }).ledgerSeed,
+  ).mentionedBrands;
 }
 
 function message(content: string, role: 'user' | 'assistant' = 'user'): CorpusBlock {
@@ -723,6 +737,44 @@ it.each(['none', 'active'] as const)('面后岗位在 %s 中只作品牌提及�
   expect(resolved.toolModel.archive.activeBookingJobIds).toEqual([]);
   expect(resolved.toolModel.archive.bookingWorkOrders).toEqual([]);
   expect(resolved.ledgerSeed.currentFocusJob).toBeNull();
+});
+
+it('开轮预约被核实为他人后，撤回该工单提供的岗位出处和兜底焦点', () => {
+  const input = buildResolverInput();
+  const resolved = resolveTurnContext({
+    ...input,
+    sources: {
+      ...(input.sources as TurnSourceSnapshot),
+      booking: {
+        state: 'active',
+        source: 'active_booking',
+        syncing: false,
+        entries: [
+          {
+            workOrder: {
+              workOrderId: 701,
+              jobId: 71,
+              jobName: '门店店员',
+              currentStatus: '约面待确认',
+            } as never,
+          },
+        ],
+      },
+    },
+  });
+  const ledger = createTurnLedger(resolved.ledgerSeed, resolved.toolModel.archive);
+  const context = buildToolContext(resolved.toolModel, ledger);
+  expect(context.archive.recalledJobIds).toEqual([71]);
+  expect(resolveEffectiveFocusJob(context)?.jobId).toBe(71);
+
+  ledger.recordConfirmedBooking({ jobId: 71, workOrderId: 701, ownedByCandidate: false });
+  expect(context.archive.recalledJobIds).toEqual([]);
+  expect(context.archive.isRecalledJobId(71)).toBe(false);
+  expect(resolveEffectiveActiveBookingJobIds(context)).toEqual([]);
+  expect(resolveEffectiveFocusJob(context)).toBeNull();
+  ledger.recordFetchedJobs([{ jobId: 71 } as RecommendedJobSummary]);
+  expect(context.archive.isRecalledJobId(71)).toBe(true);
+  expect(resolveEffectiveActiveBookingJobIds(context)).toEqual([]);
 });
 
 it.each([
@@ -775,6 +827,13 @@ it.each([
     {} as never,
   );
   expect(receipt).toMatchObject({ sideEffect: { workOrderId: order, jobId: job } });
+  if (pointers.includes(703)) {
+    const inquiry = await handoff.execute!(
+      { reasonCode: 'salary_admin_inquiry', reason: '工资规则' },
+      {} as never,
+    );
+    expect(inquiry).toMatchObject({ sideEffect: { workOrderId: null, jobId: null } });
+  }
   expect(longTerm.getActiveBookings).toHaveBeenCalledTimes(1);
 });
 

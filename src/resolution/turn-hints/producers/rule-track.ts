@@ -19,7 +19,11 @@ import {
 import type { CandidateParseResult } from '@resolution/candidate/types';
 import { matchIdentityStatement } from '@resolution/candidate/student-identity';
 import { decideLaborFormIntent } from '@resolution/labor-form';
-import { visualJobNames, type VisualSheetIndex } from '@resolution/signal/visual';
+import {
+  visualJobNames,
+  type VisualFactEntry,
+  type VisualSheetIndex,
+} from '@resolution/signal/visual';
 import { resolveExtractionScope } from '../admission';
 import type {
   TurnHint,
@@ -274,13 +278,20 @@ export interface ProduceTurnHintsOptions {
 }
 
 export function produceTurnHints(
-  userMessages: string[],
+  userMessages: readonly (string | VisualFactEntry)[],
   brandData: BrandItem[],
   options?: ProduceTurnHintsOptions,
 ): TurnHints | null {
-  const normalizedMessages = userMessages
-    .map((message) => stripQuotedBlocks(message.trim()))
-    .filter(Boolean);
+  const normalizedMessages = userMessages.flatMap((input) => {
+    const text = typeof input === 'string' ? input : (input.content ?? input.sheet.rawDescription);
+    const message = stripQuotedBlocks(text.trim());
+    if (!message) return [];
+    const sheet =
+      typeof input === 'string'
+        ? options?.visualSheetsByContent?.get(stripTimeContextSuffix(message).trim())
+        : input.sheet;
+    return [{ message, sheet }];
+  });
   if (normalizedMessages.length === 0) return null;
 
   const sink: RuleClaimSink = {
@@ -289,19 +300,12 @@ export function produceTurnHints(
     assertedAt: new Date().toISOString(),
     sequence: 0,
   };
-  // 查表键必须剥时间后缀（评审阻断项）：map 键是 DB 原始内容（无后缀），
-  // 而生产窗口消息带 injectTimeContext 注入的 `\n[消息发送时间：…]` 后缀——不剥则
-  // 查表永远 miss，sheet 授权域静默失效、全部回落文本兜底（测试曾因 fixture 无后缀漏过）。
-  const sheetFor = (message: string) =>
-    options?.visualSheetsByContent?.get(stripTimeContextSuffix(message).trim());
-
   // 品牌收口（§9.2）：本函数不内联直写 preferences.brands——品牌真相唯一存储是
   // facts.brand（写入只经 reducer），preferences.brands 已退役、读边界恒 null。
   // 品牌线索仍产出到 reasoning 供排障与提取 prompt 参考。
   // R2 发布方剔除：带 job_posting sheet 的消息，品牌线索只吃 key=brand 字段值
   // （发布方公司名在 key=publisher，不进品牌语料）；其余消息照旧全文。
-  const hintCorpus = normalizedMessages.map((message) => {
-    const sheet = sheetFor(message);
+  const hintCorpus = normalizedMessages.map(({ message, sheet }) => {
     if (sheet === null) return '';
     if (sheet && !sheet.degraded && sheet.kind === 'job_posting') {
       return visualJobNames(sheet).join('；');
@@ -331,8 +335,7 @@ export function produceTurnHints(
   //   候选人发地图截图指位置是被期待的能力（badcase oaz6inzf 的诉求正是"图上已经
   //   看到是北京了还问城市"），一刀切会把它打掉；
   // - 品牌线索同理，图片品牌解析是 §10.2 的显式通道。
-  for (const message of normalizedMessages) {
-    const sheet = sheetFor(message);
+  for (const { message, sheet } of normalizedMessages) {
     if (sheet === null) continue;
     const scope = resolveExtractionScope(message, sheet);
     const isSelfReported = scope.identity;

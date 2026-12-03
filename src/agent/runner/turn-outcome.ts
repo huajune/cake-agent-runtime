@@ -8,6 +8,7 @@ import {
 import type { OutputGuardDecision } from '../guardrail/output/output-guardrail.service';
 import { OutboundReplySanitizer } from '../guardrail/output/sanitizer/outbound-reply-sanitizer';
 import { STALE_INPUT_REASON_CODE } from '@tools/shared/tool-error-types';
+import { resolveEffectiveFocusJob } from '@tools/shared/turn-job-context';
 import { buildHandoffIdempotencyKey } from './handoff-idempotency';
 import { buildPreHandoffReceipt } from './handoff-receipt';
 import {
@@ -397,13 +398,8 @@ export function classifyReviewedOutcome(
 
 /** 承诺对账落底账用的焦点岗位：工具确权焦点 → prep 焦点 → 记忆快照焦点。 */
 function resolveFocusJobId(result: ReviewedResultLike): number | null {
-  const jobs = result.turnLedger?.jobs;
-  return (
-    jobs?.attestedFocusJob?.jobId ??
-    jobs?.currentFocusJob?.jobId ??
-    result.memorySnapshot?.currentFocusJob?.jobId ??
-    null
-  );
+  const focus = result.turnLedger && resolveEffectiveFocusJob({ ledger: result.turnLedger });
+  return focus?.jobId ?? result.memorySnapshot?.currentFocusJob?.jobId ?? null;
 }
 
 function sanitizeResponseMessages(

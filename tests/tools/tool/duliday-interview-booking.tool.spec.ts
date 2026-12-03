@@ -1,6 +1,6 @@
 import { collectCityGateContextInputs } from '@tools/invite/invite-city-gate';
-import { resolveEffectiveBookingWorkOrders } from '@tools/shared/turn-job-context';
-import { resolveBrands } from '@resolution/brand/brand-matcher';
+import { resolveEffectiveBookingWorkOrders, resolveEffectiveOwnedBookings } from '@tools/shared/turn-job-context';
+import { finalizeVisualFactSheet } from '@resolution/signal/visual';
 import { spongeActionCompletion } from '@tools/actions/business-action.util';
 import type { ToolActionService } from '@tools/actions/tool-action.service';
 import {
@@ -13,6 +13,7 @@ import { getTomorrowDate } from '@infra/utils/date.util';
 import type { ToolBuildContext } from '@shared-types/tool.types';
 import type { TurnOutcome } from '@agent/runner/agent-runner.types';
 import { resolveReplaySkipDecision } from '@agent/runner/turn-outcome';
+import { buildPreHandoffReceipt } from '@agent/runner/handoff-receipt';
 import { buildInterviewBookingTool } from '@tools/duliday-interview-booking.tool';
 import type { PostBookingGroupInviteOutcome } from '@tools/invite/post-booking-group-invite';
 import { STALE_INPUT_REASON_CODE, TOOL_ERROR_TYPES } from '@tools/shared/tool-error-types';
@@ -155,6 +156,7 @@ describe('duliday_interview_booking（form → labelList）', () => {
     jest.clearAllMocks();
     currentForm = readyForm();
     context = createToolContext({
+      ledger: { brandCatalog: [{ name: '奥乐齐', aliases: [] }] },
       session: {
         corpId: 'corp-1',
         userId: 'user-1',
@@ -522,8 +524,11 @@ describe('duliday_interview_booking（form → labelList）', () => {
   });
 
   it('同轮预检凭据也不能把候选人报名提交到另一个品牌', async () => {
-    context.ledger.recordImageBrands(
-      resolveBrands('奥乐齐', 'image_description', [{ name: '奥乐齐', aliases: [] }]),
+    context.ledger.recordVisualFacts(
+      finalizeVisualFactSheet(
+        { kind: 'job_posting', fields: [{ key: 'brand', value: '奥乐齐' }] },
+        '奥乐齐招人',
+      ),
       { messageId: 'image' },
     );
     const result = await execute({ jobId: 100 });
@@ -534,8 +539,11 @@ describe('duliday_interview_booking（form → labelList）', () => {
 
   it('已约岗位优先返回重复回执，即使本轮另提品牌', async () => {
     context.ledger.recordConfirmedBooking({ jobId: 100, workOrderId: 77, ownedByCandidate: true });
-    context.ledger.recordImageBrands(
-      resolveBrands('奥乐齐', 'image_description', [{ name: '奥乐齐', aliases: [] }]),
+    context.ledger.recordVisualFacts(
+      finalizeVisualFactSheet(
+        { kind: 'job_posting', fields: [{ key: 'brand', value: '奥乐齐' }] },
+        '奥乐齐招人',
+      ),
       { messageId: 'image' },
     );
     const result = await execute({ jobId: 100 });
@@ -663,7 +671,10 @@ describe('duliday_interview_booking（form → labelList）', () => {
     expect(context.ledger.jobs.confirmedBookings).toContainEqual(
       expect.objectContaining({ ownedByCandidate: false, storeCity: '上海' }),
     );
-    expect(resolveEffectiveBookingWorkOrders(context)).toEqual([]);
+    expect(resolveEffectiveOwnedBookings(context)).toEqual([]);
+    expect(resolveEffectiveBookingWorkOrders(context)).toContainEqual(
+      expect.objectContaining({ workOrderId: 9001, ownedByCandidate: false }),
+    );
     expect(collectCityGateContextInputs(context).bookingStoreCities).toEqual([]);
     expect(context.ledger.geo.cityAttestation).toBeUndefined();
     expect(result._replyInstruction).toContain('只有告知成功后才能处理下一位候选人');
@@ -954,6 +965,10 @@ describe('duliday_interview_booking（form → labelList）', () => {
       expect(result._replyInstruction).toContain('reasonCode="duplicate_signup"');
       expect(result.existingInterviewTime).toBeUndefined();
       expect(result._existingInterviewTimeHuman).toBeUndefined();
+      expect(
+        buildPreHandoffReceipt([{ toolName: 'duliday_interview_booking', args: {}, result }])?.text,
+      ).toContain('核实报名归属');
+      expect(context.ledger.jobs.bookingSucceeded).toBe(false);
       expect(context.ledger.jobs.confirmedBookings).toEqual([]);
       expect(context.ledger.jobs.confirmedBookingJobIds).toEqual([]);
       expect(resolveEffectiveBookingWorkOrders(context)).toEqual([]);
@@ -1117,7 +1132,7 @@ describe('duliday_interview_booking（form → labelList）', () => {
       sponge.fetchJobs.mockResolvedValue({
         jobs: [{ ...JOB, basicInfo: { ...JOB.basicInfo, cityName: '杭州' } }],
       });
-      const otherJobOrder = { ...order, jobId: 200 };
+      const otherJobOrder = { ...order, jobId: '200' };
       sponge.fetchSignupWorkOrders
         .mockResolvedValueOnce({ workOrders: [] })
         .mockResolvedValueOnce({ workOrders: [otherJobOrder] })
@@ -1285,8 +1300,15 @@ describe('duliday_interview_booking（form → labelList）', () => {
       workOrderId: 467600,
       scheduleDraft: { selectedInterviewTime: '2026-09-23 10:30:00', sourceText: '明天十点半' },
     };
-    context.ledger.recordBookingAttempt(true);
-    const result = await execute({ jobId: 100, interviewTime: '2026-09-23 10:30:00' });
+    context.ledger.recordConfirmedBooking({
+      jobId: 100,
+      workOrderId: 467600,
+      ownedByCandidate: true,
+      interviewTime: '2026-09-23 10:30:00',
+    });
+    // 另一笔失败不能取消这张已经落地的工单；回放参数中的新时间不能替代实际登记时间。
+    context.ledger.recordBookingAttempt(false);
+    const result = await execute({ jobId: 100, interviewTime: '2026-10-26 10:30:00' });
     expect(result.errorType).toBe(TOOL_ERROR_TYPES.BOOKING_ALREADY_BOOKED);
     expect(result.existingWorkOrderId).toBe(467600);
     expect(result.alreadyBookedSource).toBe('same_turn_submitted_form');
@@ -1305,11 +1327,35 @@ describe('duliday_interview_booking（form → labelList）', () => {
 
   it('表单 submitted 但本轮账本无成功记录时仍拒绝，旧工单不冒充本轮成功', async () => {
     currentForm = { ...readyForm(), workOrderId: 467600 };
+    context.ledger.recordConfirmedBooking({
+      jobId: 100,
+      workOrderId: 467601,
+      ownedByCandidate: true,
+    });
+    context.ledger.recordBookingAttempt(true);
     const result = await execute({ jobId: 100 });
     expect(result.errorType).toBe(TOOL_ERROR_TYPES.BOOKING_REJECTED);
     expect(result._outcome).toContain('submitted');
     expect(sponge.bookInterview).not.toHaveBeenCalled();
     expect(context.ledger.jobs.bookingSucceeded).toBe(false);
+  });
+
+  it('已提交本人单后，另一人的旧表单被拒；随后重放本人单仍只回执原工单', async () => {
+    const first = await execute({ jobId: 100 });
+    expect(first).toMatchObject({ success: true, workOrderId: 9001 });
+    const submitted = structuredClone(currentForm);
+    currentForm = { ...submitted, candidateScope: 'additional', workOrderId: 9002 };
+    const other = await execute({ jobId: 100 });
+    expect(other.errorType).toBe(TOOL_ERROR_TYPES.BOOKING_REJECTED);
+    expect(context.ledger.jobs.bookingSucceeded).toBe(false);
+    currentForm = submitted;
+    const replay = await execute({ jobId: 100, interviewTime: '2099-03-01 10:00:00' });
+    expect(replay).toMatchObject({
+      existingWorkOrderId: 9001,
+      alreadyBookedSource: 'same_turn_submitted_form',
+    });
+    expect(replay.existingInterviewTime).toBeUndefined();
+    expect(sponge.bookInterview).toHaveBeenCalledTimes(1);
   });
 
   it('成功但缺 workOrderId 时表单转人工，阻止重复提交', async () => {
@@ -1435,6 +1481,42 @@ describe('duliday_interview_booking（form → labelList）', () => {
       const result = await executeWithInvite();
       expect(result.success).toBe(true);
       expect(groupInvite.invite).toHaveBeenCalledWith(expect.objectContaining({ city: '南京' }));
+    });
+
+    it('另一张本人在途工单即使缺岗位号也排除首次报名自动拉群', async () => {
+      context.archive.bookingWorkOrders = [
+        { source: 'active_booking', jobId: null, workOrderId: 800, storeCity: '北京' },
+      ];
+      const result = await executeWithInvite();
+      expect(result.success).toBe(true);
+      expect(result.groupInvite.skippedReason).toBe('not_first_booking');
+      expect(groupInvite.invite).not.toHaveBeenCalled();
+    });
+
+    it('同品牌另一岗位旧工单的邀群结果未知时，人工卡片保留真实工单与原岗位', async () => {
+      sponge.bookInterview.mockResolvedValue({
+        success: false,
+        code: -9,
+        message: '已报名该品牌',
+        duplicateSignupReason: 'already_registered',
+      });
+      const old = {
+        workOrderId: 9010,
+        jobId: '200',
+        brandName: JOB.basicInfo.brandName,
+        candidateName: '兮兮',
+        currentStatus: '约面成功',
+        interviewTime: `${getTomorrowDate()} 13:30:00`,
+      };
+      sponge.fetchSignupWorkOrders
+        .mockResolvedValueOnce({ workOrders: [] })
+        .mockResolvedValue({ workOrders: [old] });
+      groupInvite.invite.mockResolvedValue({ success: false, reason: 'result_unknown' });
+      const receipt = await executeWithInvite();
+      expect(receipt).toMatchObject({
+        matchedBy: 'brand',
+        sideEffect: { reasonCode: 'group_invite_failed', workOrderId: 9010, jobId: 200 },
+      });
     });
 
     it('报名成功后直接拉群：结果进回执、回复指令要求只按结果说话、运营事件带口径', async () => {

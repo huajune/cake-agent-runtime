@@ -1507,6 +1507,26 @@ describe('SessionStateService（S1-S6）', () => {
     );
   });
 
+  it('上轮全国搜索只记 medium，下轮同城定位可升级，后续全国搜索保留定位出处', async () => {
+    const nationwide = {
+      city: '北京',
+      source: 'geocode_unique' as const,
+      nationwideSearch: true,
+      evidence: '全国地点查询',
+    };
+    const share = { city: '北京市', source: 'location_share' as const, evidence: '候选人定位分享' };
+    for (const attestation of [nationwide, share, nationwide]) {
+      await service.saveToolAttestedCity('corp-1', 'user-1', 'session-4', attestation);
+    }
+    expect(
+      (await service.getFacts('corp-1', 'user-1', 'session-4'))?.preferences.city,
+    ).toMatchObject({
+      value: '北京',
+      confidence: 'high',
+      evidence: share.evidence,
+    });
+  });
+
   it('城市确权后剔除白名单能反推为其他城市的区域/地点，白名单外的值保留', async () => {
     hash = {
       facts: softFacts({ district: ['栖霞', '我浦江'], location: ['陆家嘴', '某某小区'] }),

@@ -912,6 +912,34 @@ describe('geocode tool', () => {
   });
 
   describe('城市出处回执与全国搜交叉核对（BadCase 复核 [17]：佛山候选人说王府井被推北京）', () => {
+    it.each(['resume', 'job_posting'] as const)(
+      '地址公证按消息 ID 区分同正文的简历和招聘图 %s',
+      async (kind) => {
+        const content = '[图片消息] 地址：漕宝路';
+        const images = (['resume', 'job_posting'] as const).map((type) => ({
+          messageId: type,
+          content,
+          sheet: finalizeVisualFactSheet(
+            { kind: type, fields: [{ key: 'address', value: '漕宝路' }] },
+            content,
+          ),
+        }));
+        const ctx = createToolContext({
+          ledger: { initialVisualFacts: images },
+          turnInput: {
+            corpusBlocks: [
+              { id: 'evidence', messageId: kind, role: 'user', domain: 'evidence', content },
+            ],
+          },
+        });
+        (mockGeocodingService.searchCandidates as jest.Mock).mockResolvedValue([]);
+        const result = await run(ctx, { address: '漕宝路' });
+        expect(result._addressProvenance).toMatchObject({
+          matchedBy: kind === 'resume' ? 'candidate_text' : 'tool_result',
+        });
+      },
+    );
+
     it('全国群不构成城市冲突，唯一全国搜索结果仍可使用', async () => {
       const ctx = createToolContext({
         session: { userId: 'u', corpId: 'c', sessionId: 's' },
@@ -1245,8 +1273,8 @@ describe('geocode tool', () => {
       },
     );
 
-    it.each(['booking', 'map'] as const)(
-      '本轮本人预约或上轮地图可独立支持地理查询 %s',
+    it.each(['booking', 'map', 'confirmed_question'] as const)(
+      '按已有出处查岗，只有独立的本人位置证据进入城市确权 %s',
       async (source) => {
         const sheet = finalizeVisualFactSheet(
           { kind: 'map_location', fields: [{ key: 'city', value: '杭州市' }] },
@@ -1259,18 +1287,50 @@ describe('geocode tool', () => {
                 ? [{ messageId: 'map', content: '[图片消息] 杭州市地图', sheet }]
                 : [],
           },
-          turnInput: { messages: [{ role: 'user', content: '文三路附近' }] },
+          turnInput: {
+            messages:
+              source === 'confirmed_question'
+                ? [
+                    { role: 'assistant', content: '你现在在杭州吗？' },
+                    { role: 'user', content: '是的' },
+                  ]
+                : [{ role: 'user', content: '文三路附近' }],
+          },
         });
-        if (source === 'booking')
+        if (source !== 'map')
           ctx.ledger.recordConfirmedBooking({
             jobId: 2,
             storeCity: '杭州',
             ownedByCandidate: true,
           });
         expect(ctx.ledger.geo.cityAttestation).toBeUndefined();
-        (mockGeocodingService.searchCandidates as jest.Mock).mockResolvedValue([]);
-        await run(ctx, { address: '文三路', city: '杭州' });
+        (mockGeocodingService.searchCandidates as jest.Mock).mockResolvedValue([
+          makeCandidate({
+            city: '杭州市',
+            district: '西湖区',
+            poiName: '文三路',
+            formattedAddress: '杭州市西湖区文三路',
+            longitude: 120.13,
+            latitude: 30.28,
+          }),
+        ]);
+        const result = await run(ctx, { address: '文三路', city: '杭州' });
+        expect(result.resolution).toBe('unique');
         expect(mockGeocodingService.searchCandidates).toHaveBeenCalledWith('文三路', '杭州');
+        expect(ctx.ledger.geo.anchors.at(-1)).toMatchObject({
+          city: '杭州市',
+          longitude: 120.13,
+          latitude: 30.28,
+        });
+        if (source === 'booking') {
+          expect(ctx.ledger.drain().geo.cityAttestation).toBeUndefined();
+          expect(String(result._cityConfirmed)).toContain('查询地点');
+        } else {
+          expect(ctx.ledger.geo.cityAttestation).toMatchObject({
+            city: '杭州市',
+            nationwideSearch: false,
+          });
+        }
       },
     );
 

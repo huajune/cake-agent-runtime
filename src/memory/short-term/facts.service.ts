@@ -66,7 +66,11 @@ import type { BrandResolution } from '@resolution/brand/brand-resolution.types';
 import { produceValidatedBrandIntents } from '@resolution/brand/intent-producer';
 import { decideGeoPreferenceClear } from '@resolution/geo/preference-clear';
 import { normalizeCityName, pruneGeoPreferencesForCity } from '@resolution/geo';
-import { adjudicateCityClaims, cityClaimFromFact } from '@resolution/geo/city-adjudicator';
+import {
+  adjudicateCityClaims,
+  cityClaimFromFact,
+  type CityAdjudicationDecision,
+} from '@resolution/geo/city-adjudicator';
 import { decideLaborFormIntent, type LaborFormIntentDecision } from '@resolution/labor-form';
 import { parseTimeContextAt, stripTimeContext } from '@resolution/signal/markers';
 import { formatCurrentTime } from '@infra/utils/date.util';
@@ -401,18 +405,30 @@ export class SessionFactsService {
     userId: string,
     sessionId: string,
     preferences: SessionFacts['preferences'],
-  ): Promise<void> {
+  ): Promise<CityAdjudicationDecision | undefined> {
     const state = await this.getSessionState(corpId, userId, sessionId);
     const base = state.facts ?? (SessionFactsSchema.parse(FALLBACK_EXTRACTION) as SessionFacts);
+    const { city, ...otherPreferences } = preferences;
+    const decision =
+      isSessionFactValue(city) && typeof city.value === 'string'
+        ? adjudicateCityClaims(cityClaimFromFact(base.preferences.city), cityClaimFromFact(city))
+            .decision
+        : undefined;
+    if (
+      decision &&
+      decision !== 'adopt' &&
+      Object.values(otherPreferences).every((value) => value == null)
+    )
+      return decision;
+    const updated = this.mergePreferences(base.preferences, { ...otherPreferences, city: null });
+    if (city && (!decision || decision === 'adopt')) updated.city = city;
     const merged = SessionFactsSchema.parse({
       interview_info: base.interview_info,
-      preferences: this.pruneCrossCityGeoPreferences(
-        this.mergePreferences(base.preferences, preferences),
-        { corpId, userId, sessionId },
-      ),
+      preferences: this.pruneCrossCityGeoPreferences(updated, { corpId, userId, sessionId }),
       brand: base.brand,
     }) as SessionFacts;
     await this.patchSessionState(corpId, userId, sessionId, { facts: merged });
+    return decision;
   }
 
   /**
@@ -520,24 +536,10 @@ export class SessionFactsService {
     const normalized = normalizeCityName(attestation.city);
     if (!normalized) return 'skipped_invalid';
 
-    const state = await this.getSessionState(corpId, userId, sessionId);
-    const previous = state.facts?.preferences.city ?? null;
     const confidence =
       attestation.source === 'geocode_unique' && attestation.nationwideSearch === true
         ? 'medium'
         : 'high';
-    const incoming = cityClaimFromFact({
-      value: normalized,
-      confidence,
-      source: 'system',
-      evidence: attestation.evidence,
-      extractedAt: new Date().toISOString(),
-    });
-    const adjudication = adjudicateCityClaims(cityClaimFromFact(previous), incoming);
-    if (adjudication.decision === 'reject_invalid') return 'skipped_invalid';
-    if (adjudication.decision === 'same_value') return 'skipped_same_city';
-    if (adjudication.decision !== 'adopt') return 'skipped_city_conflict';
-
     const preferences = (
       SessionFactsSchema.parse({
         ...FALLBACK_EXTRACTION,
@@ -552,8 +554,10 @@ export class SessionFactsService {
         },
       }) as SessionFacts
     ).preferences;
-    await this.savePreferences(corpId, userId, sessionId, preferences);
-    return 'written';
+    const decision = await this.savePreferences(corpId, userId, sessionId, preferences);
+    if (decision === 'reject_invalid') return 'skipped_invalid';
+    if (decision === 'same_value') return 'skipped_same_city';
+    return decision === 'adopt' ? 'written' : 'skipped_city_conflict';
   }
 
   private deriveReengagementState(
@@ -952,16 +956,6 @@ export class SessionFactsService {
       preferences.location = this.preferenceTombstone('候选人明确表示地点不限');
     }
     this.applyLaborFormIntent(preferences, llmOutcome, laborFormDecision);
-
-    // city 的所有写方共用同一个裁决器。
-    const incomingCity = preferences.city;
-    if (isSessionFactValue(incomingCity) && typeof incomingCity.value === 'string') {
-      const adjudication = adjudicateCityClaims(
-        cityClaimFromFact(previousFacts?.preferences.city ?? null),
-        cityClaimFromFact(incomingCity),
-      );
-      if (adjudication.decision !== 'adopt') preferences.city = null;
-    }
 
     await this.savePreferences(corpId, userId, sessionId, preferences);
 

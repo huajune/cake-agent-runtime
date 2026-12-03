@@ -139,9 +139,8 @@ export function buildRequestHandoffTool(
         const isOnboarding = reasonCode === 'onboarding_paperwork';
         // 面后归属和在途状态已在开轮快照裁决过。旧调用方没有该快照时，仍可读取本人的指针。
         const readLegacyPointers =
-          !isOnboarding ||
-          (context.archive.bookingWorkOrders === undefined &&
-            context.archive.recentPostInterviewEntries === undefined);
+          context.archive.bookingWorkOrders === undefined &&
+          context.archive.recentPostInterviewEntries === undefined;
         const pointers = readLegacyPointers
           ? await longTermService
               .getActiveBookings(context.session.corpId, context.session.userId)
@@ -161,13 +160,26 @@ export function buildRequestHandoffTool(
         const activeBooking = selectCandidateBookingPointers(pointers, snapshotRefs).find(
           (pointer) => !postIds.has(pointer.work_order_id),
         );
-        const snapshotWorkOrder =
-          snapshotRefs.find(isOwnedBookingWorkOrder) ?? (isOnboarding ? null : snapshotRefs[0]);
-        const outOfBandWorkOrder = snapshotRefs.find((ref) => ref.source === 'out_of_band') ?? null;
         const isModifyAppointment = reasonCode === 'modify_appointment';
+        const verifyOwnership =
+          isModifyAppointment ||
+          reasonCode === 'out_of_band_booking_inquiry' ||
+          reasonCode === 'duplicate_signup';
+        const reviewRef =
+          verifyOwnership &&
+          snapshotRefs.length === 1 &&
+          context.archive.bookingWorkOrders?.some(
+            (ref) => ref.workOrderId === snapshotRefs[0].workOrderId,
+          )
+            ? snapshotRefs[0]
+            : null;
+        const snapshotWorkOrder = snapshotRefs.find(isOwnedBookingWorkOrder) ?? reviewRef;
+        const outOfBandWorkOrder = snapshotRefs.find((ref) => ref.source === 'out_of_band') ?? null;
         const resolvedId = context.ledger.jobs.resolvedWorkOrderId;
         const turnResolvedWorkOrderId =
-          !isOnboarding && resolvedId != null && !postIds.has(resolvedId) ? resolvedId : undefined;
+          verifyOwnership && resolvedId != null && !postIds.has(resolvedId)
+            ? resolvedId
+            : undefined;
         let workOrderId =
           (isModifyAppointment ? turnResolvedWorkOrderId : undefined) ??
           snapshotWorkOrder?.workOrderId ??
@@ -209,11 +221,14 @@ export function buildRequestHandoffTool(
             : activeBooking
               ? (activeBooking.job_id ?? null)
               : (activeJobIds[0] ?? null);
+        } else if (verifyOwnership && workOrderId != null) {
+          jobId =
+            snapshotRefs.find((ref) => ref.workOrderId === workOrderId)?.jobId ??
+            (turnResolvedWorkOrderId === workOrderId ? context.ledger.jobs.resolvedJobId : null) ??
+            pointers.find((pointer) => pointer.work_order_id === workOrderId)?.job_id ??
+            null;
         } else {
           jobId =
-            (isModifyAppointment && turnResolvedWorkOrderId != null
-              ? context.ledger.jobs.resolvedJobId
-              : undefined) ??
             context.ledger.jobs.confirmedBookings.find(
               (booking) =>
                 booking.ownedByCandidate &&

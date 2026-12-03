@@ -209,6 +209,7 @@ describe('buildModifyInterviewTimeTool', () => {
         expect.anything(),
       );
       expect(result).toMatchObject({ success: true, workOrderId: 464227 });
+      expect(context.ledger.jobs.resolvedWorkOrderId).toBe(464227);
       // 带外工单的改约事件带来源标记；成功后失效该候选人的快照缓存
       expect(opsEventsRecorder.recordEvent).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -232,7 +233,7 @@ describe('buildModifyInterviewTimeTool', () => {
       });
 
       expect(spongeService.modifyInterviewTime).not.toHaveBeenCalled();
-      expect(context.ledger.jobs.resolvedWorkOrderId).toBe(464227);
+      expect(context.ledger.jobs.resolvedWorkOrderId).toBeUndefined();
       expectRejected(result);
       expect(result).toMatchObject({
         ownershipReason: 'identity_mismatch',
@@ -286,6 +287,27 @@ describe('buildModifyInterviewTimeTool', () => {
     expect(mockContext.ledger.jobs.resolvedWorkOrderId).toBe(123);
   });
 
+  it('同轮已明确代报的工单即使有同号旧指针也不可改约', async () => {
+    mockContext.ledger.recordConfirmedBooking({ workOrderId: 123, jobId: 71, ownedByCandidate: false });
+    const result = await exec(buildTool(), { workOrderId: 123, newInterviewTime: '2026-06-20 14:00' });
+    expect(result).toMatchObject({ gateRejected: true, ownershipReason: 'identity_mismatch' });
+    expect(spongeService.modifyInterviewTime).not.toHaveBeenCalled();
+    expect(mockContext.ledger.jobs.resolvedWorkOrderId).toBeUndefined();
+  });
+
+  it.each([71, null])('改约失败卡片只用工单 123 的岗位 %s，不借用另一张工单或焦点', async (jobId) => {
+    const context = mergeToolContext(mockContext, {
+      archive: { bookingWorkOrders: [
+        { workOrderId: 456, jobId: 88, source: 'active_booking' },
+        { workOrderId: 123, jobId, source: 'active_booking' },
+      ] },
+      ledger: { jobs: { currentFocusJob: { jobId: 88 } as never } },
+    });
+    spongeService.modifyInterviewTime.mockResolvedValue({ success: false, code: 500 });
+    const result = await exec(buildTool(context), { workOrderId: 123, newInterviewTime: '2026-06-20 14:00' });
+    expect(result.sideEffect).toMatchObject({ workOrderId: 123, jobId });
+  });
+
   it('returns MODIFY_INTERVIEW_REQUEST_FAILED when the API throws', async () => {
     spongeService.modifyInterviewTime.mockRejectedValue(new Error('boom'));
     const tool = buildTool();
@@ -328,7 +350,7 @@ describe('buildModifyInterviewTimeTool', () => {
           origin: 'tool_failure',
           reasonCode: 'modify_appointment',
           workOrderId: 123,
-          jobId: 777,
+          jobId: null,
           stage: 'interview_booked',
           recordHandoff: true,
           reason: expect.stringContaining('想改到：2026-06-20 14:00'),

@@ -2,7 +2,7 @@ import { BookingContextLoaderService } from '@agent/generator/preparation/bookin
 import type { GeneratorInvokeParams } from '@agent/generator/generator.types';
 import {
   renderBookingPrompt,
-  visibleBookingWorkOrders,
+  projectVisibleBookingOrders,
 } from '@agent/generator/context/sections/semantic/memory.section';
 import { CallerKind } from '@enums/agent.enum';
 import { formatLocalDateTime } from '@infra/utils/date.util';
@@ -181,7 +181,7 @@ describe('BookingContextLoaderService', () => {
       );
       expect(renderBookingPrompt(result)).toContain('肯德基 · 城南店');
       expect(renderBookingPrompt(result)).not.toContain('[当前预约信息]');
-      expect(visibleBookingWorkOrders(result)).toEqual([]);
+      expect(projectVisibleBookingOrders(result).bookingWorkOrders).toEqual([]);
       expect(result).toEqual({ state: 'none', recentPostInterviewEntries: [entry] });
       expect(sponge.getCachedWorkOrderById).not.toHaveBeenCalled();
     });
@@ -232,7 +232,7 @@ describe('BookingContextLoaderService', () => {
             expect.objectContaining({ workOrderId: 777, brandName: '瑞幸' }),
           ],
         });
-        expect(visibleBookingWorkOrders(result)).toEqual([]);
+        expect(projectVisibleBookingOrders(result).bookingWorkOrders).toEqual([]);
         expect(renderBookingPrompt(result)).toContain('瑞幸');
       },
     );
@@ -296,7 +296,7 @@ describe('BookingContextLoaderService', () => {
       const rendered = renderBookingPrompt(result);
       expect(rendered).toContain('肯德基');
       expect(rendered).toContain('招聘顾问后台登记');
-      expect(visibleBookingWorkOrders(result)).toEqual([
+      expect(projectVisibleBookingOrders(result).bookingWorkOrders).toEqual([
         expect.objectContaining({
           workOrderId: 88,
           jobId: 99,
@@ -339,7 +339,7 @@ describe('BookingContextLoaderService', () => {
       });
       const result = await service.load(memoryWithPhone({ name: '张三' }), params, '面试');
       expect(renderBookingPrompt(result)).toContain('登记姓名与候选人自报姓名不一致');
-      expect(visibleBookingWorkOrders(result)[0]).toMatchObject({ ownedByCandidate: false });
+      expect(projectVisibleBookingOrders(result).bookingWorkOrders[0]).toMatchObject({ ownedByCandidate: false });
     });
 
     it('快照成功且为空 → none（权威空态），不再回落指针', async () => {

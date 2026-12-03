@@ -50,6 +50,8 @@
 
 同一手机号跨账号查到同岗位或同品牌工单时，先保留查重回执。只有新建本人单、已验归属的工单或可信本人预约指针能成为本轮本人预约。取消和改约须有真实工单号。
 
+守卫读取缺少归属字段的旧手机号快照时，仅采信独立的本人预约指针。转人工前的确定性回执同样区分已核名预约和待核实的手机号记录。重复调用已提交表单只按本轮同一岗位、工单与归属回执，沿用工单上的时间。
+
 - 状态：现行基线
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/generator/context/sections/procedural/rules/ib.md#IB-04`
@@ -59,6 +61,8 @@
 - 验证：`tests/llm/runtime-action-sdk.spec.ts`
 - 验证：`tests/agent/reply-repair/repair-evidence.builder.spec.ts`
 - 落点：`src/tools/duliday-interview-booking.tool.ts#buildInterviewBookingTool`
+- 落点：`src/agent/runner/handoff-receipt.ts#buildPreHandoffReceipt`
+- 验证：`tests/agent/runner/handoff-receipt.spec.ts`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#booking_receipt_mismatch`
 - 落点：`src/agent/guardrail/output/rules/booking-receipt.rule.ts#detectBookingReceiptMismatch`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#booking_done_claim_without_submission`
@@ -90,7 +94,7 @@
 
 通知写“明天”时，按通知发出当日的上海日期换算。岗位原文写“报名次日”时，可依据该工单报名完成时间换算。只有工单登记时段或相对时限缺少参照日期时，提醒按原通知入口完成，省略未经确认的日期和钟点。提前意向确认仍询问是否打算参加。明确说明首轮无需到店、通过后等通知再去门店复试时可直接发送；首轮到店或导航指示仍由输出守卫拦截。
 
-复聊已知本工单报名时间时，截止通知须来自候选人或真人招聘经理，且发送时间可核实并不早于报名。消息窗口保留原始毫秒，只有旧窗口缺少原始时间时才读取消息末尾的发送时间。本工单公开的 AI 流程说明与面试要求可独立佐证截止时间。
+复聊已知本工单报名时间时，截止通知须来自候选人或真人招聘经理，且发送时间可核实并不早于报名。工单时间缺少时区偏移时按上海时间读取，带偏移时使用原时刻。只核对其本人发送的正文，跳过转发气泡中的他人引文与自动图片描述。消息窗口保留原始毫秒，只有旧窗口缺少原始时间时才读取消息末尾的发送时间。本工单公开的 AI 流程说明与面试要求可独立佐证截止时间。
 
 按工具区分AI、电话、视频和线下，线上不可跳过或改到店。AI收到真实通知后可在规定时限内自主完成；线下、电话、视频仍按约定时间。
 
@@ -209,6 +213,8 @@
 ## IB-12 取消与工单归属
 
 取消或改约须校验本人、岗位和工单归属，只有动作成功才确认已完成；换店不自动代表旧单已取消。
+
+读取预约指针失败时，可以凭已核实归属的本人快照继续取消。缺少本人凭据则交人工核实。同号的同行人工单不能由旧指针改判。自助改约或取消失败的卡片只携带所操作工单的岗位，岗位未知时留空。
 
 - 状态：现行基线
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。

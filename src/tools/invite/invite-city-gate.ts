@@ -17,8 +17,7 @@ import { extractCandidateTexts } from '@resolution/signal/self-report';
 import type { FinalizedVisualFactSheet } from '@resolution/signal/visual';
 import { mapLocationCityCandidates } from '@resolution/turn-hints/admission';
 import type { ToolBuildContext } from '@shared-types/tool.types';
-import { isOwnedBookingWorkOrder } from '@tools/booking/booking-ownership.util';
-import { resolveEffectiveBookingWorkOrders } from '@tools/shared/turn-job-context';
+import { resolveEffectiveOwnedBookings } from '@tools/shared/turn-job-context';
 
 /**
  * invite_to_group 城市 provenance gate（tool guardrail，纯函数）。
@@ -110,15 +109,9 @@ export function collectCityGateContextInputs(
 ): Pick<InviteCityGateInput, 'realtimeGroupCities' | 'bookingStoreCities'> {
   return {
     realtimeGroupCities: (context.archive.realtimeGroupCities ?? []).filter(isConcreteCityScope),
-    bookingStoreCities: [
-      // 当轮真实报名可能先返回成功、后补工单号；此时可使用本人的门店城市。
-      ...context.ledger.jobs.confirmedBookings
-        .filter((booking) => booking.workOrderId == null && booking.ownedByCandidate)
-        .map((booking) => booking.storeCity),
-      ...resolveEffectiveBookingWorkOrders(context)
-        .filter(isOwnedBookingWorkOrder)
-        .map((workOrder) => workOrder.storeCity),
-    ].filter((city): city is string => Boolean(city && isConcreteCityScope(city))),
+    bookingStoreCities: resolveEffectiveOwnedBookings(context)
+      .map((booking) => booking.storeCity)
+      .filter((city): city is string => Boolean(city && isConcreteCityScope(city))),
   };
 }
 
@@ -198,17 +191,17 @@ export function evaluateInviteCityGate(input: InviteCityGateInput): InviteCityGa
     return { decision: 'allow', matchedBy: 'realtime_group' };
   }
 
-  // 在途预约门店档：候选人已约面的门店在该城市。
-  if (normalizeCitySet(input.bookingStoreCities).has(requested)) {
-    return { decision: 'allow', matchedBy: 'booking_store' };
-  }
-
   // 问答确认档：招募经理问「你是在 X 对吧」且候选人下一条为肯定短答。
   if (
     input.dialogueMessages?.length &&
     isCityConfirmedByCandidate(requested, input.dialogueMessages)
   ) {
     return { decision: 'allow', matchedBy: 'confirmed_question' };
+  }
+
+  // 门店支持预约相关操作，独立的本人位置证据优先保留其出处。
+  if (normalizeCitySet(input.bookingStoreCities).has(requested)) {
+    return { decision: 'allow', matchedBy: 'booking_store' };
   }
 
   if (session) {
@@ -230,20 +223,20 @@ function normalizeCitySet(cities: readonly string[] | undefined): Set<string> {
 const SENTENCE_SPLIT_RE = /[。！？!?\n；;]+/u;
 // 只公证“你（现在）在 X（这边）吗/对吧”这一封闭问句形态；
 // 岗位意向、工作经历等含城市的其他问题不能据肯定短答推成当前位置。
-const CITY_LOCATION_PREFIX_RE = /(?:你|您)(?:现在|目前)?(?:是)?在\s*$/u;
+const CITY_LOCATION_PREFIX_RE = /(?:你|您)(?:现在|目前)?(?:是)?在\s*/u;
 const CITY_LOCATION_SUFFIX_RE =
-  /^(?:市)?(?:这边|这里|这儿|附近)?\s*(?:对吧|对吗|对么|对不对|是吗|是么|是吧|吗|么|吧)$/u;
+  /(?:市)?(?:这边|这里|这儿|附近)?\s*(?:对吧|对吗|对么|对不对|是吗|是么|是吧|吗|么|吧)$/u;
 
-function extractCityConfirmationQuestion(assistantText: string, city: string): string | null {
+function extractConfirmationCity(assistantText: string): string | null {
   for (const raw of assistantText.split(SENTENCE_SPLIT_RE)) {
     const sentence = raw.trim();
-    if (!sentence || !mentionsPlaceNameStandalone(sentence, city)) continue;
-    const cityIndex = sentence.indexOf(city);
-    if (
-      CITY_LOCATION_PREFIX_RE.test(sentence.slice(0, cityIndex)) &&
-      CITY_LOCATION_SUFFIX_RE.test(sentence.slice(cityIndex + city.length))
-    )
-      return sentence;
+    const prefix = CITY_LOCATION_PREFIX_RE.exec(sentence);
+    if (!prefix) continue;
+    const rest = sentence.slice(prefix.index + prefix[0].length);
+    const suffix = CITY_LOCATION_SUFFIX_RE.exec(rest);
+    if (!suffix) continue;
+    const city = normalizeCity(rest.slice(0, suffix.index).trim());
+    if (city && isRecognizedCityName(city)) return city;
   }
   return null;
 }
@@ -268,8 +261,8 @@ function isCityConfirmedByCandidate(city: string, messages: readonly unknown[]):
       if (statedCity && statedCity !== city) return false;
     }
     if (!question || !answers.length) continue;
-    const questionCity = normalizeCity(scanGeoSignalsFromText(question).city?.value);
-    if (!questionCity || !extractCityConfirmationQuestion(question, questionCity)) continue;
+    const questionCity = extractConfirmationCity(question);
+    if (!questionCity) continue;
     return questionCity === city && hasUnreservedAffirmation(answers);
   }
   return false;

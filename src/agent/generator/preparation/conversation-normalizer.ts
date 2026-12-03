@@ -149,6 +149,7 @@ export function normalizeConversationWithCorpus(input: NormalizeConversationInpu
   }
   const semanticMessages = normalized.map((message, index) => ({
     role: source[index]?.role ?? message.role,
+    messageId: source[index]?.messageId,
     content: message.content,
   }));
   return {

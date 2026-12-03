@@ -22,7 +22,6 @@ export interface TurnLedgerOverrides {
   jobs?: Partial<TurnLedger['jobs']>;
   facts?: Partial<TurnLedger['facts']>;
   recordVisualFacts?: TurnLedger['recordVisualFacts'];
-  recordImageBrands?: TurnLedger['recordImageBrands'];
   recordGeocodeAnchor?: TurnLedger['recordGeocodeAnchor'];
   recordCityAttestation?: TurnLedger['recordCityAttestation'];
   recordFetchedJobs?: TurnLedger['recordFetchedJobs'];
@@ -40,17 +39,20 @@ export interface ToolContextOverrides {
 
 /** 测试专用五组化上下文；默认值只负责消除与用例无关的装配噪声。 */
 export function createToolContext(overrides: ToolContextOverrides = {}): ToolBuildContext {
-  const ledger = createTurnLedger({
-    candidateBrandSignals: overrides.ledger?.candidateBrandSignals,
-    initialVisualFacts: overrides.ledger?.initialVisualFacts,
-    mentionedBrands: overrides.ledger?.mentionedBrands,
-    brandCatalog: overrides.ledger?.brandCatalog,
-    turnHints: overrides.ledger?.facts?.turnHints ?? null,
-    laborFormIntent: overrides.ledger?.facts?.laborFormIntent,
-    collectedFields: overrides.ledger?.facts?.collectedFields,
-    geoSignalCities: overrides.ledger?.geo?.signalCities,
-    currentFocusJob: overrides.ledger?.jobs?.currentFocusJob,
-  });
+  const ledger = createTurnLedger(
+    {
+      candidateBrandSignals: overrides.ledger?.candidateBrandSignals,
+      initialVisualFacts: overrides.ledger?.initialVisualFacts,
+      mentionedBrands: overrides.ledger?.mentionedBrands,
+      brandCatalog: overrides.ledger?.brandCatalog,
+      turnHints: overrides.ledger?.facts?.turnHints ?? null,
+      laborFormIntent: overrides.ledger?.facts?.laborFormIntent,
+      collectedFields: overrides.ledger?.facts?.collectedFields,
+      geoSignalCities: overrides.ledger?.geo?.signalCities,
+      currentFocusJob: overrides.ledger?.jobs?.currentFocusJob,
+    },
+    overrides.archive,
+  );
   applyLedgerOverrides(ledger, overrides.ledger);
   return {
     session: {
@@ -73,25 +75,30 @@ export function mergeToolContext(
 ): ToolBuildContext {
   let ledger = base.ledger;
   if (overrides.ledger) {
-    ledger = createTurnLedger({
-      initialVisualFacts: overrides.ledger.initialVisualFacts ?? [
-        ...base.ledger.visual.byMessageId.values(),
-      ],
-      candidateBrandSignals: overrides.ledger.candidateBrandSignals,
-      brandCatalog: overrides.ledger.brandCatalog,
-      mentionedBrands:
-        overrides.ledger.mentionedBrands === undefined
-          ? base.ledger.mentionedBrands
-          : overrides.ledger.mentionedBrands,
-      turnHints: overrides.ledger.facts?.turnHints ?? base.ledger.facts.turnHints,
-      laborFormIntent: overrides.ledger.facts?.laborFormIntent ?? base.ledger.facts.laborFormIntent,
-      collectedFields: overrides.ledger.facts?.collectedFields ?? base.ledger.facts.collectedFields,
-      geoSignalCities: overrides.ledger.geo?.signalCities ?? base.ledger.geo.signalCities,
-      currentFocusJob:
-        overrides.ledger.jobs?.currentFocusJob === undefined
-          ? base.ledger.jobs.currentFocusJob
-          : overrides.ledger.jobs.currentFocusJob,
-    });
+    ledger = createTurnLedger(
+      {
+        initialVisualFacts: overrides.ledger.initialVisualFacts ?? [
+          ...base.ledger.visual.byMessageId.values(),
+        ],
+        candidateBrandSignals: overrides.ledger.candidateBrandSignals,
+        brandCatalog: overrides.ledger.brandCatalog,
+        mentionedBrands:
+          overrides.ledger.mentionedBrands === undefined
+            ? base.ledger.mentionedBrands
+            : overrides.ledger.mentionedBrands,
+        turnHints: overrides.ledger.facts?.turnHints ?? base.ledger.facts.turnHints,
+        laborFormIntent:
+          overrides.ledger.facts?.laborFormIntent ?? base.ledger.facts.laborFormIntent,
+        collectedFields:
+          overrides.ledger.facts?.collectedFields ?? base.ledger.facts.collectedFields,
+        geoSignalCities: overrides.ledger.geo?.signalCities ?? base.ledger.geo.signalCities,
+        currentFocusJob:
+          overrides.ledger.jobs?.currentFocusJob === undefined
+            ? base.ledger.jobs.currentFocusJob
+            : overrides.ledger.jobs.currentFocusJob,
+      },
+      { ...base.archive, ...overrides.archive },
+    );
     applyLedgerOverrides(ledger, {
       jobs: base.ledger.jobs,
       visual: base.ledger.visual,
@@ -112,9 +119,6 @@ function applyLedgerOverrides(ledger: TurnLedger, overrides?: TurnLedgerOverride
   if (!overrides) return;
   for (const entry of overrides.visual?.factSheets ?? []) {
     ledger.recordVisualFacts(entry.sheet, { messageId: entry.messageId, content: entry.content });
-  }
-  for (const entry of overrides.visual?.brandResolutions ?? []) {
-    ledger.recordImageBrands(entry.resolutions, { messageId: entry.messageId });
   }
   for (const anchor of overrides.geo?.anchors ?? []) ledger.recordGeocodeAnchor(anchor);
   if (overrides.geo?.cityAttestation) {
@@ -146,7 +150,6 @@ function applyLedgerOverrides(ledger: TurnLedger, overrides?: TurnLedgerOverride
   if (overrides.recordVisualFacts) ledger.recordVisualFacts = overrides.recordVisualFacts;
   if (overrides.recordMentionedBrands)
     ledger.recordMentionedBrands = overrides.recordMentionedBrands;
-  if (overrides.recordImageBrands) ledger.recordImageBrands = overrides.recordImageBrands;
   if (overrides.recordGeocodeAnchor) ledger.recordGeocodeAnchor = overrides.recordGeocodeAnchor;
   if (overrides.recordCityAttestation) {
     ledger.recordCityAttestation = overrides.recordCityAttestation;

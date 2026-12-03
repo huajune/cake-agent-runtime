@@ -3,6 +3,7 @@ import { ActionExecutorService } from '@biz/action-execution/action-executor.ser
 import { ActionRecoveryRegistry } from '@biz/action-execution/action-recovery.registry';
 import { createActionExecutorFixture } from '../../helpers/action-executor.fixture';
 import { buildInviteToGroupTool } from '@tools/invite-to-group.tool';
+import { finalizeVisualFactSheet } from '@resolution/signal/visual';
 import { Test } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ToolBuildContext } from '@shared-types/tool.types';
@@ -122,7 +123,15 @@ describe('buildInviteToGroupTool', () => {
         },
         { provide: ActionExecutorService, useValue: createActionExecutorFixture() },
         { provide: ActionRecoveryRegistry, useValue: new ActionRecoveryRegistry() },
-        { provide: GroupResolverService, useValue: mockGroupResolver },
+        {
+          provide: GroupResolverService,
+          useValue: {
+            ...mockGroupResolver,
+            readGroupDirectory: async (...args: unknown[]) => ({
+              groups: await mockGroupResolver.resolveGroups(...args),
+            }),
+          },
+        },
         { provide: GroupMembershipService, useValue: groupMembership },
         { provide: RoomService, useValue: mockRoomService },
         { provide: MemoryService, useValue: mockMemoryService },
@@ -1072,6 +1081,33 @@ describe('buildInviteToGroupTool', () => {
       expect(result._replyInstruction).toContain('询问候选人所在城市');
       expect(mockGroupResolver.resolveGroups).not.toHaveBeenCalled();
     });
+
+    it.each([['saved', 'pending'], ['saved']])(
+      '按本批次每张图片的保存状态提示补图 %j',
+      async (...imageMessageIds) => {
+        const context = mergeToolContext(mockContext, {
+          turnInput: { messages: [], imageMessageIds },
+          ledger: {
+            initialVisualFacts: [
+              {
+                messageId: 'saved',
+                content: '[图片消息] 招聘海报',
+                sheet: finalizeVisualFactSheet({ kind: 'job_posting', fields: [] }, '招聘海报'),
+              },
+            ],
+          },
+        });
+        const result = await executeToolWithSession(
+          { city: '杭州' },
+          makeSessionService(null),
+          context,
+        );
+        expect(result.errorType).toBe(TOOL_ERROR_TYPES.INVITE_CITY_UNVERIFIED);
+        expect(result._replyInstruction.includes('save_image_description')).toBe(
+          imageMessageIds.includes('pending'),
+        );
+      },
+    );
 
     it.each([
       {

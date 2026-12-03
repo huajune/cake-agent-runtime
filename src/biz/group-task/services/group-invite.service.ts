@@ -193,16 +193,18 @@ export class GroupInviteService implements OnModuleInit {
         return { success: false, reason: GROUP_INVITE_FAILURE_REASON.MISSING_BOT_IDENTITY };
       }
 
-      const allGroups = await this.groupResolver.resolveGroups('兼职群', { forceRefresh: true });
+      const { groups: allGroups, error: directoryError } =
+        await this.groupResolver.readGroupDirectory('兼职群', { forceRefresh: true });
+      const normalizedTargetCity = normalizeCity(input.city);
+      const cityGroups = allGroups.filter(
+        (group) => normalizeCity(group.city) === normalizedTargetCity,
+      );
+      if (!cityGroups.length && directoryError) throw directoryError;
       if (allGroups.length === 0) {
         this.logger.warn(`无兼职群数据 (user=${input.userId})`);
         return { success: false, reason: GROUP_INVITE_FAILURE_REASON.NO_GROUP_AVAILABLE };
       }
 
-      const normalizedTargetCity = normalizeCity(input.city);
-      const cityGroups = allGroups.filter(
-        (group) => normalizeCity(group.city) === normalizedTargetCity,
-      );
       if (cityGroups.length === 0) {
         this.logger.log(`城市无匹配，静默跳过: ${input.city} (user=${input.userId})`);
         return { success: false, reason: GROUP_INVITE_FAILURE_REASON.NO_GROUP_IN_CITY };
@@ -218,12 +220,16 @@ export class GroupInviteService implements OnModuleInit {
         roomService: this.roomService,
         enterpriseToken: this.enterpriseToken,
       });
-      const citySnapshot = this.buildCitySnapshot(input.city, groupsWithFreshCounts);
+      const citySnapshot = directoryError
+        ? undefined
+        : this.buildCitySnapshot(input.city, groupsWithFreshCounts);
       const { candidates: matchedGroups, fallbackUsed } = this.resolveCandidates(
         groupsWithFreshCounts,
         input.industry,
       );
       const candidates = matchedGroups.filter((group) => Boolean(group.imRoomId));
+      const availableCandidates = this.pickAvailableGroups(candidates);
+      if (!availableCandidates.length && directoryError) throw directoryError;
       if (candidates.length === 0) {
         return {
           success: false,
@@ -231,7 +237,6 @@ export class GroupInviteService implements OnModuleInit {
           citySnapshot,
         };
       }
-      const availableCandidates = this.pickAvailableGroups(candidates);
 
       if (availableCandidates.length === 0) {
         this.logger.warn(
@@ -397,6 +402,7 @@ export class GroupInviteService implements OnModuleInit {
         };
       }
 
+      if (directoryError) throw directoryError;
       this.logger.warn(
         `所有候选群均已满: ${input.city}/${input.industry ?? '全行业'} (user=${input.userId})`,
       );

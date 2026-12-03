@@ -14,7 +14,8 @@ import type { AgentStepDetail } from '@shared-types/agent-telemetry.types';
 import { HUMAN_AGENT_MESSAGE_MARKER } from '@shared-types/corpus.types';
 import { isHumanAgentTextMessage } from '@biz/message/utils/message-provenance.util';
 import type { FollowUpJob } from './follow-up-scheduler.service';
-import { parseInterviewTimestamp, type FollowUpScenario } from './scenario-registry';
+import { parseShanghaiTimestamp } from '@infra/utils/date.util';
+import type { FollowUpScenario } from './scenario-registry';
 import type { ReengagementBookingContext } from './booking-context';
 import { parseInterviewMethod, requiresStoreVisit } from '@sponge/interview-method';
 import { stripTimeContext } from '@resolution/signal/markers';
@@ -468,7 +469,7 @@ export class ReengagementAgent {
     if (this.isInterviewTimeMismatchFlagged(output)) {
       if (!this.isInterviewTimeMismatchScenario(ctx))
         return 'interview_time_mismatch_not_applicable';
-      const chatAgreedInterviewAt = parseInterviewTimestamp(output.chatAgreedInterviewTime?.trim());
+      const chatAgreedInterviewAt = parseShanghaiTimestamp(output.chatAgreedInterviewTime?.trim());
       if (chatAgreedInterviewAt == null) return 'interview_time_mismatch_without_time';
       const workOrderInterviewAt = ctx.bookingContext?.interviewAt;
       if (
@@ -688,7 +689,7 @@ export class ReengagementAgent {
     const workOrderInterviewAt = ctx.bookingContext?.interviewAt;
     if (workOrderId == null || workOrderInterviewAt == null) return undefined;
     const chatAgreedInterviewTime = output.chatAgreedInterviewTime?.trim() ?? '';
-    const chatAgreedInterviewAt = parseInterviewTimestamp(chatAgreedInterviewTime);
+    const chatAgreedInterviewAt = parseShanghaiTimestamp(chatAgreedInterviewTime);
     if (chatAgreedInterviewAt == null) return undefined;
     if (
       Math.abs(chatAgreedInterviewAt - workOrderInterviewAt) < INTERVIEW_TIME_MATCH_TOLERANCE_MS
@@ -798,7 +799,7 @@ export class ReengagementAgent {
       // 供 interview_reminder_already_sent 口径判定使用。
       const anchorAt = isOnboarding
         ? ctx.jobData.anchorAt
-        : (parseInterviewTimestamp(booking?.signUpTime) ?? ctx.jobData.anchorAt);
+        : (parseShanghaiTimestamp(booking?.signUpTime) ?? ctx.jobData.anchorAt);
       if (Number.isFinite(anchorAt)) {
         lines.push(
           `- ${isOnboarding ? '面试通过时间' : '报名完成时间'}：${formatShanghaiTime(anchorAt)}`,

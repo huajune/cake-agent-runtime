@@ -1,6 +1,7 @@
 import {
   resolveEffectiveActiveBookingJobIds,
   resolveEffectiveBookingWorkOrders,
+  resolveEffectiveOwnedBookings,
   resolveEffectiveFocusJob,
 } from '@tools/shared/turn-job-context';
 import { buildToolContext } from '@agent/generator/preparation/tool-context.builder';
@@ -25,6 +26,10 @@ it('工具的动态预约视图和岗位 ID 出处同步变化', () => {
   expect(ctx.archive.isRecalledJobId?.(30)).toBe(false);
   expect(ctx.archive.bookingWorkOrders).toEqual(seed.archive.bookingWorkOrders);
   expect(resolveEffectiveBookingWorkOrders(ctx)).toEqual([
+    expect.objectContaining({ jobId: 30, workOrderId: 44, ownedByCandidate: false }),
+    expect.objectContaining({ jobId: 20, workOrderId: 33, ownedByCandidate: true }),
+  ]);
+  expect(resolveEffectiveOwnedBookings(ctx)).toEqual([
     expect.objectContaining({ jobId: 20, workOrderId: 33 }),
   ]);
 });
@@ -41,12 +46,12 @@ it('开轮工单明确属于他人时，同号回执不能恢复本人岗位或�
 it('预检改变工具生效焦点，开轮快照仍可追溯', () => {
   const first = { jobId: 1 } as RecommendedJobSummary;
   const next = { jobId: 2 } as RecommendedJobSummary;
-  const seed = createToolContext({ archive: { currentFocusJob: first } });
+  const seed = createToolContext({ ledger: { jobs: { currentFocusJob: first } } });
   const ctx = buildToolContext({ ...seed, turnStartRecalledJobIds: [] } as never, seed.ledger);
-  expect(resolveEffectiveFocusJob(ctx)).toBe(first);
+  expect(resolveEffectiveFocusJob(ctx)).toEqual(first);
   seed.ledger.recordAttestedFocusJob(next);
   expect(resolveEffectiveFocusJob(ctx)).toEqual(next);
-  expect(ctx.archive.currentFocusJob).toBe(first);
+  expect(ctx.ledger.jobs.currentFocusJob).toEqual(first);
 });
 
 it('本人预约按真实工单补全，代报不成为本人城市或预约，导出后独立', () => {
@@ -111,14 +116,26 @@ it('同一条图片改写后只保留最新的品牌信号，已导出快照保�
     { name: '星巴克', aliases: [] },
     { name: '麦当劳', aliases: [] },
   ];
-  const ledger = createTurnLedger();
-  ledger.recordImageBrands(resolveBrands('星巴克', 'image_description', catalog), {
-    messageId: 'image',
-  });
+  const ledger = createTurnLedger({ brandCatalog: catalog });
+  ledger.recordVisualFacts(
+    finalizeVisualFactSheet(
+      { kind: 'job_posting', fields: [{ key: 'brand', value: '星巴克' }] },
+      '星巴克招人',
+    ),
+    {
+      messageId: 'image',
+    },
+  );
   const first = ledger.drain();
-  ledger.recordImageBrands(resolveBrands('麦当劳', 'image_description', catalog), {
-    messageId: 'image',
-  });
+  ledger.recordVisualFacts(
+    finalizeVisualFactSheet(
+      { kind: 'job_posting', fields: [{ key: 'brand', value: '麦当劳' }] },
+      '麦当劳招人',
+    ),
+    {
+      messageId: 'image',
+    },
+  );
   expect(ledger.currentCandidateBrand?.canonicalName).toBe('麦当劳');
   expect(ledger.visual.brandResolutions).toHaveLength(1);
   expect(first.currentCandidateBrand?.canonicalName).toBe('星巴克');
@@ -196,20 +213,36 @@ describe('createTurnLedger — geo 双记录（议题 4）', () => {
     expect(ledger.geo.anchors).toHaveLength(2);
   });
 
-  it('still overwrites when the later geocode resolves the same city', () => {
+  it.each([false, true])(
+    '同城查询保留定位分享的原始出处，后续异城查询只追加坐标（全国搜索 %s）',
+    (nationwideSearch) => {
+      const ledger = createTurnLedger();
+
+      ledger.recordGeoResolution(locationShare);
+      ledger.recordGeoResolution({ ...geocodeUnique('上海市'), nationwideSearch });
+      ledger.recordGeoResolution(geocodeUnique('北京市'));
+
+      expect(ledger.geo.cityAttestation).toMatchObject({
+        city: '上海市',
+        district: locationShare.district,
+        evidence: locationShare.evidence,
+        source: 'location_share',
+      });
+      expect(ledger.geo.anchors.map((anchor) => anchor.city)).toEqual([
+        '上海市',
+        '上海市',
+        '北京市',
+      ]);
+    },
+  );
+
+  it('城市已由限定查询确权后，全国唯一 POI 保留查岗坐标和已有城市证据', () => {
     const ledger = createTurnLedger();
+    ledger.recordGeoResolution(geocodeUnique('天津市'));
+    ledger.recordGeoResolution({ ...geocodeUnique('北京市'), nationwideSearch: true });
 
-    ledger.recordGeoResolution(locationShare);
-    ledger.recordGeoResolution({
-      ...geocodeUnique('上海市'),
-      evidence: 'geocode 唯一解析：上海市',
-    });
-
-    expect(ledger.geo.cityAttestation).toMatchObject({
-      city: '上海市',
-      evidence: 'geocode 唯一解析：上海市',
-      source: 'geocode_unique',
-    });
+    expect(ledger.drain().geo.cityAttestation).toMatchObject({ city: '天津市' });
+    expect(ledger.geo.anchors.at(-1)).toMatchObject({ city: '北京市' });
   });
 
   it('keeps last-write-wins for two geocode resolutions of different cities', () => {
@@ -252,6 +285,23 @@ function job(brandName: string, jobId = 1): RecommendedJobSummary {
 }
 
 describe('attested focus job recorded by precheck', () => {
+  it('调用方与导出快照不能改写账本中的最低班长', () => {
+    const job = {
+      jobId: 71,
+      flexibleShiftWindow: { startMinute: 480, endMinute: 1200, minimumMinutes: 240 },
+    } as RecommendedJobSummary;
+    const ledger = createTurnLedger({ currentFocusJob: job });
+    ledger.recordFetchedJobs([job]);
+    ledger.recordAttestedFocusJob(job);
+    job.flexibleShiftWindow.minimumMinutes = 60;
+    const snapshot = ledger.drain();
+    snapshot.jobs.fetchedJobs[0].flexibleShiftWindow.minimumMinutes = 90;
+    snapshot.jobs.attestedFocusJob.flexibleShiftWindow.minimumMinutes = 90;
+    expect(ledger.jobs.fetchedJobs[0].flexibleShiftWindow.minimumMinutes).toBe(240);
+    expect(ledger.jobs.currentFocusJob.flexibleShiftWindow.minimumMinutes).toBe(240);
+    expect(ledger.jobs.attestedFocusJob.flexibleShiftWindow.minimumMinutes).toBe(240);
+  });
+
   const summary = (jobId: number): RecommendedJobSummary => ({
     jobId,
     brandName: '奥乐齐',
@@ -300,12 +350,24 @@ describe('mentioned brands accumulated by the ledger', () => {
   });
 
   it('accumulates image resolutions including negative and ambiguous mentions', () => {
-    const ledger = createTurnLedger({ mentionedBrands: [] });
+    const ledger = createTurnLedger({ mentionedBrands: [], brandCatalog: catalog });
     const resolutions = [
       ...resolveBrands('不要肯德基', 'image_description', catalog),
       ...resolveBrands('小龙', 'image_description', catalog),
     ];
-    ledger.recordImageBrands(resolutions, { messageId: 'image-1' });
+    ledger.recordVisualFacts(
+      finalizeVisualFactSheet(
+        {
+          kind: 'job_posting',
+          fields: [
+            { key: 'job_title', value: '不要肯德基' },
+            { key: 'brand', value: '小龙' },
+          ],
+        },
+        '岗位',
+      ),
+      { messageId: 'image-1' },
+    );
     expect(ledger.mentionedBrands).toEqual(new Set(['肯德基', '小龙坎', '小龙翻大江']));
     expect(ledger.visual.brandResolutions[0].resolutions).toEqual(resolutions);
   });

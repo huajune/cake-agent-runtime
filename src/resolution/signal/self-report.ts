@@ -29,6 +29,26 @@ function sheetFor(
   return options?.visualSheetsByContent?.get(stripTimeContext(message).trim());
 }
 
+/** 已知原始消息 ID 时只认该消息；纯文本调用只可借用唯一匹配的描述。 */
+export function resolveVisualTextSheet(
+  text: string,
+  messageId: unknown,
+  options?: CandidateCorpusOptions,
+): FinalizedVisualFactSheet | null | undefined {
+  const matched = sheetFor(text, options);
+  if (typeof messageId !== 'string' || !options?.visualFactsById) return matched;
+  const entry = options.visualFactsById.get(messageId);
+  if (
+    entry &&
+    (isVisualSourcePart(text) ||
+      stripTimeContext(text).trim() ===
+        stripTimeContext(entry.content ?? entry.sheet.rawDescription).trim())
+  ) {
+    return entry.sheet.degraded ? null : entry.sheet;
+  }
+  return isVisualSourcePart(text) ? null : undefined;
+}
+
 /** 每条数据库记录只在读取时解码一次，保留消息身份和窗口裁剪所需的时间。 */
 export function parseStoredVisualFacts(
   rows: readonly {
@@ -79,12 +99,28 @@ export function projectSavedVisualMessages(
     )
       return message;
     const parts = Array.isArray(message.content) ? message.content : [message.content];
-    if (!parts.some((part) => byTag.has(extractMessageText(part).trim()))) return message;
+    const id =
+      'messageId' in message && typeof message.messageId === 'string'
+        ? message.messageId
+        : undefined;
+    const resolvePart = (part: unknown) => {
+      const text = extractMessageText(part).trim();
+      const partId = part && typeof part === 'object' && 'messageId' in part ? part.messageId : id;
+      return (
+        byTag.get(text) ??
+        (isVisualDescriptionText(text) && typeof partId === 'string'
+          ? saved.get(partId)
+          : undefined)
+      );
+    };
+    if (!parts.some((part) => resolvePart(part)?.content)) return message;
     return {
       ...message,
       content: parts.map((part) => {
-        const entry = byTag.get(extractMessageText(part).trim());
-        return entry ? { type: 'text', text: entry.content, messageId: entry.messageId } : part;
+        const entry = resolvePart(part);
+        return entry?.content
+          ? { type: 'text', text: entry.content, messageId: entry.messageId }
+          : part;
       }),
     };
   });
@@ -156,11 +192,7 @@ export function extractCandidateTexts(
       if (options?.includeVisualSelfReports === false) return [];
       const id =
         part && typeof part === 'object' && 'messageId' in part ? part.messageId : record.messageId;
-      let sheet = sheetFor(text, options);
-      if (typeof id === 'string' && options?.visualFactsById) {
-        // 已知消息 ID 时，同正文的其他消息不能为该条作证。
-        sheet = options.visualFactsById.get(id)?.sheet ?? (sheet === undefined ? undefined : null);
-      }
+      const sheet = resolveVisualTextSheet(text, id, options);
       return sheet !== null && isSelfReportedVisualMessage(text, sheet) ? [text] : [];
     });
     const cleaned = stripMessageDecorations(selected.join(' ').trim());

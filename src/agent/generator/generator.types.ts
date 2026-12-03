@@ -33,6 +33,8 @@ export const GENERATOR_TOOL_MODES = ['scenario', 'readonly', 'none'] as const;
 export type GeneratorToolMode = (typeof GENERATOR_TOOL_MODES)[number];
 
 export interface GeneratorInputMessage {
+  /** WECOM 存储消息 ID；识别同正文的不同图片。 */
+  messageId?: string;
   role: string;
   content: string;
   /** WECOM 历史消息来源；用于区分真人招募经理与 Agent/自动回复。 */

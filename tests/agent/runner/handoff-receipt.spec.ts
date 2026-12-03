@@ -34,7 +34,9 @@ describe('buildPreHandoffReceipt', () => {
         },
         requestHandoff,
       ]);
-      expect(receipt?.text).toContain(matchedBy === 'job' ? '已报过这个岗位' : '已报过这个品牌');
+      expect(receipt?.text).toContain(
+        matchedBy === 'job' ? '手机号查到这个岗位' : '手机号查到这个品牌',
+      );
       expect(receipt?.text).toContain('本次没有重复提交');
       expect(receipt?.text).not.toContain('提交成功');
       expect(receipt?.sources).toEqual(['duliday_interview_precheck']);
@@ -54,9 +56,9 @@ describe('buildPreHandoffReceipt', () => {
         },
       },
     ]);
-    expect(receipt?.text).toContain('系统显示你已报过这个岗位或品牌');
+    expect(receipt?.text).toContain('手机号查到这个岗位或品牌');
     expect(receipt?.text).not.toContain('2099');
-    expect(receipt?.text).toContain('核实已有报名和面试安排');
+    expect(receipt?.text).toContain('核实报名归属和面试安排');
   });
 
   it('does not turn unknown or unverified precheck data into an existing-booking receipt', () => {
@@ -255,7 +257,7 @@ describe('classifyReviewedOutcome — request_handoff 之前的已提交动作�
       },
     ]);
     expect(outcome.kind).toBe('handoff');
-    expect(outcome.preHandoffReceipt?.text).toContain('已报过这个岗位');
+    expect(outcome.preHandoffReceipt?.text).toContain('手机号查到这个岗位');
   });
 
   it('handoff outcome carries preHandoffReceipt when booking succeeded in the same turn', () => {

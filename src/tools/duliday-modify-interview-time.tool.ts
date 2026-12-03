@@ -144,11 +144,6 @@ export function buildModifyInterviewTimeTool(
           });
         }
 
-        // 将本轮核验到的工单号挂入回合上下文；改约失败转 request_handoff 时该工具用它
-        // 兜底关联工单（active_booking 查不到时）。归属 gate 拒绝路径的告警工单号
-        // 则直接来自本工具结果的 workOrderId 字段（outcome 层读工具结果，不读此上下文）。
-        context.ledger.recordResolvedWorkOrder({ workOrderId });
-
         const tokenContext = buildSpongeTokenContext(context);
 
         // 归属核验：active_booking 指针里的工单直接放行；本轮预约快照里的工单（含真人后台建的
@@ -163,7 +158,7 @@ export function buildModifyInterviewTimeTool(
         );
         const ownership = resolveBookingOwnership({
           workOrderId,
-          pointerWorkOrderIds: activeBookings.map((booking) => booking.work_order_id),
+          pointers: activeBookings,
           snapshotRefs,
         });
         if (ownership.owned === false) {
@@ -190,6 +185,11 @@ export function buildModifyInterviewTimeTool(
             },
           });
         }
+        // 被拒绝的编号仅供本次人工核实；通过归属门后才能作为后续转人工的已核验工单。
+        context.ledger.recordResolvedWorkOrder({
+          workOrderId,
+          jobId: ownership.jobId ?? undefined,
+        });
         if (ownership.via === 'snapshot') {
           logger.log(
             `快照工单通过本人校验放行改约: chatId=${chatId}, workOrderId=${workOrderId}, signupSource=${ownership.ref?.signupSource ?? '-'}`,
@@ -231,7 +231,13 @@ export function buildModifyInterviewTimeTool(
               )
             : undefined;
           if (action && (isUnresolvedAction(action) || !action.result))
-            return unresolvedActionReceipt(context, action, '改约', undefined, workOrderId);
+            return unresolvedActionReceipt(
+              context,
+              action,
+              '改约',
+              ownership.jobId ?? undefined,
+              workOrderId,
+            );
           const result = action
             ? action.result!
             : await spongeService.modifyInterviewTime(parameters, tokenContext);
@@ -259,6 +265,7 @@ export function buildModifyInterviewTimeTool(
                 context,
                 action: '改约',
                 workOrderId,
+                jobId: ownership.jobId,
                 errorType: TOOL_ERROR_TYPES.MODIFY_INTERVIEW_REJECTED,
                 failureReason: result.message ?? `海绵返回 code=${result.code}`,
                 requestedInterviewTime: trimmedTime,
@@ -327,6 +334,7 @@ export function buildModifyInterviewTimeTool(
               context,
               action: '改约',
               workOrderId,
+              jobId: ownership.jobId,
               errorType: TOOL_ERROR_TYPES.MODIFY_INTERVIEW_REQUEST_FAILED,
               failureReason: toErrorMessage(err) || '未知错误',
               requestedInterviewTime: trimmedTime,

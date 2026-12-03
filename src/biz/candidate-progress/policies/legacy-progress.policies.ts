@@ -6,7 +6,7 @@ import {
 import type { ActiveBookingEntry } from '@memory/long-term/long-term.types';
 import type { ToolBookingWorkOrderRef } from '@shared-types/tool.types';
 import type { BookingSnapshotCacheRecord } from '@tools/booking/booking-snapshot.types';
-import { parseLocalDateTime } from '@infra/utils/date.util';
+import { parseLocalDateTime, parseShanghaiTimestamp } from '@infra/utils/date.util';
 import type { BookingDuplicateMatch } from '@shared-types/candidate-progress.types';
 import { BOOKING_DUPLICATE_MATCH } from '@shared-types/candidate-progress.types';
 
@@ -16,13 +16,6 @@ function parseProgressSpongeTime(value: string | null | undefined): number | nul
   const trimmed = value?.trim();
   if (!trimmed) return null;
   return parseLocalDateTime(trimmed)?.getTime() ?? null;
-}
-export function parseProgressInterviewTimestamp(raw: unknown): number | undefined {
-  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
-  if (typeof raw !== 'string' || raw.trim().length === 0) return undefined;
-  const normalized = raw.includes('T') ? raw : raw.replace(' ', 'T') + '+08:00';
-  const ts = Date.parse(normalized);
-  return Number.isFinite(ts) ? ts : undefined;
 }
 /** 状态在途，且（报名近 15 天 或 面试时间在未来）。 */
 export function isSnapshotEligibleWorkOrder(order: SignupWorkOrderItem, now: number): boolean {
@@ -132,7 +125,7 @@ export function evaluateOutOfBandWorkOrders(
     if (!status) continue;
 
     if (ACTIVE_STATUSES.has(status)) {
-      const interviewAt = parseProgressInterviewTimestamp(order.interviewTime);
+      const interviewAt = parseShanghaiTimestamp(order.interviewTime);
       const stale = interviewAt !== undefined && now - interviewAt > STALE_ACTIVE_ORDER_MS;
       if (!stale) {
         return {
@@ -145,7 +138,7 @@ export function evaluateOutOfBandWorkOrders(
     }
 
     if (status === '面试成功') {
-      const passAt = parseProgressInterviewTimestamp(order.interviewPassTime);
+      const passAt = parseShanghaiTimestamp(order.interviewPassTime);
       const recentOrUnknown = passAt === undefined || now - passAt <= RECENT_PASS_WINDOW_MS;
       if (recentOrUnknown) {
         return {
@@ -193,7 +186,8 @@ export function mergeLegacyGuardBookings(
   const merged = new Map<number, ActiveBookingEntry>();
   if (snapshot) {
     for (const entry of snapshot.entries) {
-      if (entry.ownedByCandidate === false || merged.has(entry.workOrderId)) continue;
+      // 按手机号读到的旧快照可能没有归属；它自己不能确权，独立本人指针仍可在下面补入。
+      if (entry.ownedByCandidate !== true || merged.has(entry.workOrderId)) continue;
       merged.set(entry.workOrderId, {
         work_order_id: entry.workOrderId,
         linked_at: new Date(snapshot.fetchedAt).toISOString(),

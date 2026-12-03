@@ -138,7 +138,6 @@ export function isJobFactSupported(
   fact: string,
   index: JobFactProvenanceIndex,
   flexibleWindows: readonly FlexibleShiftWindowSummary[] = [],
-  example = false,
 ): boolean {
   const normalized = normalizeJobFact(fact);
   if (index.normalizedText.includes(normalized)) return true;
@@ -162,7 +161,7 @@ export function isJobFactSupported(
     const duration = to > from ? to - from : to + MINUTES_PER_DAY - from;
     return flexibleWindows.some(
       (window) =>
-        (example || duration >= window.minimumMinutes) &&
+        duration >= window.minimumMinutes &&
         [from, from + MINUTES_PER_DAY].some(
           (start) => start >= window.startMinute && start + duration <= window.endMinute,
         ),

@@ -134,6 +134,7 @@ describe('ReplyRepairContextProvider', () => {
       city: '上海',
       industries: [{ industry: '餐饮', groupCount: 1, availableCount: 1 }],
     });
+    expect(groupResolver.resolveGroups).toHaveBeenCalledWith('兼职群', { requireComplete: true });
   });
 
   describe('兼职群库存', () => {

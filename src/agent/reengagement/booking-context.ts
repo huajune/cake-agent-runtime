@@ -5,7 +5,7 @@ import { requiresStoreVisit } from '@sponge/interview-method';
 import { buildJobPolicyAnalysis } from '@tools/job-list/job-policy-parser';
 import { publicAiInterviewRemark } from '@tools/booking/booking-reply-format.util';
 import { asRecord } from '@infra/utils/object.util';
-import { parseInterviewTimestamp } from './scenario-registry';
+import { parseShanghaiTimestamp } from '@infra/utils/date.util';
 
 export interface ReengagementBookingContext {
   workOrderId: number;
@@ -75,7 +75,7 @@ export async function resolveReengagementBookingContext(
     storeName: normalizeText(storeInfo?.storeName) ?? normalizeText(job?.basicInfo?.storeName),
     jobName: normalizeText(workOrder.jobName) ?? normalizeText(job?.basicInfo?.jobName),
     currentStatus: normalizeText(workOrder.currentStatus),
-    interviewAt: parseInterviewTimestamp(workOrder.interviewTime) ?? undefined,
+    interviewAt: parseShanghaiTimestamp(workOrder.interviewTime) ?? undefined,
     interviewType: jobPolicy?.interviewMeta.method ?? undefined,
     interviewAddress:
       jobPolicy && requiresStoreVisit(jobPolicy.interviewMeta.method)

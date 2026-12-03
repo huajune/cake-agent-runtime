@@ -26,16 +26,25 @@ describe('booking-ownership.util', () => {
 
   it('指针里的工单直接视同自有', () => {
     expect(
-      resolveBookingOwnership({ workOrderId: 9, pointerWorkOrderIds: [9], snapshotRefs: [] }),
+      resolveBookingOwnership({
+        workOrderId: 9,
+        pointers: [{ work_order_id: 9, job_id: 79 }],
+        snapshotRefs: [],
+      }),
     ).toEqual({
       owned: true,
       via: 'active_booking',
+      jobId: 79,
     });
   });
 
   it('明确归属同行人的快照优先于同号旧指针', () => {
     expect(
-      resolveBookingOwnership({ workOrderId: 2, pointerWorkOrderIds: [2], snapshotRefs: refs }),
+      resolveBookingOwnership({
+        workOrderId: 2,
+        pointers: [{ work_order_id: 2 }],
+        snapshotRefs: refs,
+      }),
     ).toMatchObject({
       owned: false,
       reason: 'identity_mismatch',
@@ -44,26 +53,24 @@ describe('booking-ownership.util', () => {
 
   it('快照里通过本人校验的工单视同自有；未通过的只渲染（identity_mismatch）；不在快照的拒绝', () => {
     expect(
-      resolveBookingOwnership({ workOrderId: 1, pointerWorkOrderIds: [], snapshotRefs: refs }),
+      resolveBookingOwnership({ workOrderId: 1, pointers: [], snapshotRefs: refs }),
     ).toMatchObject({
       owned: true,
       via: 'snapshot',
     });
     expect(
-      resolveBookingOwnership({ workOrderId: 2, pointerWorkOrderIds: [], snapshotRefs: refs }),
+      resolveBookingOwnership({ workOrderId: 2, pointers: [], snapshotRefs: refs }),
     ).toMatchObject({
       owned: false,
       reason: 'identity_mismatch',
     });
-    expect(
-      resolveBookingOwnership({ workOrderId: 4, pointerWorkOrderIds: [], snapshotRefs: refs }),
-    ).toEqual({
+    expect(resolveBookingOwnership({ workOrderId: 4, pointers: [], snapshotRefs: refs })).toEqual({
       owned: false,
       reason: 'not_in_snapshot',
     });
     // 指针路径的引用（ownedByCandidate=undefined）也视同自有
     expect(
-      resolveBookingOwnership({ workOrderId: 3, pointerWorkOrderIds: [], snapshotRefs: refs }),
+      resolveBookingOwnership({ workOrderId: 3, pointers: [], snapshotRefs: refs }),
     ).toMatchObject({
       owned: true,
       via: 'snapshot',
@@ -75,7 +82,7 @@ describe('booking-ownership.util', () => {
     expect(findOwnedSnapshotWorkOrder(refs, 2)).toBeUndefined();
     expect(findOwnedSnapshotWorkOrder(refs, 5)).toBeUndefined();
     expect(
-      resolveBookingOwnership({ workOrderId: 5, pointerWorkOrderIds: [], snapshotRefs: refs }),
+      resolveBookingOwnership({ workOrderId: 5, pointers: [], snapshotRefs: refs }),
     ).toMatchObject({
       owned: false,
       reason: 'identity_mismatch',

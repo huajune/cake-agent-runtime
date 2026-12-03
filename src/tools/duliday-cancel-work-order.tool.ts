@@ -192,43 +192,38 @@ export function buildCancelWorkOrderTool(
         // Agent 声称取消一个臆造的上海预约），取消是不可逆动作，必须锚定真实工单证据。
         const snapshotRefs = resolveEffectiveBookingWorkOrders(context);
         const snapshotRef = findSnapshotWorkOrder(snapshotRefs, workOrderId);
-        try {
-          const activeBookings = await longTermService.getActiveBookings(
-            context.session.corpId,
-            context.session.userId,
+        const pointers = await longTermService
+          .tryGetActiveBookings(context.session.corpId, context.session.userId)
+          .catch(() => null);
+        const ownership = resolveBookingOwnership({
+          workOrderId,
+          pointers: pointers ?? [],
+          snapshotRefs,
+        });
+        if (ownership.owned === false) {
+          const ownedWorkOrderIds = (pointers ?? []).map((entry) => entry.work_order_id);
+          logger.warn(
+            `取消拦截（未核实本人预约，${ownership.reason}）: chatId=${chatId}, workOrderId=${workOrderId}, owned=[${ownedWorkOrderIds.join(',')}]`,
           );
-          const ownedWorkOrderIds = activeBookings.map((b) => b.work_order_id);
-          const ownership = resolveBookingOwnership({
-            workOrderId,
-            pointerWorkOrderIds: ownedWorkOrderIds,
-            snapshotRefs,
-          });
-          if (ownership.owned === false) {
-            logger.warn(
-              `取消拦截（工单不属于候选人当前预约，${ownership.reason}）: chatId=${chatId}, workOrderId=${workOrderId}, owned=[${ownedWorkOrderIds.join(',')}]`,
-            );
-            const identityMismatch = ownership.reason === 'identity_mismatch';
-            return buildToolError({
-              errorType: TOOL_ERROR_TYPES.CANCEL_WORK_ORDER_NOT_OWNED,
-              outcome: identityMismatch
-                ? '取消拦截（工单登记姓名与候选人自报姓名不一致）'
+          const identityMismatch = ownership.reason === 'identity_mismatch';
+          const pointerUnavailable = pointers === null && !snapshotRef;
+          return buildToolError({
+            errorType: TOOL_ERROR_TYPES.CANCEL_WORK_ORDER_NOT_OWNED,
+            outcome: identityMismatch
+              ? '取消拦截（工单登记姓名与候选人自报姓名不一致）'
+              : pointerUnavailable
+                ? '预约归属暂时无法核实，本次未执行取消'
                 : '取消拦截（工单号不在候选人当前有效预约中）',
-              replyInstruction: identityMismatch
+            replyInstruction: pointerUnavailable
+              ? '预约来源暂时无法核实，先调用 request_handoff(reasonCode="modify_appointment") 请同事核实后协助取消；不要否认已有预约或声称已取消。'
+              : identityMismatch
                 ? '该工单登记的候选人姓名与本会话候选人自报姓名不一致，禁止自助取消。请调 request_handoff(reasonCode="modify_appointment") 交人工核实后取消，不得否认已有预约或断言无需取消，也不要提及工单/系统。'
                 : '该工单号不在候选人当前有效预约中，禁止取消——它可能来自记忆残留或误引用。' +
-                  '请基于 [当前预约信息] 里真实存在的「工单号」重新确认候选人要取消哪一个预约；' +
-                  '若 [当前预约信息] 为空：对话里有真人经理手动发出的预约确认或候选人指认的具体已约面试时，改调 request_handoff(reasonCode="modify_appointment") 交人工取消，不得否认已有预约或断言无需取消；确实没有任何预约痕迹时才向候选人自然说明，不要提及工单/系统。',
-              details: { workOrderId, ownedWorkOrderIds, ownershipReason: ownership.reason },
-            });
-          }
-        } catch (err) {
-          // 归属核验依赖本地 long-term 存储，读失败时降级放行（保持原有可取消能力），只记警告。
-          logger.warn(
-            `取消前归属核验读取失败（降级放行）: chatId=${chatId}, workOrderId=${workOrderId}, error=${toErrorMessage(
-              err,
-            )}`,
-          );
+                  '请基于 [当前预约信息] 里真实存在的「工单号」重新确认候选人要取消哪一个预约；若 [当前预约信息] 为空：对话里有真人经理手动发出的预约确认或候选人指认的具体已约面试时，改调 request_handoff(reasonCode="modify_appointment") 交人工取消，不得否认已有预约或断言无需取消；确实没有任何预约痕迹时才向候选人自然说明，不要提及工单/系统。',
+            details: { workOrderId, ownedWorkOrderIds, ownershipReason: ownership.reason },
+          });
         }
+        const { jobId } = ownership;
 
         // 工单状态不参与取消判断：海绵 currentStatus / interviewPassTime 由运营手工维护、严重滞后
         // （2026-09-16 运营裁定；此前按「面试成功/上岗…」拦截自助取消的 B5-2 已拆除）。
@@ -248,6 +243,7 @@ export function buildCancelWorkOrderTool(
           return buildCancelFailure({
             context,
             workOrderId,
+            jobId,
             errorType: TOOL_ERROR_TYPES.CANCEL_REASON_FETCH_FAILED,
             outcome: '取消原因字典拉取失败',
             failureReason: toErrorMessage(err) || '未知错误',
@@ -262,6 +258,7 @@ export function buildCancelWorkOrderTool(
           return buildCancelFailure({
             context,
             workOrderId,
+            jobId,
             errorType: TOOL_ERROR_TYPES.CANCEL_REASON_FETCH_FAILED,
             outcome: '取消原因字典为空',
             failureReason: '取消原因字典为空',
@@ -331,7 +328,13 @@ export function buildCancelWorkOrderTool(
               )
             : undefined;
           if (action && (isUnresolvedAction(action) || !action.result))
-            return unresolvedActionReceipt(context, action, '取消', undefined, workOrderId);
+            return unresolvedActionReceipt(
+              context,
+              action,
+              '取消',
+              jobId ?? undefined,
+              workOrderId,
+            );
           const result = action
             ? action.result!
             : await spongeService.cancelWorkOrder(parameters, tokenContext);
@@ -343,6 +346,7 @@ export function buildCancelWorkOrderTool(
             return buildCancelFailure({
               context,
               workOrderId,
+              jobId,
               errorType: TOOL_ERROR_TYPES.CANCEL_REJECTED,
               outcome: '取消工单失败',
               failureReason: result.message ?? `海绵返回 code=${result.code}`,
@@ -424,6 +428,7 @@ export function buildCancelWorkOrderTool(
           return buildCancelFailure({
             context,
             workOrderId,
+            jobId,
             errorType: TOOL_ERROR_TYPES.CANCEL_REQUEST_FAILED,
             outcome: '取消工单异常',
             failureReason: toErrorMessage(err) || '未知错误',
@@ -445,6 +450,7 @@ export function buildCancelWorkOrderTool(
 function buildCancelFailure(params: {
   context: Parameters<ToolBuilder>[0];
   workOrderId: number;
+  jobId: number | null;
   errorType:
     | typeof TOOL_ERROR_TYPES.CANCEL_REASON_FETCH_FAILED
     | typeof TOOL_ERROR_TYPES.CANCEL_REJECTED
@@ -464,6 +470,7 @@ function buildCancelFailure(params: {
       context: params.context,
       action: '取消',
       workOrderId: params.workOrderId,
+      jobId: params.jobId,
       errorType: params.errorType,
       failureReason: params.failureReason,
     }),

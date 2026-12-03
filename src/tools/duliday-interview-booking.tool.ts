@@ -52,6 +52,7 @@ import {
 import { runBookingScheduleAndNameGuards } from '@tools/booking/booking-guards.util';
 import { projectBookingModelOutput } from '@tools/booking/booking-model-output.util';
 import { buildDuplicateBookingReceipt } from '@tools/booking/duplicate-booking-receipt.util';
+import { normalizeJobId } from '@resolution/job';
 import { recoverDuplicateSignup } from '@tools/booking/duplicate-signup-recovery.util';
 import { findRecentSameJobBooking } from '@tools/booking/active-booking-dedup.util';
 import type { BookingSnapshotService } from '@tools/booking/booking-snapshot.service';
@@ -68,6 +69,7 @@ import {
   buildPostBookingUnknownInviteHandoff,
   describePostBookingGroupInviteForEvent,
   runPostBookingGroupInvite,
+  type PostBookingGroupInviteParams,
 } from '@tools/invite/post-booking-group-invite';
 import { buildSpongeTokenContext } from '@tools/shared/sponge-token-context.util';
 import {
@@ -301,18 +303,22 @@ export function buildInterviewBookingTool(
           if (recoveredReceipt) return recoveredReceipt;
           const isAdditionalCandidate = form.candidateScope === 'additional';
           const verdict = verdictOf(form);
-          if (
-            verdict === 'submitted' &&
-            form.workOrderId !== undefined &&
-            context.ledger.jobs.bookingSucceeded === true
-          ) {
+          const confirmed = context.ledger.jobs.confirmedBookings.find(
+            (entry) =>
+              entry.workOrderId != null &&
+              entry.workOrderId === form.workOrderId &&
+              entry.jobId === jobId &&
+              entry.ownedByCandidate === !isAdditionalCandidate,
+          );
+          if (verdict === 'submitted' && confirmed?.workOrderId != null) {
             // 本轮已经成功建过单（账本只在本回合内有效），表单被 markSubmitted 后又来一次
             // booking——典型是 provider 中途失败后重试重放，或模型重复调用。预约已存在，
             // 不能按"表单状态≠ready"拒绝：那会让回复改口"没提交成功"、invite 因
             // bookingSucceeded=false 跳过拉群。幂等返回已约上回执，账本维持成功。
+            context.ledger.recordBookingAttempt(true);
             return buildAlreadyBookedReceipt({
-              workOrderId: form.workOrderId,
-              interviewTime: form.scheduleDraft?.selectedInterviewTime ?? interviewTime ?? null,
+              workOrderId: confirmed.workOrderId,
+              interviewTime: confirmed.interviewTime ?? null,
               source: 'same_turn_submitted_form',
             });
           }
@@ -512,11 +518,16 @@ export function buildInterviewBookingTool(
             (entry, index, all) =>
               all.findIndex((other) => other.workOrderId === entry.workOrderId) === index,
           );
+          const priorJobIds = resolveEffectiveActiveBookingJobIds(context);
+          const hasOtherActiveBookings = (booked: PostBookingGroupInviteParams['booking']) =>
+            activeBookings.some((entry) => entry.work_order_id !== booked.workOrderId) ||
+            workOrders.some((ref) => ref.workOrderId !== booked.workOrderId) ||
+            priorJobIds.some((id) => id !== booked.jobId);
           if (duplicate) {
             // 在途工单是候选人级（corpId+userId）而非会话级：同一候选人同时跟两个托管账号聊、
             // 另一账号刚建单时，这里也会命中。此时预约**已经存在**，不是"没提交成功"——
             // 回复必须如实说已约上，不得编造系统故障或承诺稍后重提（生产 batch …_1789111221226）。
-            context.ledger.recordBookingAttempt(true);
+            context.ledger.recordBookingAttempt(!crossAccountHit);
             if (!crossAccountHit) {
               const ref = workOrders.find((entry) => entry.workOrderId === duplicate.workOrderId);
               context.ledger.recordConfirmedBooking({
@@ -638,7 +649,7 @@ export function buildInterviewBookingTool(
               candidateScope: isAdditionalCandidate ? 'additional' : 'primary',
             };
             duplicateReceipts.set(duplicateReceiptKey, committedBookingFallback);
-            context.ledger.recordBookingAttempt(true);
+            context.ledger.recordBookingAttempt(false);
             const recovered = await recoverDuplicateSignup({
               spongeService,
               candidateName: identity.name,
@@ -650,6 +661,7 @@ export function buildInterviewBookingTool(
                 logger.warn(`[booking] 重复报名工单核实失败，转人工: ${message}`),
             });
             const ownedOrder = recovered.ownedOrder;
+            context.ledger.recordBookingAttempt(Boolean(ownedOrder));
             committedBookingFallback = {
               ...buildDuplicateBookingReceipt({
                 workOrderId: recovered.match?.workOrderId,
@@ -664,10 +676,10 @@ export function buildInterviewBookingTool(
             duplicateReceipts.set(duplicateReceiptKey, committedBookingFallback);
             if (!ownedOrder) return committedBookingFallback;
             // 只采用已有工单的真实岗位和时间；同品牌另一岗位不得伪装成当前请求已约上。
-            const existingJobId = ownedOrder.jobId ?? null;
+            const existingJobId = normalizeJobId(ownedOrder.jobId);
+            const booking = { jobId: existingJobId, workOrderId: ownedOrder.workOrderId };
             context.ledger.recordConfirmedBooking({
-              jobId: existingJobId,
-              workOrderId: ownedOrder.workOrderId,
+              ...booking,
               source: ownedOrder.signupSource === 'SUPPLIER' ? 'out_of_band' : 'active_booking',
               interviewTime: ownedOrder.interviewTime,
               brandName: ownedOrder.brandName,
@@ -704,11 +716,12 @@ export function buildInterviewBookingTool(
             });
             const groupInvite = await runPostBookingGroupInvite({
               context,
+              booking,
               groupInviteService: deps.groupInvite,
               sessionService: deps.sessionFacts,
               logger,
               isAdditionalCandidate,
-              hasOtherActiveBookings: otherActiveBookings.length > 0,
+              hasOtherActiveBookings: hasOtherActiveBookings(booking),
             });
             const receipt = {
               ...committedBookingFallback,
@@ -716,12 +729,7 @@ export function buildInterviewBookingTool(
               _groupInviteGuide: buildPostBookingGroupInviteGuide(groupInvite),
               ...(groupInvite.failureReason === 'result_unknown'
                 ? {
-                    sideEffect: buildPostBookingUnknownInviteHandoff(
-                      context,
-                      groupInvite,
-                      jobId,
-                      ownedOrder.workOrderId,
-                    ),
+                    sideEffect: buildPostBookingUnknownInviteHandoff(context, groupInvite, booking),
                   }
                 : {}),
             };
@@ -729,6 +737,7 @@ export function buildInterviewBookingTool(
             return receipt;
           }
           context.ledger.recordBookingAttempt(result.success);
+          const booking = { jobId, workOrderId: result.workOrderId ?? undefined };
           const baseToolOutput = {
             ...result,
             ...(action ? actionReceiptFields(action) : {}),
@@ -760,8 +769,7 @@ export function buildInterviewBookingTool(
                   }),
             };
             context.ledger.recordConfirmedBooking({
-              jobId,
-              workOrderId: result.workOrderId ?? undefined,
+              ...booking,
               source: 'active_booking',
               interviewTime,
               brandName: job.basicInfo.brandName,
@@ -987,11 +995,12 @@ export function buildInterviewBookingTool(
           // 内部已全量兜底，任何失败都不影响报名成功回执。
           const groupInvite = await runPostBookingGroupInvite({
             context,
+            booking,
             groupInviteService: deps.groupInvite,
             sessionService: deps.sessionFacts,
             logger,
             isAdditionalCandidate,
-            hasOtherActiveBookings: otherActiveBookings.length > 0,
+            hasOtherActiveBookings: hasOtherActiveBookings(booking),
           });
           await recordBookingEvent(
             opsEventsRecorder,
@@ -1031,12 +1040,7 @@ export function buildInterviewBookingTool(
             _groupInviteGuide: groupInviteGuide,
             ...(groupInvite.failureReason === 'result_unknown'
               ? {
-                  sideEffect: buildPostBookingUnknownInviteHandoff(
-                    context,
-                    groupInvite,
-                    jobId,
-                    result.workOrderId,
-                  ),
+                  sideEffect: buildPostBookingUnknownInviteHandoff(context, groupInvite, booking),
                 }
               : {}),
             ...(otherActiveBookings.length > 0
@@ -1110,7 +1114,6 @@ export function buildInterviewBookingTool(
             logger.error(
               `[booking] 外部已确认报名状态，回执后处理异常（保留已报名口径）: ${toErrorMessage(error)}`,
             );
-            context.ledger.recordBookingAttempt(true);
             return committedBookingFallback;
           }
           logger.error(`预约面试失败: ${toErrorMessage(error)}`);

@@ -278,7 +278,7 @@ export class ChatSessionService {
     content: string,
     // 视觉事实旁路：与描述同一次 update 写 visual_facts；缓存失效机制天然覆盖
     //（del → 下次 cache miss 从 DB 回填，新列随行带出）。
-    visualFacts?: Record<string, unknown>,
+    visualFacts?: Record<string, unknown> | null,
   ): Promise<boolean> {
     const { chatId } = await this.chatMessageRepository.updateContentByMessageId(
       messageId,

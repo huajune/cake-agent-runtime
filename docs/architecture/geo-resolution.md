@@ -251,7 +251,7 @@ sequenceDiagram
 
 **跨城锚点纠偏闸**：锚点纠偏（`contextCorrection`）只在同城消歧时直接采纳。地址本身写明另一城市的区县/街镇（「南海桂城上海村」→ 佛山南海区、桂城街道）时按地址采纳，不纠偏到锚点城市；首查完全不在锚点城市（含首查为空）时，纠偏结果必须逐字回显候选人原地址，否则返回 `needs_confirmation`，不宣告已确认城市、不写坐标锚点。
 
-**geocode 已解析城市必须被消费**：unique 解析经 `ledger.recordGeoResolution` 同时写本轮坐标锚点与城市确权（`cityAttestation`），回合收尾由 `saveToolAttestedCity` 落会话城市，会话已有不同城市时不覆盖；与会话城市冲突时工具结果附 `_cityConflictNotice`，由模型向候选人确认，**不静默覆盖**。工具结果文本把解析结论**前置明示**（「已确认城市：大连市；已定位到 XX 门店」），description 声明「解析成功后禁止再向候选人反问城市」。
+**地理查询与城市确权。** 唯一解析结果提供查岗坐标。通过本人预约门店限定搜索时，地理账本只追加坐标。其余成功解析经 `recordGeoResolution` 登记，定位分享优先于限定查询，限定查询优先于全国搜索。同城查询也遵守这个顺序。轮末 `saveToolAttestedCity` 依据证据强度归档，全国搜索只记为中等置信，之后收到同城定位分享可以提升置信度。工具回执在 `_cityConfirmed` 中区分查询地点的城市和已确认的候选人城市，跨城冲突通过 `_cityConflictNotice` 提示确认。
 
 ---
 

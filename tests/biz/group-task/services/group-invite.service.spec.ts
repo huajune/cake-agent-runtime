@@ -25,7 +25,7 @@ import { OpsNotifierService } from '@notification/services/ops-notifier.service'
 
 describe('GroupInviteService', () => {
   const memberLimit = 200;
-  const groupResolver = { resolveGroups: jest.fn() };
+  const groupResolver = { resolveGroups: jest.fn(), readGroupDirectory: jest.fn() };
   const groupMembership = { listUserRooms: jest.fn() };
   const roomService = {
     addMemberEnterprise: jest.fn(),
@@ -72,6 +72,9 @@ describe('GroupInviteService', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    groupResolver.readGroupDirectory.mockImplementation(async (...args: unknown[]) => ({
+      groups: await groupResolver.resolveGroups(...args),
+    }));
     permits.evaluate.mockResolvedValue({ allowed: true });
     actions = createActionExecutorFixture();
     groupMembership.listUserRooms.mockResolvedValue([]);
@@ -175,6 +178,33 @@ describe('GroupInviteService', () => {
       reason: 'no_group_available',
       citySnapshot: { byIndustry: [{ industry: '餐饮', groupCount: 1, availableCount: 0 }] },
     });
+    expect(roomService.addMemberEnterprise).not.toHaveBeenCalled();
+    expect(opsNotifier.sendGroupFullAlert).not.toHaveBeenCalled();
+  });
+
+  it('部分目录缺失时仍能邀进已找到的群，成功回执不宣称全城库存', async () => {
+    groupResolver.readGroupDirectory.mockResolvedValue({
+      groups: [makeGroup()],
+      error: new Error('第二个小组未读到'),
+    });
+    roomService.addMemberEnterprise.mockResolvedValue({ errcode: 0 });
+    const result = await service.invite(input);
+    expect(result).toMatchObject({ success: true, groupName: '上海餐饮兼职群' });
+    expect(result.citySnapshot).toBeUndefined();
+    expect(roomService.addMemberEnterprise).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { groups: [] },
+    { groups: [makeGroup({ city: '苏州' })] },
+    { groups: [makeGroup({ memberCount: memberLimit })] },
+  ])('目录不完整时，未找到可用群不能断言无群或全城满员（%j）', async ({ groups }) => {
+    groupResolver.readGroupDirectory.mockResolvedValue({
+      groups,
+      error: new Error('没有完整目录'),
+    });
+    const result = await service.invite(input);
+    expect(result).toMatchObject({ success: false, reason: 'api_failed' });
     expect(roomService.addMemberEnterprise).not.toHaveBeenCalled();
     expect(opsNotifier.sendGroupFullAlert).not.toHaveBeenCalled();
   });

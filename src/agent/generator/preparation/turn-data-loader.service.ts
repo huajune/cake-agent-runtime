@@ -26,8 +26,8 @@ import {
 } from '@resolution/signal/markers';
 import { produceTurnHints } from '@resolution/turn-hints/producers/rule-track';
 import { projectTurnHints } from '@resolution/turn-hints/reducer';
-import { buildVisualSheetIndex, parseStoredVisualFacts } from '@resolution/signal/self-report';
-import type { VisualSheetIndex, VisualFactEntry } from '@resolution/signal/visual';
+import { parseStoredVisualFacts } from '@resolution/signal/self-report';
+import type { VisualFactEntry } from '@resolution/signal/visual';
 import { type ShortTermMessage, unwrapSessionFacts } from '@memory/short-term/short-term.types';
 import type { GeneratorInvokeParams } from '../generator.types';
 import type {
@@ -143,26 +143,15 @@ export class TurnDataLoaderService {
         const catalog = (await brandCatalogPromise) ?? [];
         if (!currentImageIds.size)
           return this.detectTurnHints(input.currentTurnTexts, catalog, params.contactName);
-        const currentImages = ((await visualFactsPromise) ?? []).filter((row) =>
-          currentImageIds.has(row.messageId),
-        );
-        const existingTexts = new Set(
-          input.currentTurnTexts.map((text) => stripTimeContext(text).trim()),
-        );
-        const texts = [...input.currentTurnTexts];
-        for (const entry of currentImages) {
-          const key = stripTimeContext(entry.content).trim();
-          if (!existingTexts.has(key)) {
-            texts.push(entry.content);
-            existingTexts.add(key);
-          }
-        }
-        return this.detectTurnHints(
-          texts,
-          catalog,
-          params.contactName,
-          buildVisualSheetIndex(currentImages),
-        );
+        const byId = new Map(((await visualFactsPromise) ?? []).map((row) => [row.messageId, row]));
+        const images = Array.from(currentImageIds).flatMap((id) => byId.get(id) ?? []);
+        // 同正文的每张已知图片仍有独立授权域。用其记录替换本轮已有描述，避免重复提取。
+        const messages = input.currentTurnTexts.map((text) => {
+          const key = stripTimeContext(text).trim();
+          const index = images.findIndex((entry) => stripTimeContext(entry.content).trim() === key);
+          return index >= 0 ? images.splice(index, 1)[0] : text;
+        });
+        return this.detectTurnHints([...messages, ...images], catalog, params.contactName);
       });
       const memoryPromise = turnHintsPromise.then((turnHints) =>
         observe(
@@ -332,21 +321,18 @@ export class TurnDataLoaderService {
   }
 
   private detectTurnHints(
-    currentTurnTexts: string[],
+    currentTurnTexts: readonly (string | VisualFactEntry)[],
     brandData: BrandItem[],
     contactName?: string,
-    visualSheetsByContent?: VisualSheetIndex,
   ) {
-    const texts = currentTurnTexts.map((text) => text.trim()).filter(Boolean);
-    if (texts.length === 0) return null;
-    const facts = produceTurnHints(texts, brandData, { contactName, visualSheetsByContent });
+    const facts = produceTurnHints(currentTurnTexts, brandData, { contactName });
     if (facts) this.logger.debug(`前置规则识别命中: ${facts.reasoning}`);
     return facts;
   }
 
   private async loadGroups(warnings: TurnSourceWarning[]): Promise<GroupContext[] | undefined> {
     try {
-      return await this.groupResolver.resolveGroups('兼职群');
+      return await this.groupResolver.resolveGroups('兼职群', { requireComplete: true });
     } catch (error) {
       this.recordWarning(warnings, 'groups', '兼职群资源读取失败（按未知降级）', error);
       return undefined;

@@ -1,7 +1,3 @@
-import {
-  resolveEffectiveFocusJob,
-  resolveEffectiveActiveBookingJobIds,
-} from '@tools/shared/turn-job-context';
 import type { ToolBuildContext } from '@shared-types/tool.types';
 import { HANDOFF_REASON_LABELS } from '@enums/handoff-reason.enum';
 
@@ -34,16 +30,13 @@ export function buildToolFailureHandoffSideEffect(params: {
   context: ToolBuildContext;
   action: '取消' | '改约';
   workOrderId: number;
+  jobId: number | null;
   errorType: string;
   failureReason: string;
   /** 改约场景：候选人想改到的新时间，写进 reason 让运营直接照办。 */
   requestedInterviewTime?: string;
 }): ToolFailureHandoffSideEffect {
-  const { context, action, workOrderId } = params;
-  const jobId =
-    resolveEffectiveFocusJob(context)?.jobId ??
-    resolveEffectiveActiveBookingJobIds(context)[0] ??
-    null;
+  const { context, action, workOrderId, jobId } = params;
   const candidateMessage = context.turnInput.currentUserMessage?.trim();
   const reasonParts = [
     `候选人要求${action}工单 ${workOrderId}，自助${action}失败（${params.errorType}：${params.failureReason}）`,

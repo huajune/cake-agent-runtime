@@ -1,4 +1,5 @@
 import type { ToolBookingWorkOrderRef } from '@shared-types/tool.types';
+import type { ActiveBookingEntry } from '@memory/long-term/long-term.types';
 
 /**
  * 工具侧的工单归属判定（取消/改约放行口径）：
@@ -8,7 +9,12 @@ import type { ToolBookingWorkOrderRef } from '@shared-types/tool.types';
  * - 快照里有但本人校验未通过：只渲染，取消/改约一律转人工。
  */
 export type BookingOwnership =
-  | { owned: true; via: 'active_booking' | 'snapshot'; ref?: ToolBookingWorkOrderRef }
+  | {
+      owned: true;
+      via: 'active_booking' | 'snapshot';
+      jobId: number | null;
+      ref?: ToolBookingWorkOrderRef;
+    }
   | {
       owned: false;
       reason: 'not_in_snapshot' | 'identity_mismatch';
@@ -44,17 +50,18 @@ export function findOwnedSnapshotWorkOrder(
 
 export function resolveBookingOwnership(params: {
   workOrderId: number;
-  pointerWorkOrderIds: readonly number[];
+  pointers: readonly Pick<ActiveBookingEntry, 'work_order_id' | 'job_id'>[];
   snapshotRefs: readonly ToolBookingWorkOrderRef[] | undefined;
 }): BookingOwnership {
   const ref = findSnapshotWorkOrder(params.snapshotRefs, params.workOrderId);
   if (ref?.ownedByCandidate === false) return { owned: false, reason: 'identity_mismatch', ref };
-  if (params.pointerWorkOrderIds.includes(params.workOrderId)) {
-    return { owned: true, via: 'active_booking' };
+  const pointer = params.pointers.find((entry) => entry.work_order_id === params.workOrderId);
+  if (pointer) {
+    return { owned: true, via: 'active_booking', jobId: ref?.jobId ?? pointer.job_id ?? null };
   }
   if (!ref) return { owned: false, reason: 'not_in_snapshot' };
   if (!isOwnedBookingWorkOrder(ref)) return { owned: false, reason: 'identity_mismatch', ref };
-  return { owned: true, via: 'snapshot', ref };
+  return { owned: true, via: 'snapshot', ref, jobId: ref.jobId };
 }
 
 /** 事件来源标记：供应商后台建单的工单（带外）后续取消/改约按来源单列统计。 */

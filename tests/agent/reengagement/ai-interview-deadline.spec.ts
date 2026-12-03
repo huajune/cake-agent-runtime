@@ -73,7 +73,38 @@ describe('AI 面试回复的具体日期、钟点与引文', () => {
       isSelf: true,
     };
     it.each([
+      '2026-06-24 08:00:00.250',
+      '2026-06-24T08:00:00.250',
+      '2026-06-24T00:00:00.250Z',
+      '2026-06-23T20:00:00.250-04:00',
+    ])('报名时间 %s 等价，逐毫秒裁决候选人消息', (signUpTime) => {
+      const matches = (timestamp: number) =>
+        hasAttestedAiDeadline(quote, quote, {
+          messages: [{ ...user, timestamp }],
+          booking: { signUpTime },
+          now,
+        });
+      expect(matches(now + 249)).toBe(false);
+      expect(matches(now + 250)).toBe(true);
+    });
+
+    it.each([
       ['报名后候选人原话', { ...user, timestamp: now + 1 }, true],
+      [
+        '报名后转发他人旧通知，正文没有截止时间',
+        { ...user, content: `[引用 小王：${quote}]\n这还是上次的吗？`, timestamp: now },
+        false,
+      ],
+      [
+        '报名后转发且自己另行给出截止时间',
+        { ...user, content: `[引用 小王：地址发我]\n本次通知是${quote}`, timestamp: now },
+        true,
+      ],
+      [
+        '报名后模型生成的图片描述',
+        { ...user, content: `[图片消息] 图中文字为${quote}`, timestamp: now },
+        false,
+      ],
       ['报名同毫秒的真人消息', { ...human, timestamp: now }, true],
       [
         '同分钟早于报名一毫秒',

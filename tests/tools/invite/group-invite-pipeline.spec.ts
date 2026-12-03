@@ -219,6 +219,27 @@ describe('runGroupInvitePipeline', () => {
   });
 
   describe('城市 provenance gate（第三道）', () => {
+    it('上海定位分享后连续查同城和北京坐标，实际邀群只认上海', async () => {
+      sessionService.getFacts.mockResolvedValue(null);
+      const context = buildContext({ turnInput: { messages: [] } });
+      const shanghai = {
+        city: '上海市',
+        longitude: 121.5,
+        latitude: 31.2,
+        areaLevelQuery: false,
+        areaName: null,
+      };
+      const beijing = { ...shanghai, city: '北京市', longitude: 116.4, latitude: 39.9 };
+      context.ledger.recordGeoResolution({ ...shanghai, source: 'location_share' });
+      context.ledger.recordGeoResolution({ ...shanghai, source: 'geocode_unique' });
+      context.ledger.recordGeoResolution({ ...beijing, source: 'geocode_unique' });
+
+      expect((await run({ context, city: '北京' })).kind).toBe('city_rejected');
+      expect(groupInviteService.invite).not.toHaveBeenCalled();
+      expect((await run({ context, city: '上海' })).kind).toBe('invited');
+      expect(context.ledger.geo.anchors.at(-1)).toMatchObject(beijing);
+    });
+
     it.each(['job_posting', 'map_location'] as const)(
       '群门禁区分历史 %s 与手打城市',
       async (kind) => {
@@ -485,7 +506,15 @@ describe('runGroupInvitePipeline', () => {
           },
           { provide: ActionExecutorService, useValue: createActionExecutorFixture() },
           { provide: ActionRecoveryRegistry, useValue: new ActionRecoveryRegistry() },
-          { provide: GroupResolverService, useValue: mockGroupResolver },
+          {
+            provide: GroupResolverService,
+            useValue: {
+              ...mockGroupResolver,
+              readGroupDirectory: async (...args: unknown[]) => ({
+                groups: await mockGroupResolver.resolveGroups(...args),
+              }),
+            },
+          },
           {
             provide: GroupMembershipService,
             useValue: { listUserRooms: jest.fn().mockResolvedValue([]) },

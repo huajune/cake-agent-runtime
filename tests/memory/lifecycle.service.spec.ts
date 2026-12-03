@@ -803,6 +803,40 @@ describe('MemoryLifecycleService', () => {
       );
     });
 
+    it.each([
+      ['附近的', null],
+      ['我想报来伊份', '来伊份'],
+    ])('提取降级时只把混合消息中的手打「%s」作为本轮文本品牌来源', async (typed, expected) => {
+      mockSessionService.extractAndSave.mockResolvedValueOnce({
+        llmDegraded: true,
+        brandIntents: [],
+      });
+      await service.onTurnEnd(
+        {
+          corpId: 'corp-1',
+          userId: 'user-1',
+          sessionId: 'sess-1',
+          turnHints: null,
+          laborFormIntent: { kind: 'ignore' },
+          normalizedMessages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: '[图片 messageId=poster]' },
+                { type: 'text', text: '[图片消息] 发布方肯德基' },
+                { type: 'text', text: typed! },
+              ],
+            },
+          ],
+        },
+        '好的',
+      );
+      const signals = mockBrandState.applyTurnResolutions.mock.calls[0][0].resolutions;
+      expect(signals.map((signal: { canonicalName: string }) => signal.canonicalName)).toEqual(
+        expected ? [expected] : [],
+      );
+    });
+
     it('extract_facts 返回降级标记时使用规则极性兜底', async () => {
       mockSessionService.extractAndSave.mockResolvedValueOnce({
         llmDegraded: true,

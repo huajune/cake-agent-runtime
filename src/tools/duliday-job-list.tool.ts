@@ -1,4 +1,5 @@
-import { stripTimeContext } from '@resolution/signal/markers';
+import { isVisualSourcePart } from '@resolution/signal/markers';
+import { resolveVisualTextSheet } from '@resolution/signal/self-report';
 import { resolveEffectiveActiveBookingJobIds } from '@tools/shared/turn-job-context';
 // business-rules: GP-01, GP-02, GP-03, GP-04, GP-05, GP-06, GP-07, GP-08, GP-09, SH-03, SH-05, SW-01, SW-04, SW-07, SW-08, SW-09
 import {
@@ -150,11 +151,24 @@ function findMatchingGeocodeAnchor(
   const longitude = location?.longitude;
   const latitude = location?.latitude;
   if (longitude == null || latitude == null) return undefined;
-  return anchors?.find(
+  const nearby = anchors?.filter(
     (anchor) =>
       Math.abs(anchor.longitude - longitude) <= GEOCODE_ANCHOR_COORD_TOLERANCE &&
       Math.abs(anchor.latitude - latitude) <= GEOCODE_ANCHOR_COORD_TOLERANCE,
   );
+  if (!nearby?.length) return undefined;
+  const exact = nearby.filter(
+    (anchor) => anchor.longitude === longitude && anchor.latitude === latitude,
+  );
+  const [first, ...others] = exact.length ? exact : nearby;
+  return others.every(
+    (anchor) =>
+      normalizeCityName(anchor.city) === normalizeCityName(first.city) &&
+      anchor.areaLevelQuery === first.areaLevelQuery &&
+      (anchor.areaName ?? anchor.referenceText) === (first.areaName ?? first.referenceText),
+  )
+    ? first
+    : undefined;
 }
 
 function extractVisualSheetCities(sheets: readonly FinalizedVisualFactSheet[]): Set<string> {
@@ -222,17 +236,22 @@ function hasCandidateGroundedPostInviteLookup(params: {
  */
 function collectCandidateBrandProvenanceTexts(context: ToolBuildContext): string[] {
   const blocks = context.turnInput.corpusBlocks ?? [];
-  const { allSheets: sheets, sheetsByContent } = context.ledger.visual;
-  const messages = selectCorpusMessages(blocks, { domains: ['evidence'], roles: ['user'] }).map(
-    (message) => extractMessageText(message.content),
-  );
-  if (context.turnInput.currentUserMessage) messages.push(context.turnInput.currentUserMessage);
-  const texts = messages.flatMap((message) => {
-    const structured = sheetsByContent.get(stripTimeContext(message).trim());
-    if (structured === null) return [];
-    return structured?.kind === 'job_posting'
-      ? visualJobNames(structured)
-      : [candidateBrandText(stripMessageDecorations(message), context.session.contactName)];
+  const { allSheets: sheets, sheetsByContent, byMessageId } = context.ledger.visual;
+  const visual = { visualSheetsByContent: sheetsByContent, visualFactsById: byMessageId };
+  const messages = selectCorpusMessages(blocks, { domains: ['evidence'], roles: ['user'] });
+  const current = context.turnInput.currentUserMessage;
+  if (current && (!messages.length || !current.split('\n').some(isVisualSourcePart))) {
+    messages.push({ role: 'user', content: current });
+  }
+  const texts = messages.flatMap(({ content, messageId }) => {
+    const parts = Array.isArray(content) ? content : [content];
+    return parts.flatMap((part) => {
+      const text = extractMessageText(part);
+      const id =
+        part && typeof part === 'object' && 'messageId' in part ? part.messageId : messageId;
+      if (resolveVisualTextSheet(text, id, visual) !== undefined) return [];
+      return [candidateBrandText(stripMessageDecorations(text), context.session.contactName)];
+    });
   });
   return [
     ...texts,

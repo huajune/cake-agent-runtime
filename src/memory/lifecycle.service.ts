@@ -13,7 +13,7 @@ import { ConsolidationSchedulerService } from './long-term/consolidation-schedul
 import { SessionStateService } from './short-term/session-state.service';
 import { SessionWorkbenchService } from './short-term/workbench.service';
 import { MessageWindowService } from './short-term/message-window.service';
-import { stripQuotedBlocks, stripTimeContext } from '@resolution/signal/markers';
+import { extractCandidateTexts } from '@resolution/signal/self-report';
 import type { MemoryRecallContext } from './recall.types';
 import type { ShortTermMessage } from './short-term/short-term.types';
 import type { WeworkSessionState } from './short-term/short-term.types';
@@ -511,7 +511,9 @@ export class MemoryLifecycleService {
       brandData = [];
     }
 
-    const userTexts = this.collectTrailingUserTexts(ctx.normalizedMessages);
+    const userTexts = extractCandidateTexts(selectTrailingUserMessages(ctx.normalizedMessages), {
+      includeVisualSelfReports: false,
+    });
     const fallbackResolutions = options.llmDegraded
       ? userTexts.flatMap((text) => resolveBrands(text, 'user_text', brandData, ctx.contactName))
       : [];
@@ -534,14 +536,6 @@ export class MemoryLifecycleService {
   }
 
   /** 末尾连续 user 块的纯文本（剥引用块 + 时间后缀），供品牌规则轨解析。 */
-  private collectTrailingUserTexts(messages: ModelMessage[]): string[] {
-    return selectTrailingUserMessages(messages)
-      .map((message) =>
-        stripQuotedBlocks(stripTimeContext(this.extractTextFromContent(message.content))).trim(),
-      )
-      .filter(Boolean);
-  }
-
   private createTimedTask<T>(name: string, task: () => Promise<T>): TimedTask<T> {
     const timings = {
       startedAt: Date.now(),

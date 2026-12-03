@@ -42,7 +42,12 @@ describe('job_query_claim_without_query（零工具轮宣称查过）', () => {
     const check = (reply: string, signature: string, areaName?: string) =>
       detectJobQueryClaimWithoutQuery(reply, [], { signature, areaName, resultCount: 0 });
     expect(check('没查到肯德基岗位', old.signature)?.action).toBe('replan');
+    expect(check('上次没查到肯德基岗位', old.signature)?.action).toBe('replan');
+    expect(check('之前陆家嘴附近没查到肯德基岗位', old.signature)?.action).toBe('replan');
     expect(check('没查到肯德基岗位', 'malformed')?.action).toBe('replan');
+    expect(check('陆家嘴附近没查到岗位', 'malformed', '陆家嘴')?.action).toBe('replan');
+    expect(check('陆家嘴附近没查到岗位', '{"city":["上海"]}', '陆家嘴')?.action).toBe('replan');
+    expect(check('上次陆家嘴附近没查到岗位', '{"region":["陆家嘴"]}')).toBeNull();
     expect(
       check('陆家嘴附近没查到岗位', '{"location":{"lng":121.5,"lat":31.2}}', '陆家嘴'),
     ).toBeNull();
@@ -414,7 +419,8 @@ describe('job_fact_without_provenance 出处按事实种类比对（2026-09-10~1
     const check = (text: string, source = job) =>
       detectJobFactWithoutProvenance(text, [], [], { sessionJobs: [source] });
     expect(check('可以排09:30-13:30')).toBeNull();
-    expect(check('比如14:00-17:30')).toBeNull();
+    expect(check('比如14:00-17:30')?.action).toBe('replan');
+    expect(check('比如14:00-18:00')).toBeNull();
     expect(check('每班14:00-17:30')?.action).toBe('replan');
     expect(check('例如08:00-12:00')?.action).toBe('replan');
     expect(
@@ -443,6 +449,8 @@ describe('job_fact_without_provenance 出处按事实种类比对（2026-09-10~1
       });
     expect(check('可以排10:00-14:00')).toBeNull();
     expect(check('可以排10:00-12:00')?.action).toBe('replan');
+    expect(check('例如这个岗每班10:00-12:00')?.action).toBe('replan');
+    expect(check('例如这个岗每班10:00-14:00')).toBeNull();
     expect(check('可以排19:00-23:00')?.action).toBe('replan');
     expect(check('可以面试10:00-14:00')?.action).toBe('replan');
     const legacy = {

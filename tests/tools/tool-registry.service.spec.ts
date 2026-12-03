@@ -39,7 +39,6 @@ function buildRegistry(
     {} as never,
     {} as never,
     {} as never,
-    {} as never,
     // agentTracer（证据化裁决依赖）
     { emit: jest.fn() } as never,
     // collectionFormService（收资表单接管，蓝图 §5）

@@ -1,10 +1,10 @@
-import { collectCityGateContextInputs } from './invite-city-gate';
-import { getAttestedCandidateCity } from '@resolution/geo';
+import { resolveEffectiveOwnedBookings } from '@tools/shared/turn-job-context';
+import { getAttestedCandidateCity, isConcreteCityScope } from '@resolution/geo';
 import { toErrorMessage } from '@infra/utils/error.util';
 import type { Logger } from '@nestjs/common';
 import type { GroupInviteService } from '@biz/group-task/services/group-invite.service';
 import type { SessionStateService } from '@memory/short-term/session-state.service';
-import type { ToolBuildContext } from '@shared-types/tool.types';
+import type { ToolBookingWorkOrderRef, ToolBuildContext } from '@shared-types/tool.types';
 import { readSessionCityForInvite, runGroupInvitePipeline } from './group-invite-pipeline';
 import type {
   ActionExecutionStatus,
@@ -54,6 +54,8 @@ export interface PostBookingGroupInviteOutcome {
 
 export interface PostBookingGroupInviteParams {
   context: ToolBuildContext;
+  booking: Pick<ToolBookingWorkOrderRef, 'jobId'> &
+    Partial<Pick<ToolBookingWorkOrderRef, 'workOrderId'>>;
   groupInviteService?: GroupInviteService;
   sessionService?: SessionStateService;
   logger: Logger;
@@ -96,8 +98,15 @@ export async function runPostBookingGroupInvite(
     let sessionCity: string | null;
     try {
       sessionCity = await readSessionCityForInvite(context, sessionService, logger);
+      const { jobId, workOrderId } = input.booking;
+      const confirmed = resolveEffectiveOwnedBookings(context).find((entry) =>
+        workOrderId != null
+          ? entry.workOrderId === workOrderId
+          : entry.workOrderId == null && jobId != null && entry.jobId === jobId,
+      );
+      const storeCity = confirmed?.storeCity;
       city =
-        collectCityGateContextInputs(context).bookingStoreCities?.[0]?.trim() ||
+        (storeCity && isConcreteCityScope(storeCity) ? storeCity.trim() : null) ||
         getAttestedCandidateCity(context.ledger.geo.cityAttestation) ||
         sessionCity;
     } catch (error: unknown) {
@@ -247,8 +256,7 @@ export function describePostBookingGroupInviteForEvent(
 export function buildPostBookingUnknownInviteHandoff(
   context: ToolBuildContext,
   outcome: PostBookingGroupInviteOutcome,
-  jobId: number,
-  workOrderId?: number | null,
+  booking: PostBookingGroupInviteParams['booking'],
 ): Record<string, unknown> | undefined {
   if (outcome.failureReason !== GROUP_INVITE_FAILURE_REASON.RESULT_UNKNOWN) return undefined;
   return {
@@ -259,8 +267,8 @@ export function buildPostBookingUnknownInviteHandoff(
     alertLabel: '报名成功、群邀请结果待核实',
     reason: '报名已确认成功，群邀请请求结果未知，禁止未经核实再次邀请。',
     actionAdvice: '核实原邀请请求是否完成；保持报名成功，不重做报名或直接补发邀请。',
-    workOrderId: workOrderId ?? null,
-    jobId,
+    workOrderId: booking.workOrderId ?? null,
+    jobId: booking.jobId,
     botImId: context.session.botImId,
     recordHandoff: true,
   };

@@ -1,5 +1,7 @@
+import { buildPreHandoffReceipt } from '@agent/runner/handoff-receipt';
 import { buildSaveImageDescriptionTool } from '@tools/save-image-description.tool';
-import { resolveBrands } from '@resolution/brand/brand-matcher';
+import { normalizeConversationWithCorpus } from '@agent/generator/preparation/conversation-normalizer';
+import { CallerKind } from '@enums/agent.enum';
 import { wrapToolsWithTiming } from '@agent/generator/preparation/tool-context.builder';
 import { AgentTracerService } from '@observability/agent-tracer.service';
 import { RequestContextService } from '@observability/context/request-context.service';
@@ -254,6 +256,7 @@ describe('duliday_interview_precheck（collection form 唯一路径）', () => {
     currentForm = null;
     longTerm.getActiveBookings.mockResolvedValue([]);
     context = createToolContext({
+      ledger: { brandCatalog: [{ name: '星巴克', aliases: [] }] },
       session: {
         corpId: 'corp-1',
         userId: 'user-1',
@@ -378,16 +381,97 @@ describe('duliday_interview_precheck（collection form 唯一路径）', () => {
     },
   );
 
+  it.each(['certificate', 'poster', 'unidentified'] as const)(
+    '历史同正文图片从微信窗口到预检依原始消息 ID 公证电话 %s',
+    async (visible) => {
+      const description = '材料载明联系电话18271421690';
+      const saver = buildSaveImageDescriptionTool({ updateMessageContent: jest.fn() } as never, [
+        'certificate',
+        'poster',
+      ])(context);
+      for (const id of ['certificate', 'poster'] as const) {
+        await saver.execute!(
+          {
+            messageId: id,
+            kind: id === 'poster' ? 'job_posting' : 'certificate',
+            description,
+            fields: [{ key: 'phone', value: '18271421690' }],
+          },
+          {} as never,
+        );
+      }
+      context.turnInput.corpusBlocks = normalizeConversationWithCorpus({
+        callerKind: CallerKind.WECOM,
+        enableVision: false,
+        passedMessages: [],
+        memoryWindow: [
+          {
+            role: 'user',
+            content: '[图片消息] ' + description,
+            messageId: visible === 'unidentified' ? undefined : visible,
+          },
+          { role: 'assistant', content: '请确认资料' },
+          { role: 'user', content: '请看材料' },
+        ],
+      }).corpusBlocks;
+      const result = await execute({
+        jobId: 100,
+        fieldValueProposals: [
+          { labelTitle: '联系电话', value: '18271421690', quote: '联系电话18271421690' },
+        ],
+      });
+      if (visible === 'certificate')
+        expect(currentForm?.slots[102]?.value?.value).toBe('18271421690');
+      else {
+        expect(currentForm?.slots[102]?.value).toBeUndefined();
+        expect(result.rejectedAnswers).toEqual(
+          expect.arrayContaining([expect.objectContaining({ reason: 'source_text_not_found' })]),
+        );
+      }
+    },
+  );
+
+  it.each(['legacy', 'missing', 'degraded'] as const)(
+    '仅无原始 ID 的旧简历正文可为缺少结构化材料的电话作证 %s',
+    async (source) => {
+      const phone = '18271421690';
+      const description = '简历：联系电话' + phone;
+      if (source === 'degraded') {
+        const save = buildSaveImageDescriptionTool({ updateMessageContent: jest.fn() } as never, [
+          'photo',
+        ])(context);
+        await save.execute!({ messageId: 'photo', description }, {} as never);
+      }
+      context.turnInput.corpusBlocks = normalizeConversationWithCorpus({
+        callerKind: CallerKind.WECOM,
+        enableVision: false,
+        passedMessages: [],
+        memoryWindow: [
+          {
+            role: 'user',
+            content: '[图片消息] ' + description,
+            messageId: source === 'legacy' ? undefined : 'photo',
+          },
+        ],
+      }).corpusBlocks;
+      const result = await execute({
+        jobId: 100,
+        fieldValueProposals: [{ labelTitle: '联系电话', value: phone, quote: '联系电话' + phone }],
+      });
+      if (source === 'legacy') expect(currentForm?.slots[102]?.value?.value).toBe(phone);
+      else {
+        expect(currentForm?.slots[102]?.value).toBeUndefined();
+        expect(result.rejectedAnswers).toEqual(
+          expect.arrayContaining([expect.objectContaining({ reason: 'source_text_not_found' })]),
+        );
+      }
+    },
+  );
+
   it('候选人本轮要求其他品牌时不写入错误岗位的报名表', async () => {
-    const catalog = [{ name: '星巴克', aliases: [] }];
     const tool = buildSaveImageDescriptionTool(
       { updateMessageContent: jest.fn() } as never,
       ['image'],
-      undefined,
-      undefined,
-      {
-        resolve: async (text: string) => resolveBrands(text, 'image_description', catalog),
-      } as never,
     )(context);
     await tool.execute!(
       {
@@ -2209,6 +2293,7 @@ describe('duliday_interview_precheck（collection form 唯一路径）', () => {
       expect(result.duplicateBookingGuard).not.toHaveProperty('interviewTime');
       expect(result._replyInstruction).toContain('核实归属');
       const calls = [{ toolName: 'duliday_interview_precheck', args: {}, status: 'ok', result }] as never[];
+      expect(buildPreHandoffReceipt(calls)?.text).toContain('核实报名归属');
       expect(detectBookingDoneClaimWithoutSubmission('之前已经帮你约好了，周一直接到店', calls, { activeBookings: [] })?.ruleId).toBe('booking_done_claim_no_work_order');
       expect(context.ledger.jobs.confirmedBookingJobIds).toEqual([]);
       expect(context.ledger.jobs.resolvedWorkOrderId).toBeUndefined();

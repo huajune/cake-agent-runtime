@@ -195,9 +195,12 @@ export class ImageDescriptionService {
   /**
    * 描述缺失的异步补写（§10.3）：主路径模型漏调 save_image_description 时，
 
-   * turn 收尾后由补写链路调用。返回描述文本供品牌解析；失败/并行任务已在跑时返回 null。
+   * turn 收尾后由补写链路调用。返回同次转写的事实，供品牌解析按来源筛选。
    */
-  async describeForBackfill(messageId: string, imageUrl: string): Promise<string | null> {
+  async describeForBackfill(
+    messageId: string,
+    imageUrl: string,
+  ): Promise<FinalizedVisualFactSheet | null> {
     const existing = this.inFlight.get(messageId);
     if (existing) {
       // 兼容路径的预转写已在跑：描述会由该任务写回，本次不重复调 vision。
@@ -213,9 +216,9 @@ export class ImageDescriptionService {
       run.then(() => undefined).catch(() => undefined),
     );
     try {
-      const description = await run;
+      const sheet = await run;
       this.consecutiveFailures = 0;
-      return description;
+      return sheet;
     } catch (error) {
       this.logger.warn(`图片描述补写失败 [${messageId}]: ${toErrorMessage(error)}`);
       return null;
@@ -263,13 +266,13 @@ export class ImageDescriptionService {
   }
 
   /**
-   * 调用 vision 模型描述图片/表情，回写到 DB。返回描述文本（无效 URL/空结果返回 null）。
+   * 调用 vision 模型描述图片/表情并回写 DB，返回本次视觉事实（无效 URL/空结果返回 null）。
    */
   private async describeAndUpdate(
     messageId: string,
     imageUrl: string,
     kind: VisualMessageKind,
-  ): Promise<string | null> {
+  ): Promise<FinalizedVisualFactSheet | null> {
     let parsedUrl: URL;
     try {
       parsedUrl = new URL(imageUrl);
@@ -376,7 +379,7 @@ export class ImageDescriptionService {
     this.logger.log(
       `${this.kindLabel(kind)}描述完成 [${messageId}]: "${description.substring(0, 50)}${description.length > 50 ? '...' : ''}", tokens=${usageTokens ?? 0}`,
     );
-    return description;
+    return sheet ?? finalizeVisualFactSheet({}, description);
   }
 
   /** 每会话懒补写节流（5 分钟）：同一会话高频回合不重复扫裸图。 */
@@ -439,7 +442,7 @@ export class ImageDescriptionService {
         updated = await this.chatSession.updateMessageContent(
           messageId,
           content,
-          sheet as unknown as Record<string, unknown> | undefined,
+          (sheet as unknown as Record<string, unknown> | undefined) ?? null,
         );
       } catch (error) {
         const errorMessage = toErrorMessage(error);

@@ -133,6 +133,8 @@ describe('CandidateProgressService', () => {
       entries: [
         { workOrderId: 82, jobId: 100, ownedByCandidate: false },
         { workOrderId: 83, jobId: 100, ownedByCandidate: true, interviewTime: '2026-12-04 09:30' },
+        { workOrderId: 84, jobId: 100 },
+        { workOrderId: 85, jobId: 100 },
       ],
       fetchedAt: Date.now(),
     });

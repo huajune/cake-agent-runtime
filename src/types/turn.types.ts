@@ -26,11 +26,8 @@ export interface GeocodeResolvedAnchor {
 /**
  * 本轮工具确权的候选人城市；轮末由 memory 收编（saveToolAttestedCity 经裁决写 pref.city）。
  *
- * **单值后写覆盖**，但按证据强度设了一道例外：
- * `location_share`（候选人人在哪，真实位置）强于 `geocode_unique`（模型查了哪，文本解析）——
- * prep 的定位分享 seed 恒在最前、工具轮 geocode 在后，纯时序定胜负会让"候选人先发定位、
- * 模型又对另一城市地址 geocode 成功"的轮次以后者入档。同源异城（模型连续 geocode 多地）
- * 维持 last-write-wins：属正常探索，最后一次最接近意图。
+ * 同轮保留最强来源的完整证据，依次为定位分享、有本人城市出处的限定查询、全国搜索。
+ * 同级取最近一次。所有成功解析的坐标都可供查岗使用。
  */
 export interface CityAttestation {
   city: string;
@@ -126,7 +123,7 @@ export interface ToolBookingWorkOrderRef {
   signUpTime?: string | null;
   /**
    * 门店所在城市（岗位详情 storeInfo.storeCityName）；只在本轮加载了预约地址详情时有值。
-   * 城市出处门（invite/geocode）据此把在途预约门店城市当作候选人所在城市的一档证据。
+   * 可用于门店所在城市的邀群和地理查询，独立于候选人位置确权。
    */
   storeCity?: string | null;
 }
@@ -138,7 +135,7 @@ type BookingConfirmationInput = Partial<ToolBookingWorkOrderRef> &
 export interface TurnJobsSnapshot {
   readonly confirmedBookings: readonly Readonly<BookingConfirmationInput>[];
   readonly fetchedJobs: readonly TurnFetchedJob[];
-  /** prep 时刻的当前焦点岗位；供本轮工具与轮末抽取共享同一上下文快照。 */
+  /** 开轮会话焦点；会话缺焦点时从有效本人预约派生。 */
   readonly currentFocusJob: RecommendedJobSummary | null;
   /**
    * 本轮 precheck 校验通过的岗位（工具确权焦点）。轮末写入 currentFocusJob，不依赖回复文本
@@ -203,7 +200,6 @@ export interface TurnLedger extends TurnLedgerSnapshot {
     sheet: FinalizedVisualFactSheet,
     meta: { messageId: string; content?: string },
   ): void;
-  recordImageBrands(resolutions: BrandResolution[], meta: { messageId: string }): void;
   /**
    * 一次地理解析事件的唯一登记入口：内部完成 anchor 追加 + city 非空时的 attestation 写入。
    *

@@ -317,73 +317,44 @@ export function hasCurrentBookingInformation(snapshot: BookingPromptSnapshot): b
  * 与 Prompt 可见性同门的工单引用：模型在 [当前预约信息] 里看得到的每一张工单，
  * 工具侧也能拿到同一份工单号、来源与归属（取消/改约放行、查重、转人工卡片都读这一份）。
  */
-export function visibleBookingWorkOrders(
-  snapshot: BookingPromptSnapshot,
-): ToolBookingWorkOrderRef[] {
-  if (snapshot.state !== 'active') return [];
-  return visibleBookingEntries(snapshot)
-    .map(({ entry }): ToolBookingWorkOrderRef => {
-      const { workOrder } = entry;
-      const source: ToolBookingWorkOrderRef['source'] =
-        snapshot.source === 'snapshot'
-          ? entry.signupSource === 'SUPPLIER'
-            ? 'out_of_band'
-            : 'active_booking'
-          : snapshot.source;
-      return {
-        workOrderId: workOrder.workOrderId,
-        jobId: normalizeJobId(workOrder.jobId),
-        source,
-        ...(snapshot.source === 'snapshot'
-          ? {
-              signupSource: entry.signupSource ?? null,
-              ownedByCandidate: entry.ownedByCandidate ?? false,
-            }
-          : entry.ownedByCandidate === undefined
-            ? {}
-            : { ownedByCandidate: entry.ownedByCandidate }),
-        brandName: typeof workOrder.brandName === 'string' ? workOrder.brandName : null,
-        jobName: typeof workOrder.jobName === 'string' ? workOrder.jobName : null,
-        interviewTime: typeof workOrder.interviewTime === 'string' ? workOrder.interviewTime : null,
-        signUpTime: typeof workOrder.signUpTime === 'string' ? workOrder.signUpTime : null,
-        ...(entry.location?.storeCity ? { storeCity: entry.location.storeCity } : {}),
-      };
-    })
-    .filter((ref) => typeof ref.workOrderId === 'number');
-}
-
-/**
- * 焦点岗位兜底（J5/J6）：会话焦点为空、而本轮预约快照里恰有一张带岗位 ID 的可见工单时，
- * 把该工单岗位视为合法焦点——候选人回头追问"我约的那个岗位"时，工具与出站守卫才有岗位 ID 可用。
- * 多张工单时不猜（焦点仍为空，由模型按 [当前预约信息] 的岗位ID 按 jobIdList 重查）。
- * 本人校验未通过的工单（同号代报同行人）不参与兜底：别人的岗位不能成为本人的焦点。
- */
-export function bookingFocusJobFallback(
-  refs: readonly ToolBookingWorkOrderRef[],
-): RecommendedJobSummary | null {
-  const withJob = refs.filter((ref) => ref.jobId != null && isOwnedBookingWorkOrder(ref));
-  if (withJob.length !== 1) return null;
-  const [ref] = withJob;
-  return {
-    jobId: ref.jobId as number,
-    brandName: ref.brandName ?? null,
-    jobName: ref.jobName ?? null,
-    storeName: null,
-    cityName: null,
-    regionName: null,
-    laborForm: null,
-    salaryDesc: null,
-    jobCategoryName: null,
-  };
-}
-
-/** 与 Prompt 可见性同门的预约岗位 provenance。 */
-export function visibleBookingJobIds(snapshot: BookingPromptSnapshot): number[] {
-  const trustedPointer = snapshot.state === 'active' && snapshot.source === 'active_booking';
-  return visibleBookingEntries(snapshot)
-    .filter(({ entry }) => entry.ownedByCandidate ?? trustedPointer)
-    .map(({ entry }) => normalizeJobId(entry.workOrder.jobId))
-    .filter((jobId): jobId is number => jobId !== null);
+export function projectVisibleBookingOrders(snapshot: BookingPromptSnapshot) {
+  const bookingWorkOrders: ToolBookingWorkOrderRef[] = [];
+  const activeBookingJobIds: number[] = [];
+  if (snapshot.state !== 'active') return { bookingWorkOrders, activeBookingJobIds };
+  for (const { entry } of visibleBookingEntries(snapshot)) {
+    const { workOrder } = entry;
+    const source: ToolBookingWorkOrderRef['source'] =
+      snapshot.source === 'snapshot'
+        ? entry.signupSource === 'SUPPLIER'
+          ? 'out_of_band'
+          : 'active_booking'
+        : snapshot.source;
+    const ref: ToolBookingWorkOrderRef = {
+      workOrderId: workOrder.workOrderId,
+      jobId: normalizeJobId(workOrder.jobId),
+      source,
+      ...(snapshot.source === 'snapshot'
+        ? {
+            signupSource: entry.signupSource ?? null,
+            ownedByCandidate: entry.ownedByCandidate ?? false,
+          }
+        : entry.ownedByCandidate === undefined
+          ? {}
+          : { ownedByCandidate: entry.ownedByCandidate }),
+      brandName: typeof workOrder.brandName === 'string' ? workOrder.brandName : null,
+      jobName: typeof workOrder.jobName === 'string' ? workOrder.jobName : null,
+      interviewTime: typeof workOrder.interviewTime === 'string' ? workOrder.interviewTime : null,
+      signUpTime: typeof workOrder.signUpTime === 'string' ? workOrder.signUpTime : null,
+      ...(entry.location?.storeCity ? { storeCity: entry.location.storeCity } : {}),
+    };
+    if (Number.isSafeInteger(ref.workOrderId) && ref.workOrderId > 0) {
+      bookingWorkOrders.push(ref);
+    } else if (ref.jobId != null && isOwnedBookingWorkOrder(ref)) {
+      // 旧来源有岗位号但没有工单号时仍支持岗位重查。
+      activeBookingJobIds.push(ref.jobId);
+    }
+  }
+  return { bookingWorkOrders, activeBookingJobIds };
 }
 
 /**

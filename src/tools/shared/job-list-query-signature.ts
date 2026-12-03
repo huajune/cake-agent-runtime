@@ -105,6 +105,7 @@ export function buildJobListQuerySignature(input: JobListQuerySignatureInput): s
 export function extractPositiveQueryTerms(
   signature: string,
   lookupBrandName?: (brandId: number) => string | undefined,
+  areaName?: string | null,
 ): string[] {
   let query: Record<string, unknown> | null;
   try {
@@ -121,6 +122,9 @@ export function extractPositiveQueryTerms(
     ...asArray(query.store),
     query.searchJobName,
   ];
+  const location = asRecord(query.location);
+  if (areaName && Number.isFinite(location?.lng) && Number.isFinite(location?.lat))
+    terms.push(areaName);
   if (query.brandMode == null || query.brandMode === 'enforce') {
     terms.push(...asArray(query.brandAlias));
     for (const id of asArray(query.brandId)) {

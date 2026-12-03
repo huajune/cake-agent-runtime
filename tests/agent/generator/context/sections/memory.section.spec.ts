@@ -1,3 +1,5 @@
+import { createToolContext } from '../../../../helpers/tool-context.fixture';
+import { resolveEffectiveActiveBookingJobIds } from '@tools/shared/turn-job-context';
 import { MemorySection } from '@agent/generator/context/sections/semantic/memory.section';
 import { resolveContactCityHint } from '@agent/generator/preparation/contact-city-hint';
 import type { MemoryPromptView } from '@agent/generator/context/sections/semantic/memory.section';
@@ -6,11 +8,15 @@ import {
   NO_BOOKING_STATUS_BLOCK,
   renderBookingPrompt,
   visibleBookingEntries,
-  visibleBookingJobIds,
-  visibleBookingWorkOrders,
+  projectVisibleBookingOrders,
+  type BookingPromptSnapshot,
 } from '@agent/generator/context/sections/semantic/memory.section';
 import type { RecommendedJobSummary } from '@resolution/job/types';
 import { promptModelOf, renderSection } from '../../../../helpers/prompt-model.fixture';
+
+function visibleBookingJobIds(snapshot: BookingPromptSnapshot) {
+  return resolveEffectiveActiveBookingJobIds(createToolContext({ archive: projectVisibleBookingOrders(snapshot) }));
+}
 
 describe('MemorySection', () => {
   it('无在途时同时显示预约状态和面后对接规则，面后单只供识别岗位', () => {
@@ -28,7 +34,7 @@ describe('MemorySection', () => {
     expect(rendered).toContain('request_handoff(reasonCode="onboarding_paperwork")');
     expect(rendered).toContain(NO_BOOKING_STATUS_BLOCK);
     expect(rendered).not.toMatch(/当前预约信息|72990|81234/);
-    expect(visibleBookingWorkOrders(snapshot)).toEqual([]);
+    expect(projectVisibleBookingOrders(snapshot).bookingWorkOrders).toEqual([]);
     expect(visibleBookingJobIds(snapshot)).toEqual([]);
     expect(hasCurrentBookingInformation(snapshot)).toBe(false);
     expect(renderBookingPrompt({ state: 'none' })).toContain('没有任何进行中');
@@ -210,10 +216,10 @@ describe('MemorySection', () => {
       ],
     };
 
-    expect(visibleBookingWorkOrders(snapshot)).toEqual([
+    expect(projectVisibleBookingOrders(snapshot).bookingWorkOrders).toEqual([
       expect.objectContaining({ workOrderId: 464227, jobId: 529005, source: 'out_of_band' }),
     ]);
-    expect(visibleBookingWorkOrders({ state: 'none' })).toEqual([]);
+    expect(projectVisibleBookingOrders({ state: 'none' }).bookingWorkOrders).toEqual([]);
   });
 
   it('同号他人的工单即使也存在于指针快照，工具仍保留归属并排除本人岗位', () => {
@@ -221,7 +227,7 @@ describe('MemorySection', () => {
       state: 'active' as const, source: 'active_booking' as const, syncing: false,
       entries: [{ ownedByCandidate: false, workOrder: { workOrderId: 77, jobId: 42, jobName: '店员' } as never }],
     };
-    expect(visibleBookingWorkOrders(snapshot)).toMatchObject([{workOrderId: 77, ownedByCandidate: false}]);
+    expect(projectVisibleBookingOrders(snapshot).bookingWorkOrders).toMatchObject([{workOrderId: 77, ownedByCandidate: false}]);
     expect(visibleBookingJobIds(snapshot)).toEqual([]);
   });
 
@@ -347,7 +353,7 @@ describe('MemorySection', () => {
     expect(rendered).toContain('12月3日15:30前完成');
     expect(rendered).not.toContain('2026-12-02 14:00');
     expect(rendered).not.toContain('上海市某工作门店');
-    expect(visibleBookingWorkOrders(snapshot)[0].interviewTime).toBe('2026-12-02 14:00');
+    expect(projectVisibleBookingOrders(snapshot).bookingWorkOrders[0].interviewTime).toBe('2026-12-02 14:00');
   });
 
   it('admits a numeric-string jobId into provenance, matching the rendered prompt', () => {

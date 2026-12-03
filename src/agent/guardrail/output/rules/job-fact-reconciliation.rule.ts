@@ -166,14 +166,15 @@ export function detectJobQueryClaimWithoutQuery(
         .split(/[，,。！？!?\n]/u)
         .pop() ?? '';
     const renewed = ['重新', '又', '再'].some((word) => match[0].includes(word));
-    if (!renewed && HISTORY_REFERENCE_PATTERN.test(before.slice(-8))) continue;
+    const historical = HISTORY_REFERENCE_PATTERN.test(before.slice(-8));
+    const negative = ['没查到', '没有查到', '未查到', '没搜到', '没有搜到', '未搜到'].find((word) =>
+      match[0].includes(word),
+    );
+    if (!renewed && historical && !negative) continue;
     if (!renewed && previousJobQuery?.resultCount === 0) {
-      const negative = ['没查到', '没有查到', '未查到', '没搜到', '没有搜到', '未搜到'].find(
-        (word) => match[0].includes(word),
-      );
       if (negative) {
         // 仅依据结构化零结果查询签名对账，不再用否定词表从历史自由文本反推是否查到岗。
-        const place = before
+        const place = (historical ? before.replace(HISTORY_REFERENCE_PATTERN, '') : before)
           .trim()
           .replace(/(?:附近|这边|周边)$/u, '')
           .replace(/^在/u, '');
@@ -182,10 +183,11 @@ export function detectJobQueryClaimWithoutQuery(
           .replace(/(?:的)?(?:岗位|门店|工作|兼职|职位)$/u, '');
         const anchors = [place, subject].filter(Boolean);
         positiveTerms ??= new Set(
-          [
-            ...extractPositiveQueryTerms(previousJobQuery.signature, lookupBrandName),
-            previousJobQuery.areaName ?? '',
-          ].map(normalizeQueryAnchor),
+          extractPositiveQueryTerms(
+            previousJobQuery.signature,
+            lookupBrandName,
+            previousJobQuery.areaName,
+          ).map(normalizeQueryAnchor),
         );
         if (
           anchors.length &&
@@ -288,10 +290,8 @@ export function detectJobFactWithoutProvenance(
     const following = text.slice(fact.index + fact.raw.length);
     if (/km|公里/i.test(fact.raw) && DISTANCE_PREFERENCE_SUFFIX.test(following)) continue;
     if (/[:：]\d{2}$/.test(fact.raw) && CANDIDATE_TIME_REFERENCE_PATTERN.test(sentence)) continue;
-    const example = ['比如', '例如', '举例'].some((marker) => sentence.includes(marker));
     const allowShiftWindow = !/面试/u.test(sentence) || /班次|上班|排班|工时/u.test(sentence);
-    if (isJobFactSupported(fact.raw, history, allowShiftWindow ? flexibleWindows : [], example))
-      continue;
+    if (isJobFactSupported(fact.raw, history, allowShiftWindow ? flexibleWindows : [])) continue;
     // 真人经理消息只为距离/时段作证；薪资必须来自工具、记忆岗位摘要或 Agent 自己说过的话。
     if (!salary && isJobFactSupported(fact.raw, humanHistory)) continue;
     orphanFacts.push(fact.raw);

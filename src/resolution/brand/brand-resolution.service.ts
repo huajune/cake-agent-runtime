@@ -9,9 +9,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { SpongeService } from '@sponge/sponge.service';
 import type { BrandResolution, BrandResolutionSource } from './brand-resolution.types';
+import type { FinalizedVisualFactSheet } from '@resolution/signal/visual';
 import {
   resolveBrandAliasInputs,
   resolveBrands,
+  resolveVisualBrands,
   type AliasResolutionOutcome,
 } from './brand-matcher';
 
@@ -25,6 +27,10 @@ export class BrandResolutionService {
   async resolve(text: string, source: BrandResolutionSource): Promise<BrandResolution[]> {
     const catalog = await this.fetchCatalog();
     return resolveBrands(text, source, catalog);
+  }
+
+  async resolveImage(sheet: FinalizedVisualFactSheet): Promise<BrandResolution[]> {
+    return resolveVisualBrands(sheet, await this.fetchCatalog());
   }
 
   /** 工具入口的品牌别名标准化（§6.2）：解析成唯一标准品牌，冲突/未命中进 rejected。 */

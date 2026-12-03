@@ -1,3 +1,4 @@
+import { parseShanghaiTimestamp } from '@infra/utils/date.util';
 import { BusinessTenantResolver, runForTenant } from '@infra/supabase/business-tenant';
 import {
   captureReplyGeneration,
@@ -57,7 +58,6 @@ import {
   computeFireAt,
   FOLLOW_UP_SCENARIOS,
   getScenario,
-  parseInterviewTimestamp,
   resolveRolloutEnabled,
   resolveVariantConfigKey,
   shouldStop,
@@ -356,7 +356,7 @@ export class FollowUpProcessor implements OnModuleInit {
             await this.scheduler.scheduleInterviewSlotCheck({
               sessionRef,
               workOrderId: bookingContext.workOrderId,
-              signUpAt: parseInterviewTimestamp(bookingContext.signUpTime) ?? now,
+              signUpAt: parseShanghaiTimestamp(bookingContext.signUpTime) ?? now,
               channelIdentity,
             });
           }
@@ -941,7 +941,7 @@ export class FollowUpProcessor implements OnModuleInit {
   }
 
   private isD2ConfirmEligible(bookingContext: ReengagementBookingContext): boolean {
-    const signUpAt = parseInterviewTimestamp(bookingContext.signUpTime);
+    const signUpAt = parseShanghaiTimestamp(bookingContext.signUpTime);
     const interviewAt = bookingContext.interviewAt;
     if (signUpAt == null || interviewAt == null) return false;
     return shanghaiDayNumber(interviewAt) - shanghaiDayNumber(signUpAt) >= 3;

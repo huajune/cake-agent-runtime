@@ -54,12 +54,12 @@ export interface ToolArchiveContext {
   recalledJobIds?: number[];
   isRecalledJobId?: (jobId: number) => boolean;
   lastJobListQuery?: JobListQueryRecord | null;
+  /** 兼容只有岗位号的旧预约来源；有号工单的岗位由有效工单视图派生。 */
   activeBookingJobIds?: number[];
   /** 与 [当前预约信息] 同门可见的工单引用（含来源）；带外工单只在这里可见，不进 active_booking。 */
   bookingWorkOrders?: ToolBookingWorkOrderRef[];
   /** 本人近期面后只读工单，供入职对接卡片核对，不并入在途工单。 */
   recentPostInterviewEntries?: readonly RecentPostInterviewEntry[];
-  currentFocusJob?: RecommendedJobSummary | null;
   /** 最近候选池与已展示岗位；定位发送前核对候选人本轮点名的品牌/门店。 */
   candidatePool?: readonly RecommendedJobSummary[];
   recentBrandPool?: string[];

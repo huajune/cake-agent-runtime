@@ -445,7 +445,6 @@ describe('OutputGuardrailService', () => {
             job_id: 100,
             interview_time: '2026-09-25 14:00:00',
           }),
-          expect.objectContaining({ work_order_id: 2, job_id: 200, interview_time: null }),
         ],
       }),
     );
@@ -470,36 +469,45 @@ describe('OutputGuardrailService', () => {
   });
 
   it.each([
-    { pointerId: 82, blocked: true },
-    { pointerId: 83, blocked: false },
-  ])('完成态守卫核对工单归属后使用同岗指针 $pointerId', async ({ pointerId, blocked }) => {
-    useActualRules();
-    const guard = new OutputGuardrailService(
-      systemConfig as never,
-      ruleGuard as never,
-      shortTerm as never,
-      {
-        tryGetActiveBookings: jest.fn().mockResolvedValue([
-          { work_order_id: pointerId, job_id: 100, linked_at: new Date().toISOString() },
-        ]),
-      } as never,
-      undefined,
-      {
-        peekForCandidate: jest.fn().mockResolvedValue({
-          entries: [{ workOrderId: 82, jobId: 100, ownedByCandidate: false }],
-          fetchedAt: Date.now(),
-        }),
-      } as never,
-    );
-    const decision = await guard.check({
-      reply: '已经帮你约好了。',
-      toolCalls: [],
-      corpId: 'corp-1',
-      userId: 'user-1',
-      memorySnapshot: { currentFocusJob: { jobId: 100 } } as never,
-    });
-    expect(decision.blockedRuleIds).toEqual(blocked ? ['booking_done_claim_no_work_order'] : []);
-  });
+    { pointerId: 82, ownedByCandidate: false, blocked: true },
+    { pointerId: 83, ownedByCandidate: false, blocked: false },
+    { pointerId: null, ownedByCandidate: undefined, blocked: true },
+    { pointerId: 82, ownedByCandidate: undefined, blocked: false },
+  ])(
+    '完成态守卫核对工单归属 $ownedByCandidate 后使用同岗指针 $pointerId',
+    async ({ pointerId, ownedByCandidate, blocked }) => {
+      useActualRules();
+      const guard = new OutputGuardrailService(
+        systemConfig as never,
+        ruleGuard as never,
+        shortTerm as never,
+        {
+          tryGetActiveBookings: jest
+            .fn()
+            .mockResolvedValue(
+              pointerId == null
+                ? []
+                : [{ work_order_id: pointerId, job_id: 100, linked_at: new Date().toISOString() }],
+            ),
+        } as never,
+        undefined,
+        {
+          peekForCandidate: jest.fn().mockResolvedValue({
+            entries: [{ workOrderId: 82, jobId: 100, ownedByCandidate }],
+            fetchedAt: Date.now(),
+          }),
+        } as never,
+      );
+      const decision = await guard.check({
+        reply: '已经帮你约好了。',
+        toolCalls: [],
+        corpId: 'corp-1',
+        userId: 'user-1',
+        memorySnapshot: { currentFocusJob: { jobId: 100 } } as never,
+      });
+      expect(decision.blockedRuleIds).toEqual(blocked ? ['booking_done_claim_no_work_order'] : []);
+    },
+  );
 
   it('带 sessionId 时读会话记忆岗位摘要并压成 sessionJobFactTexts 传给规则层', async () => {
     const sessionFacts = {

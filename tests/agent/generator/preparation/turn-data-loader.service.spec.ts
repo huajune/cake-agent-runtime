@@ -147,6 +147,40 @@ describe('TurnDataLoaderService', () => {
     expect(reasoning).not.toContain('星巴克');
   });
 
+  it('同轮同正文的两张海报各按自己的品牌槽提取，旧海报不进入本轮提示', async () => {
+    const content = '[图片消息] 海报';
+    const brands = ['麦当劳', '星巴克', '肯德基'];
+    const rows = brands.map((brand, index) => ({
+      messageId: String(index),
+      content,
+      visualFacts: {
+        kind: 'job_posting',
+        rawDescription: '海报',
+        fields: [{ key: 'brand', value: brand }],
+      },
+    }));
+    const onTurnStart = jest.fn().mockResolvedValue(buildMemory());
+    await buildLoader({
+      onTurnStart,
+      getVisualFacts: jest.fn().mockResolvedValue(rows),
+      fetchBrandList: jest.fn().mockResolvedValue(brands.map((name) => ({ name, aliases: [] }))),
+    }).load(
+      {
+        callerKind: CallerKind.WECOM,
+        corpId: 'c',
+        userId: 'u',
+        sessionId: 's',
+        messages: [],
+        imageMessageIds: ['1', '0'],
+      } as never,
+      { ...baseInput(), currentTurnTexts: ['我25岁', content, content] },
+    );
+    const reasoning = onTurnStart.mock.calls[0][4].turnHints.reasoning;
+    expect(reasoning).toContain('星巴克');
+    expect(reasoning).toContain('麦当劳');
+    expect(reasoning).not.toContain('肯德基');
+  });
+
   it('keeps memory and visual IO in flight together on a text-only turn', async () => {
     let finishVisual: (value: []) => void;
     const visual = new Promise<[]>((resolve) => {
@@ -354,6 +388,7 @@ describe('TurnDataLoaderService', () => {
       expect.objectContaining({ includeShortTerm: true }),
     );
     expect(groupResolver.resolveGroups).toHaveBeenCalledTimes(1);
+    expect(groupResolver.resolveGroups).toHaveBeenCalledWith('兼职群', { requireComplete: true });
     expect(groupMembership.lookupUserRooms).toHaveBeenCalledWith('contact-1', expect.anything());
     expect(strategy.getActiveConfig).toHaveBeenCalledWith('testing');
     expect(booking.load).toHaveBeenCalledWith(

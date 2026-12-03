@@ -11,7 +11,6 @@
  * 或不合法一律降级 kind=other——行为逐字等同结构化之前。
  */
 
-import { toErrorMessage } from '@infra/utils/error.util';
 import { Logger } from '@nestjs/common';
 import { tool } from 'ai';
 import { z } from 'zod';
@@ -19,12 +18,10 @@ import { ChatSessionService } from '@biz/message/services/chat-session.service';
 import { ToolBuilder } from '@shared-types/tool.types';
 import { MessageType } from '@enums/message-callback.enum';
 import { buildToolError, TOOL_ERROR_TYPES } from '@tools/shared/tool-error-types';
-import { BrandResolutionService } from '@resolution/brand/brand-resolution.service';
 import {
   VISUAL_FACT_FIELD_KEY_PROMPT,
   VISUAL_FACT_KIND_PROMPT,
   VISUAL_FACT_KINDS,
-  visualJobNames,
   finalizeVisualFactSheet,
   sanitizeVisualDescription,
   isResumeImageDescription,
@@ -97,7 +94,6 @@ export function buildSaveImageDescriptionTool(
   imageMessageIds: string[],
   visualMessageTypes?: Record<string, VisualKind>,
   imageUrlsByMessageId?: Record<string, string>,
-  brandResolution?: BrandResolutionService,
 ): ToolBuilder {
   return (context) => {
     return tool({
@@ -141,42 +137,12 @@ export function buildSaveImageDescriptionTool(
         await chatSession.updateMessageContent(
           messageId,
           content,
-          sheet.degraded ? undefined : (sheet as unknown as Record<string, unknown>),
+          sheet.degraded ? null : (sheet as unknown as Record<string, unknown>),
         );
 
         // 视觉事实旁路（镜像品牌域 §10.2）：sheet 挂回合上下文，供同轮工具
         //（invite 城市门等）与 turn-finalizer 消费。
-        if (!sheet.degraded) {
-          context.ledger.recordVisualFacts(sheet, { messageId, content });
-        }
-
-        // 图片品牌解析执行点（§10.2）：描述落库即同步经 resolve() 目录验证，结果挂
-        // 回合上下文——状态写入仍只在 turn-finalizer（本轮查询不注入，兜底边界原则）。
-        // 表情消息不是品牌来源；解析失败按无品牌降级，不影响描述保存。
-        // R2 发布方剔除（badcase 发布方品牌劫持）：sheet 可用且带 brand 字段时只解析
-        // 候选人看中的岗位品牌值；publisher 字段（跃橙云服等发布主体）不进品牌解析。
-        if (prefix === IMAGE_MESSAGE_PREFIX && brandResolution) {
-          try {
-            const brandInputs =
-              !sheet.degraded && sheet.kind === 'job_posting'
-                ? visualJobNames(sheet, false)
-                : [description];
-            const resolutions = (
-              await Promise.all(
-                brandInputs.map((text) => brandResolution.resolve(text, 'image_description')),
-              )
-            ).flat();
-            context.ledger.recordImageBrands(
-              sheetResume || legacyResume
-                ? resolutions.map((signal) => ({ ...signal, historyContext: true }))
-                : resolutions,
-              { messageId },
-            );
-          } catch (error) {
-            context.ledger.recordImageBrands([], { messageId });
-            logger.warn(`图片品牌解析失败（按无品牌降级）[${messageId}]: ${toErrorMessage(error)}`);
-          }
-        }
+        context.ledger.recordVisualFacts(sheet, { messageId, content });
 
         logger.log(
           `${prefix} 描述已保存 [${messageId}]${resumeUrl ? '（识别为简历图片，已登记简历附件）' : ''}${sheet.degraded ? '' : ` kind=${sheet.kind} fields=${sheet.fields.length}`}: "${description.substring(0, 50)}${description.length > 50 ? '...' : ''}"`,

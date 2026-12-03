@@ -1,4 +1,6 @@
 import { Logger } from '@nestjs/common';
+import type { ToolArchiveContext } from '@shared-types/tool.types';
+import { resolveBookingFocusJob } from '@tools/shared/turn-job-context';
 import type { CandidateCollectedField, CandidateFieldKey } from '@resolution/candidate/types';
 import type { TurnHints } from '@resolution/turn-hints/turn-hint.types';
 import { appendToolVerifiedScheduleClaim } from '@resolution/turn-hints/producers/rule-track';
@@ -6,14 +8,11 @@ import type { LaborFormIntentDecision } from '@resolution/labor-form';
 import type { RecommendedJobSummary } from '@resolution/job/types';
 import { normalizeBrandNameForComparison } from '@resolution/brand/brand-normalize';
 import { buildBrandCatalogIndex } from '@resolution/brand/catalog-index';
-import {
-  brandMentionKeys,
-  resolveBrandMentionKeys,
-  resolveBrands,
-} from '@resolution/brand/brand-matcher';
+import { resolveBrandMentionKeys, resolveVisualBrands } from '@resolution/brand/brand-matcher';
 import { buildVisualSheetIndex } from '@resolution/signal/self-report';
 import { adjudicateBrandState, EMPTY_BRAND_STATE } from '@resolution/brand/state-policy';
 import { visualJobNames, type VisualFactEntry } from '@resolution/signal/visual';
+import { EMOTION_MESSAGE_PREFIX } from '@resolution/signal/markers';
 import type { BrandItem } from '@sponge/sponge.types';
 import type {
   BrandResolution,
@@ -46,21 +45,26 @@ export interface CreateTurnLedgerInput {
 }
 
 /** 创建本轮唯一账本实例；内部集合不向消费者暴露可写引用。 */
-export function createTurnLedger(input: CreateTurnLedgerInput = {}): TurnLedger {
+export function createTurnLedger(
+  input: CreateTurnLedgerInput = {},
+  archive: Pick<ToolArchiveContext, 'bookingWorkOrders'> = {},
+): TurnLedger {
   const mentionedBrands =
     input.mentionedBrands == null
       ? null
       : new Set(Array.from(input.mentionedBrands, normalizeBrandNameForComparison).filter(Boolean));
-  const recordBrandMentions = (
+  const collectBrandMentions = (
+    target: Set<string> | null,
     names: readonly (string | null | undefined)[],
     source: BrandResolutionSource = 'user_text',
   ) => {
+    if (!target) return;
     for (const name of names) {
       if (!name?.trim()) continue;
       const keys = input.brandCatalog?.length
         ? resolveBrandMentionKeys(name, source, input.brandCatalog)
         : [normalizeBrandNameForComparison(name)];
-      for (const key of keys) if (key) mentionedBrands?.add(key);
+      for (const key of keys) if (key) target.add(key);
     }
   };
   const visualById = new Map(
@@ -73,13 +77,13 @@ export function createTurnLedger(input: CreateTurnLedgerInput = {}): TurnLedger 
   let collectionReadyJobId: number | undefined;
   let jobListExecuted = false;
   let resolvedWorkOrder: { workOrderId: number; jobId?: number } | undefined;
-  const imageBrandResolutions: TurnLedgerSnapshot['visual']['brandResolutions'][number][] = [];
+  const currentImageIds = new Set(input.imageMessageIds);
   const candidateBrandSignals = (input.candidateBrandSignals ?? []).filter(
     (signal) => !signal.historyContext,
   );
   const geocodeAnchors: GeocodeResolvedAnchor[] = [];
   const fetchedJobs: TurnFetchedJob[] = [];
-  const currentFocusJob = input.currentFocusJob ? { ...input.currentFocusJob } : null;
+  const currentFocusJob = structuredClone(input.currentFocusJob ?? null);
   let attestedFocusJob: RecommendedJobSummary | null = null;
   const invalidatedJobIds: number[] = [];
   const collectedFields = Object.freeze({ ...(input.collectedFields ?? {}) });
@@ -97,21 +101,26 @@ export function createTurnLedger(input: CreateTurnLedgerInput = {}): TurnLedger 
         : undefined;
     },
     get currentCandidateBrand() {
-      // 候选人原话中的别名仍有多个解释时，不能据其他命中拦截报名。
-      if (candidateBrandSignals.some((signal) => signal.ambiguous)) return null;
       const signals = [
         ...candidateBrandSignals,
-        ...imageBrandResolutions.flatMap((entry) =>
+        ...ledger.visual.brandResolutions.flatMap((entry) =>
           entry.resolutions.filter((signal) => !signal.historyContext),
         ),
       ];
       return adjudicateBrandState(EMPTY_BRAND_STATE, signals).currentBrand;
     },
     get mentionedBrands() {
-      return mentionedBrands;
+      if (!mentionedBrands) return null;
+      const mentions = new Set(mentionedBrands);
+      if (input.brandCatalog?.length) {
+        for (const { sheet } of visualById.values()) {
+          collectBrandMentions(mentions, visualJobNames(sheet), 'image_description');
+        }
+      }
+      return mentions;
     },
     recordMentionedBrands(texts) {
-      recordBrandMentions(texts);
+      collectBrandMentions(mentionedBrands, texts);
     },
     visual: {
       byMessageId: visualById,
@@ -125,7 +134,20 @@ export function createTurnLedger(input: CreateTurnLedgerInput = {}): TurnLedger 
         return Array.from(writtenVisualIds, (id) => visualById.get(id)!);
       },
       get brandResolutions() {
-        return imageBrandResolutions;
+        const catalog = input.brandCatalog;
+        if (!catalog?.length) return [];
+        return Array.from(new Set([...currentImageIds, ...writtenVisualIds])).flatMap(
+          (messageId) => {
+            const entry = visualById.get(messageId);
+            if (!entry || entry.content?.startsWith(EMOTION_MESSAGE_PREFIX)) return [];
+            const { sheet } = entry;
+            const posting = !sheet.degraded && sheet.kind === 'job_posting';
+            // 开轮只恢复本批次明确关联的岗位图；其他可见截图留给同轮工具按需读取。
+            if (!writtenVisualIds.has(messageId) && !posting) return [];
+            const resolutions = resolveVisualBrands(sheet, catalog);
+            return resolutions.length ? [{ messageId, resolutions }] : [];
+          },
+        );
       },
     },
     geo: {
@@ -141,7 +163,9 @@ export function createTurnLedger(input: CreateTurnLedgerInput = {}): TurnLedger 
       get fetchedJobs() {
         return fetchedJobs;
       },
-      currentFocusJob,
+      get currentFocusJob() {
+        return currentFocusJob ?? resolveBookingFocusJob({ archive, ledger });
+      },
       get attestedFocusJob() {
         return attestedFocusJob;
       },
@@ -200,20 +224,6 @@ export function createTurnLedger(input: CreateTurnLedgerInput = {}): TurnLedger 
         sheet,
       });
       writtenVisualIds.add(meta.messageId);
-      if (input.brandCatalog?.length) {
-        recordBrandMentions(visualJobNames(sheet), 'image_description');
-      }
-    },
-    recordImageBrands(resolutions, meta) {
-      const prior = imageBrandResolutions.findIndex((entry) => entry.messageId === meta.messageId);
-      if (prior >= 0) imageBrandResolutions.splice(prior, 1);
-      if (resolutions.length) {
-        imageBrandResolutions.push({
-          messageId: meta.messageId,
-          resolutions: structuredClone(resolutions),
-        });
-      }
-      for (const key of brandMentionKeys(resolutions)) mentionedBrands?.add(key);
     },
     recordGeoResolution(input) {
       ledger.recordGeocodeAnchor({
@@ -240,18 +250,17 @@ export function createTurnLedger(input: CreateTurnLedgerInput = {}): TurnLedger 
       geocodeAnchors.push({ ...anchor });
     },
     recordCityAttestation(attestation) {
-      // 证据强度优先级：真实位置（定位分享）强于文本查询解析（geocode）。
-      // 同源异城维持 last-write-wins；异源且城市相同也照常覆盖（只是刷新 evidence）。
+      // 坐标逐次追加，城市只由同级或更强的证据更新，包括同城查询。
       if (
         cityAttestation &&
-        cityAttestation.source === 'location_share' &&
         attestation.source === 'geocode_unique' &&
-        cityAttestation.city !== attestation.city
+        (cityAttestation.source === 'location_share' ||
+          (attestation.nationwideSearch && !cityAttestation.nationwideSearch))
       ) {
-        logger.warn(
-          `[ledger] 同轮城市确权冲突，保留定位分享城市: kept=${cityAttestation.city}, ` +
-            `suppressed=${attestation.city}（${attestation.evidence}）`,
-        );
+        if (cityAttestation.city !== attestation.city)
+          logger.warn(
+            `[ledger] 同轮城市保留较强出处: kept=${cityAttestation.city}, suppressed=${attestation.city}`,
+          );
         return;
       }
       cityAttestation = { ...attestation };
@@ -312,8 +321,11 @@ export function createTurnLedger(input: CreateTurnLedgerInput = {}): TurnLedger 
       };
     },
     recordFetchedJobs(jobs) {
-      fetchedJobs.splice(0, fetchedJobs.length, ...jobs);
-      recordBrandMentions(jobs.flatMap((job) => [job.brandName, job.jobName]));
+      fetchedJobs.splice(0, fetchedJobs.length, ...structuredClone(jobs));
+      collectBrandMentions(
+        mentionedBrands,
+        jobs.flatMap((job) => [job.brandName, job.jobName]),
+      );
     },
     recordJobListQuery(query) {
       lastQuery = { ...query };
@@ -334,12 +346,12 @@ export function createTurnLedger(input: CreateTurnLedgerInput = {}): TurnLedger 
       if (!invalidatedJobIds.includes(jobId)) invalidatedJobIds.push(jobId);
     },
     recordAttestedFocusJob(job) {
-      attestedFocusJob = { ...job };
+      attestedFocusJob = structuredClone(job);
     },
     drain() {
       return {
         currentCandidateBrand: ledger.currentCandidateBrand,
-        mentionedBrands: mentionedBrands ? new Set(mentionedBrands) : null,
+        mentionedBrands: ledger.mentionedBrands,
         visual: structuredClone(ledger.visual),
         geo: {
           anchors: geocodeAnchors.map((anchor) => ({ ...anchor })),
@@ -347,9 +359,9 @@ export function createTurnLedger(input: CreateTurnLedgerInput = {}): TurnLedger 
           signalCities: new Set(geoSignalCities),
         },
         jobs: {
-          fetchedJobs: [...fetchedJobs],
-          currentFocusJob: ledger.jobs.currentFocusJob ? { ...ledger.jobs.currentFocusJob } : null,
-          attestedFocusJob: attestedFocusJob ? { ...attestedFocusJob } : null,
+          fetchedJobs: structuredClone(fetchedJobs),
+          currentFocusJob: structuredClone(ledger.jobs.currentFocusJob),
+          attestedFocusJob: structuredClone(attestedFocusJob),
           lastQuery: lastQuery && { ...lastQuery },
           invalidatedJobIds: [...invalidatedJobIds],
           bookingSucceeded: ledger.jobs.bookingSucceeded,
@@ -383,16 +395,5 @@ export function createTurnLedger(input: CreateTurnLedgerInput = {}): TurnLedger 
       };
     },
   };
-  const catalog = input.brandCatalog;
-  if (catalog?.length) {
-    for (const messageId of input.imageMessageIds ?? []) {
-      const sheet = visualById.get(messageId)?.sheet;
-      if (!sheet || sheet.degraded || sheet.kind !== 'job_posting') continue;
-      const resolutions = visualJobNames(sheet, false).flatMap((text) =>
-        resolveBrands(text, 'image_description', catalog),
-      );
-      ledger.recordImageBrands(resolutions, { messageId });
-    }
-  }
   return ledger;
 }

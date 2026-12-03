@@ -201,7 +201,7 @@ export class ReplyRepairContextProvider {
 
   private async buildGroupInventory(city: string): Promise<CityGroupInventory | undefined> {
     try {
-      const allGroups = await this.groupResolver.resolveGroups('兼职群');
+      const allGroups = await this.groupResolver.resolveGroups('兼职群', { requireComplete: true });
       return summarizeCityGroupInventory(city, allGroups, this.groupMemberLimit);
     } catch (error) {
       this.logger.warn(`reply repair 群资源读取失败 (city=${city}): ${(error as Error).message}`);

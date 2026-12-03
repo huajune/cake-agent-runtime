@@ -61,6 +61,7 @@ describe('runPostBookingGroupInvite', () => {
     });
     return runPostBookingGroupInvite({
       context,
+      booking: { jobId: 1 },
       groupInviteService: groupInviteService as unknown as GroupInviteService,
       sessionService: sessionService as unknown as SessionStateService,
       logger,
@@ -238,6 +239,29 @@ describe('runPostBookingGroupInvite', () => {
     );
   });
 
+  it.each([71, undefined])(
+    '本次工单 %s 缺门店城市，即使其他同岗或异岗工单在北京也不邀请北京',
+    async (workOrderId) => {
+      sessionService.getFacts.mockResolvedValue(null);
+      const { outcome } = await run(
+        { booking: { jobId: 1, workOrderId } },
+        {
+          archive: {
+            bookingWorkOrders: [
+              { workOrderId: 72, jobId: 1, source: 'active_booking', storeCity: '北京' },
+              { workOrderId: 73, jobId: 2, source: 'active_booking', storeCity: '北京' },
+            ],
+          },
+          ledger: {
+            jobs: { confirmedBookings: [{ ownedByCandidate: true, jobId: 1, workOrderId }] },
+          },
+        },
+      );
+      expect(outcome.skippedReason).toBe('city_unknown');
+      expect(groupInviteService.invite).not.toHaveBeenCalled();
+    },
+  );
+
   it('本会话已给同城市拉过群：跳过并带出群名（重复邀请 gate）', async () => {
     sessionService.getSessionState.mockResolvedValue({
       invitedGroups: [{ groupName: '上海餐饮群②', city: '上海', invitedAt: 'x' }],
@@ -338,7 +362,9 @@ describe('runPostBookingGroupInvite', () => {
       actionDispatched: true,
     });
     expect(buildPostBookingGroupInviteGuide(outcome)).toContain('报名已成功');
-    expect(buildPostBookingUnknownInviteHandoff(context, outcome, 100, 42)).toMatchObject({
+    expect(
+      buildPostBookingUnknownInviteHandoff(context, outcome, { jobId: 100, workOrderId: 42 }),
+    ).toMatchObject({
       kind: 'general_handoff',
       reasonCode: 'group_invite_failed',
       workOrderId: 42,

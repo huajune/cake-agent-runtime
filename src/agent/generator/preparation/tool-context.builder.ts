@@ -34,7 +34,6 @@ import {
 import { type GeneratorInvokeParams, type GeneratorToolMode } from '../generator.types';
 import { type TurnStartMemory } from './prompt-memory-adjudicator';
 import { createTurnLedger } from './turn-ledger';
-import { bookingFocusJobFallback } from '../context/sections/semantic/memory.section';
 import type { CorpusBlock } from '@shared-types/corpus.types';
 import type { StageGoalConfig, Threshold } from '@biz/strategy/types/strategy.types';
 import { isHumanAgentTextMessage } from '@biz/message/utils/message-provenance.util';
@@ -184,8 +183,8 @@ export function resolveToolContextModel(input: {
   sessionBrandState: SessionBrandState | null;
   currentUserMessage?: string;
   currentLaborFormIntent: LaborFormIntentDecision;
-  /** 当前进行中预约工单的 jobId（改约场景 system prompt 暴露给模型的「岗位ID」），并入 provenance 集。 */
-  bookingWorkOrderJobIds: number[];
+  /** 兼容只提供岗位号的可见本人预约。常规工单的岗位从 bookingWorkOrders 派生。 */
+  activeBookingJobIds: number[];
   /** 与 [当前预约信息] 同门可见的工单引用（含来源），供改期转人工回落带外工单号。 */
   bookingWorkOrders?: ToolBookingWorkOrderRef[];
   recentPostInterviewEntries?: ToolArchiveContext['recentPostInterviewEntries'];
@@ -207,7 +206,7 @@ export function resolveToolContextModel(input: {
     sessionBrandState,
     currentUserMessage,
     currentLaborFormIntent,
-    bookingWorkOrderJobIds,
+    activeBookingJobIds,
     bookingWorkOrders,
     recentPostInterviewEntries,
   } = input;
@@ -216,9 +215,6 @@ export function resolveToolContextModel(input: {
   // + 本轮 job_list 抓取的候选池（由工具实时写入 ledger），
   // 供 precheck/booking 判定 jobId 是否有出处。
   const turnStartRecalledJobIds = collectRecentJobIds(memory.shortTerm.sessionState);
-  for (const bookingWorkOrderJobId of bookingWorkOrderJobIds) {
-    turnStartRecalledJobIds.add(bookingWorkOrderJobId);
-  }
   const trustedSessionFacts = unwrapSessionFacts(memory.shortTerm.sessionState?.facts ?? null, {
     minConfidence: 'high',
   });
@@ -266,12 +262,9 @@ export function resolveToolContextModel(input: {
       availableStages: Object.keys(stageGoals),
       stageGoals,
       lastJobListQuery: memory.shortTerm.sessionState?.lastJobListQuery ?? null,
-      activeBookingJobIds: bookingWorkOrderJobIds,
+      activeBookingJobIds,
       bookingWorkOrders: bookingWorkOrders ?? [],
       recentPostInterviewEntries,
-      currentFocusJob:
-        memory.shortTerm.sessionState?.currentFocusJob ??
-        bookingFocusJobFallback(bookingWorkOrders ?? []),
       candidatePool: [
         ...(memory.shortTerm.sessionState?.presentedJobs ?? []),
         ...(memory.shortTerm.sessionState?.lastCandidatePool ?? []),
@@ -547,7 +540,7 @@ export class ToolRuntimeBuilderService {
     toolCallCounts?: Map<string, number>;
   }): ToolRuntime {
     const { resolved } = input;
-    const ledger = createTurnLedger(resolved.ledgerSeed);
+    const ledger = createTurnLedger(resolved.ledgerSeed, resolved.toolModel.archive);
     if (resolved.initialGeoResolution) {
       const anchor = resolved.initialGeoResolution;
       ledger.recordGeoResolution({
