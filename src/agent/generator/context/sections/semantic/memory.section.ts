@@ -66,13 +66,13 @@ export interface BookingPromptEntry {
  */
 export type BookingPromptSnapshot =
   | { state: 'hidden' }
-  | { state: 'none'; recentPostInterviewEntries?: RecentPostInterviewEntry[] }
+  | { state: 'none'; recentPostInterviewEntries?: readonly RecentPostInterviewEntry[] }
   | {
       state: 'active';
       source: 'active_booking' | 'out_of_band' | 'snapshot';
       entries: BookingPromptEntry[];
       syncing: boolean;
-      recentPostInterviewEntries?: RecentPostInterviewEntry[];
+      recentPostInterviewEntries?: readonly RecentPostInterviewEntry[];
     };
 
 /** MemorySection 消费的类型化视图；所有事实已经在 preparation/resolution 层裁决。 */
@@ -276,7 +276,7 @@ function formatBookingEntryNotes(entry: BookingPromptEntry): string {
 export function renderBookingPrompt(snapshot: BookingPromptSnapshot): string {
   if (snapshot.state === 'hidden') return '';
   const postInterview = formatPostInterviewEntries(snapshot.recentPostInterviewEntries ?? []);
-  if (snapshot.state === 'none') return postInterview || NO_BOOKING_STATUS_BLOCK;
+  if (snapshot.state === 'none') return NO_BOOKING_STATUS_BLOCK + postInterview;
 
   const visible = visibleBookingEntries(snapshot);
   const parts = [

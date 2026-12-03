@@ -1,4 +1,7 @@
 import { createTurnLedger } from '@agent/generator/preparation/turn-ledger';
+import { BookingContextLoaderService } from '@agent/generator/preparation/booking-context-loader.service';
+import { buildToolContext } from '@agent/generator/preparation/tool-context.builder';
+import { buildRequestHandoffTool } from '@tools/request-handoff.tool';
 import type { TurnSourceSnapshot } from '@agent/generator/preparation/turn-data-loader.service';
 import type { BrandItem } from '@sponge/sponge.types';
 import type { CorpusBlock } from '@shared-types/corpus.types';
@@ -695,6 +698,85 @@ function collect(
 function message(content: string, role: 'user' | 'assistant' = 'user'): CorpusBlock {
   return { id: 'message', domain: 'evidence', role, content };
 }
+
+it.each(['none', 'active'] as const)('面后岗位在 %s 中只作品牌提及和入职对接证据', (state) => {
+  const recent = [{ workOrderId: 501, jobId: 61, brandName: '麦当劳', jobName: 'KFC 服务员' }];
+  const input = buildResolverInput();
+  const snapshot = sources();
+  snapshot.booking =
+    state === 'none'
+      ? { state, recentPostInterviewEntries: recent }
+      : {
+          state,
+          source: 'snapshot',
+          entries: [],
+          syncing: false,
+          recentPostInterviewEntries: recent,
+        };
+  const resolved = resolveTurnContext({
+    ...input,
+    sources: { ...(input.sources as TurnSourceSnapshot), ...snapshot },
+  });
+  expect(resolved.ledgerSeed.mentionedBrands).toEqual(new Set(['麦当劳', '肯德基']));
+  expect(resolved.ledgerSeed.candidateBrandSignals).toEqual([]);
+  expect(resolved.toolModel.archive.recentPostInterviewEntries).toBe(recent);
+  expect(resolved.toolModel.archive.activeBookingJobIds).toEqual([]);
+  expect(resolved.toolModel.archive.bookingWorkOrders).toEqual([]);
+  expect(resolved.ledgerSeed.currentFocusJob).toBeNull();
+});
+
+it.each([
+  { scene: '只有本人面后单', pointers: [701], order: 701, job: 71 },
+  { scene: '本人在途指针与面后单共存', pointers: [701, 702], order: 702, job: 72 },
+  { scene: '他人面后单的旧指针', pointers: [703], order: null, job: null },
+  { scene: '另有工单暂未同步', pointers: [701, 704], order: null, job: null },
+])('开轮工单装配到入职卡片：$scene', async ({ pointers, order, job }) => {
+  const input = buildResolverInput({ corpId: 'c', userId: 'u', sessionId: 's', botImId: 'b' });
+  const longTerm = {
+    getActiveBookings: jest.fn().mockResolvedValue(pointers.map((id) => ({ work_order_id: id }))),
+  };
+  const sponge = {
+    getWorkOrderById: async (id: number) => {
+      if (id === 704) throw new Error('工单暂未同步');
+      if (id === 702)
+        return { workOrderId: id, jobId: 72, jobName: '当班店员', currentStatus: '约面待确认' };
+      return {
+        workOrderId: id,
+        jobId: 71,
+        jobName: '服务员',
+        candidateName: id === 703 ? '同行人' : '张三',
+        currentStatus: '面试成功',
+        interviewPassTime: '2026-09-01 11:00',
+      };
+    },
+    fetchJobs: jest.fn().mockResolvedValue({ jobs: [] }),
+  };
+  const loader = new BookingContextLoaderService(longTerm as never, sponge as never);
+  const booking = await loader.loadPointer(input.params, '入职手续', {
+    nowMs: input.nowMs,
+    knownNames: ['张三'],
+  });
+  const resolved = resolveTurnContext({
+    ...input,
+    sources: { ...(input.sources as TurnSourceSnapshot), booking },
+  });
+  const context = buildToolContext(resolved.toolModel, createTurnLedger(resolved.ledgerSeed));
+  // 改约工具登记过的输入编号不能把被排除的面后单交给入职卡片。
+  context.ledger.recordResolvedWorkOrder({ workOrderId: 703, jobId: 71 });
+  const handoff = buildRequestHandoffTool(
+    {} as never,
+    { getChatHistory: async () => [] } as never,
+    { getSessionState: async () => null } as never,
+    longTerm as never,
+    {} as never,
+  )(context);
+  const receipt = await handoff.execute!(
+    { reasonCode: 'onboarding_paperwork', reason: '入职材料' },
+    {} as never,
+  );
+  expect(receipt).toMatchObject({ sideEffect: { workOrderId: order, jobId: job } });
+  expect(longTerm.getActiveBookings).toHaveBeenCalledTimes(1);
+});
 
 describe('mentioned brands at turn start', () => {
   it('has a reliable empty set for the first-contact incident, excluding teaching/tool echoes', () => {

@@ -1,4 +1,5 @@
 import { resolveEffectiveActiveBookingJobIds } from '@tools/shared/turn-job-context';
+import { selectTrailingUserMessages } from '@resolution/signal/corpus';
 import {
   observeToolExecution,
   type ToolExecutionObservation,
@@ -99,8 +100,8 @@ export function resolveGeocodeLocationAnchor(
   const current = input.currentUserMessage?.trim() ?? '';
   if (!LOCATION_CONTINUATION_PATTERN.test(current)) return undefined;
 
-  let index = input.shortTermMessages.length - 1;
-  while (index >= 0 && input.shortTermMessages[index].role === 'user') index -= 1;
+  let index =
+    input.shortTermMessages.length - selectTrailingUserMessages(input.shortTermMessages).length - 1;
   while (index >= 0 && input.shortTermMessages[index].role === 'assistant') {
     const message = input.shortTermMessages[index];
     if (!isHumanAgentTextMessage(message)) break;
@@ -187,6 +188,7 @@ export function resolveToolContextModel(input: {
   bookingWorkOrderJobIds: number[];
   /** 与 [当前预约信息] 同门可见的工单引用（含来源），供改期转人工回落带外工单号。 */
   bookingWorkOrders?: ToolBookingWorkOrderRef[];
+  recentPostInterviewEntries?: ToolArchiveContext['recentPostInterviewEntries'];
   /** 与 normalizedMessages 同批计算的「真人正在沟通」态；缺省 false（见 ToolTurnInputContext）。 */
   humanTakeoverActive?: boolean;
   /** 候选人当前已在的兼职群城市（实时核验结果；见 ToolArchiveContext.realtimeGroupCities）。 */
@@ -207,6 +209,7 @@ export function resolveToolContextModel(input: {
     currentLaborFormIntent,
     bookingWorkOrderJobIds,
     bookingWorkOrders,
+    recentPostInterviewEntries,
   } = input;
   const recentBrandPool = collectRecentBrandPool(memory.shortTerm.sessionState);
   // jobId provenance 闸门数据源：turn-start 已召回岗位集 + 进行中预约工单 jobId（改约路径）
@@ -265,6 +268,7 @@ export function resolveToolContextModel(input: {
       lastJobListQuery: memory.shortTerm.sessionState?.lastJobListQuery ?? null,
       activeBookingJobIds: bookingWorkOrderJobIds,
       bookingWorkOrders: bookingWorkOrders ?? [],
+      recentPostInterviewEntries,
       currentFocusJob:
         memory.shortTerm.sessionState?.currentFocusJob ??
         bookingFocusJobFallback(bookingWorkOrders ?? []),

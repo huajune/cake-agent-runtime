@@ -242,7 +242,7 @@ describe('buildModifyInterviewTimeTool', () => {
 
     it('既不在指针也不在快照 → 短路转人工', async () => {
       const context = mergeToolContext(mockContext, {
-        archive: { bookingWorkOrders: [] },
+        archive: { bookingWorkOrders: [], recentPostInterviewEntries: [{ workOrderId: 464227, jobId: 71 }] },
         turnInput: { currentUserMessage: '确定', messages: [] },
       });
       const result = await exec(buildWithSnapshot(context), {

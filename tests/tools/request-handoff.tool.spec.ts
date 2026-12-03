@@ -46,6 +46,101 @@ describe('buildRequestHandoffTool', () => {
     });
   });
 
+  it.each([
+    { reasonCode: 'onboarding_paperwork', order: 701, job: 71 },
+    { reasonCode: 'modify_appointment', order: null, job: null },
+    { reasonCode: 'interview_result_inquiry', order: null, job: null },
+    { reasonCode: 'other', order: null, job: null },
+  ])('只有入职对接可回填面后工单：$reasonCode', async ({ reasonCode, order, job }) => {
+    const ctx = createToolContext({
+      archive: { recentPostInterviewEntries: [{ workOrderId: 701, jobId: 71 }] },
+    });
+    ctx.ledger.recordResolvedWorkOrder({ workOrderId: 701, jobId: 71 });
+    // 已进入面后但尚未清理的旧指针仍不得作为在途工单回填。
+    longTermService.getActiveBookings.mockResolvedValue([{ work_order_id: 701, job_id: 999 }]);
+    const result = await buildTool(ctx).execute!(
+      { reasonCode, reason: '请核实' } as never,
+      {} as never,
+    );
+    expect(result).toMatchObject({ sideEffect: { workOrderId: order, jobId: job } });
+  });
+
+  it('旧 Redis 工单缺岗位号时只回填真实工单号，不拼接无关焦点岗位', async () => {
+    const ctx = createToolContext({
+      archive: {
+        recentPostInterviewEntries: [{ workOrderId: 701 }],
+        currentFocusJob: { jobId: 999 } as never,
+      },
+    });
+    const result = await buildTool(ctx).execute!(
+      { reasonCode: 'onboarding_paperwork' } as never,
+      {} as never,
+    );
+    expect(result).toMatchObject({ sideEffect: { workOrderId: 701, jobId: null } });
+  });
+
+  it('存量调用方无开轮快照时仍可引用本人的在途指针', async () => {
+    longTermService.getActiveBookings.mockResolvedValue([{ work_order_id: 712, job_id: 71 }]);
+    const result = await buildTool().execute!(
+      { reasonCode: 'onboarding_paperwork', reason: '报到' },
+      {} as never,
+    );
+    expect(result).toMatchObject({ sideEffect: { workOrderId: 712, jobId: 71 } });
+  });
+
+  it('已核实没有本人单据时，入职卡片也不借用无关的会话焦点岗位', async () => {
+    const context = createToolContext({
+      archive: { bookingWorkOrders: [], currentFocusJob: { jobId: 999 } as never },
+    });
+    const result = await buildTool(context).execute!(
+      { reasonCode: 'onboarding_paperwork', reason: '入职手续' },
+      {} as never,
+    );
+    expect(result).toMatchObject({ sideEffect: { workOrderId: null, jobId: null } });
+  });
+
+  it.each([
+    { secondJob: 72, focus: undefined, expected: null },
+    { secondJob: 72, focus: 71, expected: 701 },
+    { secondJob: 71, focus: 71, expected: null },
+    { secondJob: 72, focus: 99, expected: null },
+  ])(
+    '多张面后工单按本轮已核验岗位消歧：$secondJob/$focus',
+    async ({ secondJob, focus, expected }) => {
+      const ctx = createToolContext({
+        archive: {
+          recentPostInterviewEntries: [
+            { workOrderId: 701, jobId: 71 },
+            { workOrderId: 702, jobId: secondJob },
+          ],
+        },
+      });
+      if (focus) ctx.ledger.recordAttestedFocusJob({ jobId: focus } as never);
+      const result = await buildTool(ctx).execute!(
+        { reasonCode: 'onboarding_paperwork' } as never,
+        {} as never,
+      );
+      expect(result).toMatchObject({
+        sideEffect: { workOrderId: expected, jobId: expected ? 71 : null },
+      });
+    },
+  );
+
+  it('同岗在途工单优先于面后工单', async () => {
+    const ctx = createToolContext({
+      archive: {
+        recentPostInterviewEntries: [{ workOrderId: 701, jobId: 71 }],
+        bookingWorkOrders: [{ workOrderId: 712, jobId: 71, source: 'active_booking' }],
+        currentFocusJob: { jobId: 999 } as never,
+      },
+    });
+    const result = await buildTool(ctx).execute!(
+      { reasonCode: 'onboarding_paperwork' } as never,
+      {} as never,
+    );
+    expect(result).toMatchObject({ sideEffect: { workOrderId: 712, jobId: 71 } });
+  });
+
   it('returns missing_chat_id when chatId and sessionId are both absent', async () => {
     const tool = buildTool(
       mergeToolContext(mockContext, { session: { chatId: undefined, sessionId: '' } }),

@@ -1,3 +1,4 @@
+import { selectTrailingUserMessages } from '@resolution/signal/corpus';
 /**
  * 收资表单的**写路径纯函数**——改表的唯一途径（蓝图 §3）。
  *
@@ -495,10 +496,7 @@ function willingnessCorrection(
   )
     return 'locked';
 
-  let start = notary.messages.length;
-  while (start > 0 && (notary.messages[start - 1] as { role?: string } | null)?.role === 'user')
-    start--;
-  const currentAnswers = extractCandidateTexts(notary.messages.slice(start), notary);
+  const currentAnswers = extractCandidateTexts(selectTrailingUserMessages(notary.messages), notary);
   // 从末条往前：后一个同字段答复优先，地点或其他字段的续句不丢掉已经提交的原话。
   for (const answer of currentAnswers.reverse()) {
     const cited = verifyCitation({ quote: proposal.sourceText }, [answer]).verified;

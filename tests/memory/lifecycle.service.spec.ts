@@ -492,6 +492,7 @@ describe('MemoryLifecycleService', () => {
       ],
       null,
       { kind: 'ignore' },
+      undefined,
     );
   });
 
@@ -697,6 +698,7 @@ describe('MemoryLifecycleService', () => {
       expect(mockBrandState.applyTurnResolutions).toHaveBeenCalledTimes(1);
       const call = mockBrandState.applyTurnResolutions.mock.calls[0][0];
       expect(call.contactName).toBe('小王 肯德基');
+      expect(mockSessionService.extractAndSave.mock.calls.at(-1)?.at(-1)).toBe('小王 肯德基');
       expect(call.resolutions).toEqual([imageResolution, llmIntent]);
       // 步骤顺序：apply_brand_state 在 extract_facts 之后
       const finalStatus = mockMessageProcessing.updatePostProcessingStatus.mock.calls.at(-1)![1];

@@ -45,6 +45,20 @@ describe('evaluateInviteCityGate', () => {
     expect(ctx.ledger.geo.cityAttestation).toBeUndefined();
   });
 
+  it('面后工单的岗位和门店标签不构成邀群城市', () => {
+    const ctx = createToolContext({
+      archive: {
+        recentPostInterviewEntries: [{ workOrderId: 701, jobId: 71, projectName: '佛山门店' }],
+      },
+    });
+    expect(
+      evaluateInviteCityGate(buildCityGateInput(ctx, { requestedCity: '佛山', sessionCity: null })),
+    ).toEqual({
+      decision: 'reject',
+      reason: 'city_unverified',
+    });
+  });
+
   it('allows when requested city matches session fact (normalized)', () => {
     const verdict = evaluateGate({
       requestedCity: '上海市',
@@ -397,6 +411,24 @@ describe('evaluateInviteCityGate', () => {
           ],
         }),
       ).toEqual({ decision: 'allow', matchedBy: 'confirmed_question' });
+    });
+    it.each([
+      [['是的', '帮我看下岗位'], 'allow'],
+      [['是的', '不对，等我确认'], 'reject'],
+      [['没问题？'], 'reject'],
+      [['我先看看', '对'], 'reject'],
+      [['是的，帮我看下岗位'], 'reject'],
+    ] as const)('城市确认严格核验第一条答复，随后若有保留则拒绝 %j', (answers, decision) => {
+      const result = evaluateGate({
+        requestedCity: '佛山',
+        sessionCity: null,
+        userTexts: [],
+        dialogueMessages: [
+          { role: 'assistant', content: '你是在佛山这边对吧？' },
+          ...answers.map((content) => ({ role: 'user', content })),
+        ],
+      });
+      expect(result.decision).toBe(decision);
     });
 
     it('问答确认档只认求证句 + 相邻肯定短答：否定/答非所问/非求证句都不放行', () => {

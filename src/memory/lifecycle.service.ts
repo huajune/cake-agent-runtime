@@ -1,3 +1,4 @@
+import { selectTrailingUserMessages } from '@resolution/signal/corpus';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ModelMessage } from 'ai';
 import { SpongeService } from '@sponge/sponge.service';
@@ -461,6 +462,7 @@ export class MemoryLifecycleService {
         flatMessages,
         ctx.turnHints,
         ctx.laborFormIntent,
+        ctx.contactName,
       );
     });
     // LLM 提取降级（fallback 空值）若被吞掉、step 仍标 success，提取实际成功率
@@ -533,16 +535,11 @@ export class MemoryLifecycleService {
 
   /** 末尾连续 user 块的纯文本（剥引用块 + 时间后缀），供品牌规则轨解析。 */
   private collectTrailingUserTexts(messages: ModelMessage[]): string[] {
-    const texts: string[] = [];
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const message = messages[i];
-      if (message.role !== 'user') break;
-      const text = stripQuotedBlocks(
-        stripTimeContext(this.extractTextFromContent(message.content)),
-      ).trim();
-      if (text) texts.unshift(text);
-    }
-    return texts;
+    return selectTrailingUserMessages(messages)
+      .map((message) =>
+        stripQuotedBlocks(stripTimeContext(this.extractTextFromContent(message.content))).trim(),
+      )
+      .filter(Boolean);
   }
 
   private createTimedTask<T>(name: string, task: () => Promise<T>): TimedTask<T> {

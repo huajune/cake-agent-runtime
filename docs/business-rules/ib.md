@@ -90,6 +90,8 @@
 
 通知写“明天”时，按通知发出当日的上海日期换算。岗位原文写“报名次日”时，可依据该工单报名完成时间换算。只有工单登记时段或相对时限缺少参照日期时，提醒按原通知入口完成，省略未经确认的日期和钟点。提前意向确认仍询问是否打算参加。明确说明首轮无需到店、通过后等通知再去门店复试时可直接发送；首轮到店或导航指示仍由输出守卫拦截。
 
+复聊已知本工单报名时间时，截止通知须来自候选人或真人招聘经理，且发送时间可核实并不早于报名。消息窗口保留原始毫秒，只有旧窗口缺少原始时间时才读取消息末尾的发送时间。本工单公开的 AI 流程说明与面试要求可独立佐证截止时间。
+
 按工具区分AI、电话、视频和线下，线上不可跳过或改到店。AI收到真实通知后可在规定时限内自主完成；线下、电话、视频仍按约定时间。
 
 - 状态：现行基线
@@ -104,6 +106,8 @@
 - 验证：`tests/tools/tool/send-store-location.tool.spec.ts`
 - 验证：`tests/agent/guardrail/output/rules/hard-rules.service.spec.ts`
 - 落点：`src/agent/reengagement/ai-interview-deadline.ts#hasAttestedAiDeadline`
+- 落点：`src/memory/memory.service.ts#recallForProactiveFollowUp`
+- 验证：`tests/memory/memory.service.spec.ts`
 - 验证：`tests/agent/reengagement/ai-interview-deadline.spec.ts`
 - 验证：`tests/agent/reengagement/reengagement.agent.spec.ts`
 - 落点：`src/agent/generator/context/sections/semantic/memory.section.ts#BOOKING_CONTEXT_SHARED_RULES`
@@ -146,6 +150,8 @@
 ## IB-09 改约与窗口外时间冲突
 
 改日期先核实可约时段再提交改约，成功前不确认已改。反复明确只能在窗口外参加时转人工申请，不持续劝请假或口头协调。
+
+只有面后记录时仍显示无进行中预约。试工、报到改期按入职对接转人工，改约和取消从各自的在途工单校验归属。
 
 - 状态：现行基线
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
@@ -226,11 +232,15 @@
 
 复聊使用独立链路：按实际工单、真人来源和候选人诉求判断是否提醒或停止。仅到店面试适用聊天约定时间不一致闸；AI完成截止不当成改约时间。
 
+复聊上下文只在首面明确需要到店时提供面试地址。AI、电话、视频、线上或方式未知时，省略岗位上的地址。
+
 报名前复聊的带外工单停发仅依据本人名下工单。同手机号下明确不同名的同行人工单不能让本人停发；姓名缺失时保留未知，沿用既有降级与 booked 终态保护，不改变各读者时间窗口。
 
 - 状态：现行基线
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/reengagement/reengagement.agent.ts#buildSystemPrompt`
+- 落点：`src/agent/reengagement/booking-context.ts#resolveReengagementBookingContext`
+- 验证：`tests/agent/reengagement/booking-context.spec.ts`
 - 落点：`src/agent/reengagement/scenario-registry.ts#generationPolicy`
 - 落点：`src/biz/candidate-progress/services/candidate-progress.service.ts#read`
 - 落点：`src/tools/booking/booking-snapshot.util.ts#isWorkOrderOwnedByCandidate`

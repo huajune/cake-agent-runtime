@@ -667,6 +667,14 @@ describe('duliday_interview_precheck（collection form 唯一路径）', () => {
       sponge.fetchJobs.mockResolvedValue({ jobs: [] });
     });
 
+    it('本人仅有同岗位面后工单时，不作为在途预约进入改约分支', async () => {
+      context.archive.recentPostInterviewEntries = [{ workOrderId: 4501, jobId: 100 }];
+      const result = await execute({ jobId: 100 });
+      expect(result.errorType).toBe(TOOL_ERROR_TYPES.PRECHECK_JOB_NOT_FOUND);
+      expect(result.workOrderId).toBeUndefined();
+      expect(context.ledger.jobs.resolvedWorkOrderId).toBeUndefined();
+    });
+
     it('本轮预约快照同岗位 → booked_job_unverifiable，不标失效、不登记焦点、不引导换店', async () => {
       context.archive.bookingWorkOrders = [
         {

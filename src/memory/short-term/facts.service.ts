@@ -1,4 +1,4 @@
-import { sliceLatestEpisode } from '@resolution/signal/corpus';
+import { selectTrailingUserMessages, sliceLatestEpisode } from '@resolution/signal/corpus';
 import {
   admitPreferenceEvidence,
   formatPreferenceEvidenceIssue,
@@ -725,14 +725,13 @@ export class SessionFactsService {
     messages: { role: string; content: string; timestamp?: number }[],
     turnHints: TurnHints | null = null,
     preparedLaborFormIntent?: LaborFormIntentDecision,
+    contactName?: string,
   ): Promise<{ llmDegraded: boolean; brandIntents: BrandResolution[] }> {
     const dialogueMessages = messages.filter(
       (message) =>
         (message.role === 'user' || message.role === 'assistant') &&
         message.content.trim().length > 0,
     );
-    if (dialogueMessages.length === 0) return { llmDegraded: false, brandIntents: [] };
-
     const scopedMessages = sliceLatestEpisode(
       dialogueMessages,
       this.config.consolidationGapSeconds * 1000,
@@ -744,21 +743,27 @@ export class SessionFactsService {
     const userMessages = scopedMessages
       .filter((message) => message.role === 'user')
       .map((message) => message.content);
-    const currentTurnUserTexts: string[] = [];
-    for (let index = scopedMessages.length - 1; index >= 0; index--) {
-      if (scopedMessages[index].role !== 'user') break;
-      currentTurnUserTexts.unshift(scopedMessages[index].content);
-    }
+    const currentTurnUserTexts = selectTrailingUserMessages(scopedMessages).map(
+      (message) => message.content,
+    );
     // 合并轮的连续用户消息同属本轮，与班次引文核验的范围保持一致。
-    const currentCount = Math.max(1, currentTurnUserTexts.length);
-    const currentMessage = rendered.slice(-currentCount).join('\n');
-    const history = rendered.slice(0, -currentCount);
-    const lastUserText = stripTimeContext(userMessages.at(-1) ?? '').trim();
+    const currentCount = currentTurnUserTexts.length;
+    if (
+      !currentCount &&
+      !turnHints?.claims.length &&
+      (!preparedLaborFormIntent || preparedLaborFormIntent.kind === 'ignore')
+    ) {
+      return { llmDegraded: false, brandIntents: [] };
+    }
+    const currentStart = rendered.length - currentCount;
+    const currentMessage = rendered.slice(currentStart).join('\n');
+    const history = rendered.slice(0, currentStart);
+    const lastUserText = stripTimeContext(currentTurnUserTexts.at(-1) ?? '').trim();
     const laborFormDecision = preparedLaborFormIntent ?? decideLaborFormIntent(lastUserText);
     const previousFacts = await this.getFacts(corpId, userId, sessionId);
 
     const brandData = await this.sponge.fetchBrandList();
-    const aliasHints = detectBrandAliasHints(userMessages, brandData);
+    const aliasHints = detectBrandAliasHints(userMessages, brandData, contactName);
     const extractionHistory = previousFacts
       ? history.slice(-this.config.sessionExtractionIncrementalMessages)
       : history;

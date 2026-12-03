@@ -279,6 +279,11 @@ export function resolveTurnContext(input: {
     currentLaborFormIntent: normalizedInput.laborFormIntent,
     bookingWorkOrderJobIds,
     bookingWorkOrders,
+    recentPostInterviewEntries:
+      sources.booking.state === 'hidden' ||
+      (sources.booking.state === 'active' && sources.booking.syncing)
+        ? undefined
+        : sources.booking.recentPostInterviewEntries,
     humanTakeoverActive: input.humanTakeoverActive,
     realtimeGroupCities: sources.realtimeGroups
       .map((group) => group.city)
@@ -397,6 +402,10 @@ function collectMentionedBrands(input: {
       collect(workOrder.jobName);
       collectIds([workOrder.brandId]);
     }
+  }
+  for (const record of sources.booking.recentPostInterviewEntries ?? []) {
+    collect(record.brandName);
+    collect(record.jobName);
   }
   for (const { sheet } of sources.visualFacts ?? []) {
     collect(visualJobNames(sheet), 'image_description');

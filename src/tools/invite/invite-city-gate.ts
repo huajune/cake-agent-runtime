@@ -7,7 +7,10 @@ import {
   normalizeCityName as normalizeCity,
   scanGeoSignalsFromText,
 } from '@resolution/geo';
-import { isAssistantQuestionConfirmedInDialogue } from '@resolution/notary/dialogue-confirmation';
+import {
+  hasUnreservedAffirmation,
+  readAdjacentReplies,
+} from '@resolution/notary/dialogue-confirmation';
 import { selectEvidenceDialogueMessages } from '@resolution/signal/corpus';
 import { extractDialogueTurns } from '@resolution/signal/dialogue';
 import { extractCandidateTexts } from '@resolution/signal/self-report';
@@ -248,31 +251,26 @@ function extractCityConfirmationQuestion(assistantText: string, city: string): s
 /**
  * 候选人最近一次城市证据是否仍支持「你是在 X 对吧」的肯定应答。
  *
- * 问句与应答的相邻绑定、肯定词表判定都交给 @resolution/notary 的
- * isAssistantQuestionConfirmedInDialogue；只传入当前问答对，避免重复问句绑定到旧答案。
+ * 连续应答由同一公证原语读取，保留意见与改口优先于先前的肯定。
  * 后来的城市陈述或另一轮城市问答会覆盖旧确认，不能让旧确认穿透 session 冲突闸。
  */
 function isCityConfirmedByCandidate(city: string, messages: readonly unknown[]): boolean {
-  const turns = extractDialogueTurns(messages);
-  for (let index = turns.length - 1; index >= 0; index -= 1) {
-    const answer = turns[index];
-    if (answer.role !== 'user') continue;
-    const statedCity = normalizeCity(scanGeoSignalsFromText(answer.text).city?.value ?? null);
-    if (statedCity && statedCity !== city) return false;
-
-    const previous = turns[index - 1];
-    if (previous?.role !== 'assistant') continue;
-    const questionCity = normalizeCity(scanGeoSignalsFromText(previous.text).city?.value ?? null);
-    if (!questionCity) continue;
-    const question = extractCityConfirmationQuestion(previous.text, questionCity);
-    if (!question) continue;
-    return (
-      questionCity === city &&
-      isAssistantQuestionConfirmedInDialogue(question, answer.text, [
-        { role: 'assistant', content: previous.text },
-        { role: 'user', content: answer.text },
-      ])
-    );
+  const dialogue = extractDialogueTurns(messages).map(({ role, text }) => ({
+    role,
+    content: text,
+  }));
+  let end = dialogue.length;
+  while (end > 0) {
+    const { question, questionIndex, answers } = readAdjacentReplies(dialogue, end);
+    end = questionIndex;
+    for (const answer of answers) {
+      const statedCity = normalizeCity(scanGeoSignalsFromText(answer).city?.value);
+      if (statedCity && statedCity !== city) return false;
+    }
+    if (!question || !answers.length) continue;
+    const questionCity = normalizeCity(scanGeoSignalsFromText(question).city?.value);
+    if (!questionCity || !extractCityConfirmationQuestion(question, questionCity)) continue;
+    return questionCity === city && hasUnreservedAffirmation(answers);
   }
   return false;
 }

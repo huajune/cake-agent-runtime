@@ -106,6 +106,64 @@ describe('BookingContextLoaderService', () => {
   });
 
   describe('load（快照优先）', () => {
+    it.each(['active_booking', 'concurrent'] as const)(
+      '本人 %s 面后单复用入口时间、规范岗位号，跳过岗位地址详情',
+      async (source) => {
+        const now = Date.parse('2026-04-14T08:00:00+08:00');
+        const order = {
+          workOrderId: 700,
+          jobId: '87',
+          currentStatus: '面试成功',
+          interviewPassTime: formatLocalDateTime(new Date(now - 30 * 86_400_000)),
+        };
+        longTerm.getActiveBookings.mockResolvedValue([
+          {
+            work_order_id: 700,
+            linked_at: new Date(now - 60_000).toISOString(),
+          },
+        ]);
+        sponge.getCachedWorkOrderById.mockResolvedValue(order);
+        sponge.getWorkOrderById.mockResolvedValue(order);
+        const memory = source === 'active_booking' ? noPhoneMemory : memoryWithPhone();
+        const result = await service.load(memory, params, '试工地址在哪里', now);
+        expect(result).toMatchObject({
+          state: 'none',
+          recentPostInterviewEntries: [{ workOrderId: 700, jobId: 87 }],
+        });
+        expect(sponge.fetchJobs).not.toHaveBeenCalled();
+        if (source === 'concurrent') {
+          expect(snapshot.load).toHaveBeenCalledWith(expect.objectContaining({ now }));
+        }
+      },
+    );
+
+    it.each(['active_booking', 'concurrent'] as const)(
+      '工单登记姓名与联系人不符时 %s 指针不能证明面后归属',
+      async (source) => {
+        const order = {
+          workOrderId: 711,
+          jobId: 88,
+          candidateName: '其他人',
+          currentStatus: '上岗成功',
+          interviewPassTime: formatLocalDateTime(new Date()),
+        };
+        snapshot.load.mockResolvedValue(
+          source === 'concurrent'
+            ? { status: 'ok', entries: [], allWorkOrders: [order], recentPostInterviewEntries: [] }
+            : { status: 'skipped_no_token' },
+        );
+        longTerm.getActiveBookings.mockResolvedValue([
+          { work_order_id: 711, linked_at: new Date().toISOString() },
+        ]);
+        sponge.getCachedWorkOrderById.mockResolvedValue(order);
+        sponge.getWorkOrderById.mockResolvedValue(order);
+        expect(await service.load(memoryWithPhone(), params, '试工地址在哪里')).toEqual({
+          state: 'none',
+        });
+        expect(sponge.fetchJobs).not.toHaveBeenCalled();
+        if (source === 'concurrent') expect(sponge.getCachedWorkOrderById).not.toHaveBeenCalled();
+      },
+    );
     it('面后记录为独立只读块：即使与指针重复，也不加载该岗位的面试动作', async () => {
       const entry = { workOrderId: 88, brandName: '肯德基', projectName: '城南店' };
       snapshot.load.mockResolvedValue({
@@ -219,6 +277,7 @@ describe('BookingContextLoaderService', () => {
         userId: 'user-1',
         knownCandidateNames: ['张三', '张三'],
         bypassCache: true,
+        now: expect.any(Number),
       });
       expect(phoneIndex.record).toHaveBeenCalledWith('13800000000', {
         corpId: 'corp-1',

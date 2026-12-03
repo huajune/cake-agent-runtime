@@ -500,8 +500,9 @@ export function produceTurnHints(
 export function detectBrandAliasHints(
   userMessages: string[],
   brandData: BrandItem[],
+  contactName?: string,
 ): BrandAliasHint[] {
-  return produceBrandAliasHints(userMessages, brandData);
+  return produceBrandAliasHints(userMessages, brandData, contactName);
 }
 
 /**

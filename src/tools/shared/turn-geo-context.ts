@@ -6,20 +6,21 @@ import {
   resolveCityFromLocation,
   scanGeoSignalsFromText,
 } from '@resolution/geo';
-import { selectEvidenceDialogueMessages } from '@resolution/signal/corpus';
+import {
+  buildConversationCorpus,
+  selectEvidenceDialogueMessages,
+  selectTrailingUserMessages,
+} from '@resolution/signal/corpus';
 import { extractCandidateTexts } from '@resolution/signal/self-report';
 import { getTurnHint } from '@resolution/turn-hints/reducer';
 import type { ToolBuildContext } from '@shared-types/tool.types';
 
 /** 查岗时优先按本轮原话定位；多城未决时不静默取会话城市。 */
 export function resolveEffectiveTurnCity({ turnInput, ledger, archive }: ToolBuildContext) {
-  const dialogue = turnInput.corpusBlocks
-    ? selectEvidenceDialogueMessages(turnInput.corpusBlocks)
-    : turnInput.messages;
-  const roles = dialogue.map((message) =>
-    message && typeof message === 'object' && 'role' in message ? message.role : undefined,
+  const dialogue = selectEvidenceDialogueMessages(
+    turnInput.corpusBlocks ?? buildConversationCorpus(turnInput.messages),
   );
-  const current = dialogue.slice(roles.lastIndexOf('assistant') + 1);
+  const current = selectTrailingUserMessages(dialogue);
   const spokenTexts = extractCandidateTexts(
     current.length ? current : [{ role: 'user', content: turnInput.currentUserMessage }],
     { includeVisualSelfReports: false },

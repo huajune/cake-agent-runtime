@@ -92,7 +92,12 @@ import { ScheduleCitationSchema, verifyScheduleCitation } from './job-list/sched
 import { WorkTimeContractError } from '@sponge/work-time.types';
 import { SpongeResponseContractError } from '@sponge/response-contract.error';
 import { selectCorpusMessages } from '@resolution/signal/corpus';
-import { fieldValues, visualJobNames } from '@resolution/signal/visual';
+import {
+  fieldValues,
+  visualJobNames,
+  type FinalizedVisualFactSheet,
+} from '@resolution/signal/visual';
+import type { GeocodeResolvedAnchor } from '@shared-types/turn.types';
 import { extractMessageText } from '@resolution/signal/markers';
 import { getJobSchedule } from '@tools/job-list/schedule-normalizer.util';
 import {
@@ -137,6 +142,29 @@ import { normalizeCitationText, normalizedIncludes } from '@resolution/notary/te
 import { stripMessageDecorations } from '@resolution/signal/markers';
 
 // ==================== 常量 ====================
+
+function findMatchingGeocodeAnchor(
+  anchors: readonly GeocodeResolvedAnchor[] | undefined,
+  location: z.output<typeof inputSchema>['location'],
+): GeocodeResolvedAnchor | undefined {
+  const longitude = location?.longitude;
+  const latitude = location?.latitude;
+  if (longitude == null || latitude == null) return undefined;
+  return anchors?.find(
+    (anchor) =>
+      Math.abs(anchor.longitude - longitude) <= GEOCODE_ANCHOR_COORD_TOLERANCE &&
+      Math.abs(anchor.latitude - latitude) <= GEOCODE_ANCHOR_COORD_TOLERANCE,
+  );
+}
+
+function extractVisualSheetCities(sheets: readonly FinalizedVisualFactSheet[]): Set<string> {
+  return new Set(
+    sheets
+      .flatMap((sheet) => fieldValues(sheet, 'city', 'publisher'))
+      .map(normalizeCityName)
+      .filter((city): city is string => Boolean(city) && isRecognizedCityName(city)),
+  );
+}
 
 const DEFAULT_PAGE_NUM = 1;
 const DEFAULT_PAGE_SIZE = 20;
@@ -1001,20 +1029,10 @@ export function buildJobListTool(
           cityNameList = [groundedGeo.city];
         }
         let normalizedCityNameList = cityNameList.map((city) => city.trim()).filter(Boolean);
-        const geocodeAnchorForQuery = () => {
-          const longitude = location?.longitude;
-          const latitude = location?.latitude;
-          if (longitude == null || latitude == null) return undefined;
-          return (context.ledger.geo.anchors ?? []).find(
-            (anchor) =>
-              Math.abs(anchor.longitude - longitude) <= GEOCODE_ANCHOR_COORD_TOLERANCE &&
-              Math.abs(anchor.latitude - latitude) <= GEOCODE_ANCHOR_COORD_TOLERANCE,
-          );
-        };
         const groupAvailabilityForQuery = (): { cityGroupAvailable?: boolean } => {
           const queryCity =
             normalizedCityNameList.length === 0
-              ? geocodeAnchorForQuery()?.city
+              ? findMatchingGeocodeAnchor(context.ledger.geo.anchors, location)?.city
               : normalizedCityNameList.length === 1
                 ? normalizedCityNameList[0]
                 : null;
@@ -1277,14 +1295,10 @@ export function buildJobListTool(
           const queryTerms = [searchJobName, ...storeNameList].filter((value): value is string =>
             Boolean(value?.trim()),
           );
-          const visualSheetCities = new Set(
-            visualSheets
-              .filter((sheet) =>
-                queryTerms.some((term) => visualSheetMatchesSearchTerm(sheet, term)),
-              )
-              .flatMap((sheet) => fieldValues(sheet, 'city', 'publisher'))
-              .map(normalizeCityName)
-              .filter((city): city is string => !!city && isRecognizedCityName(city)),
+          const visualSheetCities = extractVisualSheetCities(
+            visualSheets.filter((sheet) =>
+              queryTerms.some((term) => visualSheetMatchesSearchTerm(sheet, term)),
+            ),
           );
           const inputGroundedByUtterance =
             normalizedCityNameList.length > 0 &&
@@ -1365,12 +1379,10 @@ export function buildJobListTool(
               ? picturedJobSearchTerm(brandPlan, visualSheets)
               : null;
           if (pictured) {
-            const pictureCities = new Set(
-              visualSheets
-                .filter((sheet) => picturedJobSearchTerm(brandPlan, [sheet]) === pictured)
-                .flatMap((sheet) => fieldValues(sheet, 'city', 'publisher'))
-                .map(normalizeCityName)
-                .filter((city): city is string => !!city && isRecognizedCityName(city)),
+            const pictureCities = extractVisualSheetCities(
+              visualSheets.filter(
+                (sheet) => picturedJobSearchTerm(brandPlan, [sheet]) === pictured,
+              ),
             );
             const inputCity = normalizedCityNameList.find(isRecognizedCityName);
             const inputCityGroundedInUtterance =
@@ -1685,7 +1697,7 @@ export function buildJobListTool(
               previousQuery.signature === querySignature &&
               previousQuery.turnId !== (context.session.turnId ?? null),
           );
-          const anchor = effectiveLocation ? geocodeAnchorForQuery() : undefined;
+          const anchor = findMatchingGeocodeAnchor(context.ledger.geo.anchors, effectiveLocation);
           const areaName = anchor?.areaName ?? anchor?.referenceText;
           recordQuery = (resultCount) =>
             context.ledger.recordJobListQuery({
@@ -1904,15 +1916,10 @@ export function buildJobListTool(
           // 1) 工具内区级兜底（regionRelaxedToLocation）本身用的就是区中心坐标 → area_level；
           // 2) 本轮坐标与 geocode 写入回合上下文的区级锚点坐标匹配 → area_level；
           // 3) 其余（位置分享 / POI 级 geocode）→ poi 精确口径。
-          const matchedGeocodeAnchor =
-            locationLatitude != null && locationLongitude != null
-              ? (context.ledger.geo.anchors ?? []).find(
-                  (anchor) =>
-                    Math.abs(anchor.longitude - locationLongitude) <=
-                      GEOCODE_ANCHOR_COORD_TOLERANCE &&
-                    Math.abs(anchor.latitude - locationLatitude) <= GEOCODE_ANCHOR_COORD_TOLERANCE,
-                )
-              : undefined;
+          const matchedGeocodeAnchor = findMatchingGeocodeAnchor(
+            context.ledger.geo.anchors,
+            location,
+          );
           const distanceAnchor: DistanceAnchorPrecision | null = regionRelaxedToLocation
             ? { precision: 'area_level', areaName: regionRelaxedToLocation.region }
             : matchedGeocodeAnchor?.areaLevelQuery

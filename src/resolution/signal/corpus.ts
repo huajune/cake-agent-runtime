@@ -49,6 +49,18 @@ export function selectEvidenceDialogueMessages(
   });
 }
 
+/** 按原序取尾部连续的候选人消息；证据对话视图只按对话角色分界。 */
+export function selectTrailingUserMessages<T>(messages: readonly T[], end = messages.length): T[] {
+  let start = end;
+  while (start > 0) {
+    const message = messages[start - 1];
+    if (!message || typeof message !== 'object' || !('role' in message) || message.role !== 'user')
+      break;
+    start--;
+  }
+  return messages.slice(start, end);
+}
+
 /**
  * 保留最近的连续咨询段。缺时间戳的消息保留原顺序，不打断两条有效时间的比较。
  */

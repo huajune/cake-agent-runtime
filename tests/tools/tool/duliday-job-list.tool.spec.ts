@@ -556,6 +556,7 @@ describe('buildJobListTool', () => {
         ...mockContext,
         recordJobListQuery,
         geocodeAnchors: [
+          { longitude: 116.4, latitude: 39.9, areaName: '朝阳区', areaLevelQuery: true, city: '北京' },
           {
             ...coords,
             areaName: null,
@@ -1348,7 +1349,19 @@ describe('buildJobListTool', () => {
           currentUserMessage: '上次看的还招吗？',
         },
         ledger: {
-          initialVisualFacts: [{ messageId: 'prior-image', content: '较早的岗位截图', sheet }],
+          initialVisualFacts: [
+            { messageId: 'prior-image', content: '较早的岗位截图', sheet },
+            {
+              messageId: 'other-job', content: '另一张岗位截图',
+              sheet: {
+                kind: 'job_posting', degraded: false, rawDescription: '无关岗位',
+                fields: [
+                  { key: 'job_title', value: '仓库管理员', ownership: 'publisher' },
+                  { key: 'city', value: '北京市', ownership: 'publisher' },
+                ],
+              },
+            },
+          ],
         },
       });
       if (source === 'ledger')

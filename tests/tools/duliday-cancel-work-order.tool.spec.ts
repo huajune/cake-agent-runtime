@@ -189,7 +189,9 @@ describe('buildCancelWorkOrderTool', () => {
     });
 
     it('rejects a workOrderId outside the active_booking set (记忆残留/臆造工单)', async () => {
-      const tool = buildTool();
+      const tool = buildTool(mergeToolContext(mockContext, {
+        archive: { recentPostInterviewEntries: [{ workOrderId: 999, jobId: 71 }] },
+      }));
       const result = await exec(tool, { workOrderId: 999, cancelReasonId: 12010 });
 
       expect(result).toMatchObject({

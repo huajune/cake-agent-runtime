@@ -3,6 +3,7 @@ import { resolveContactCityHint } from '@agent/generator/preparation/contact-cit
 import type { MemoryPromptView } from '@agent/generator/context/sections/semantic/memory.section';
 import {
   hasCurrentBookingInformation,
+  NO_BOOKING_STATUS_BLOCK,
   renderBookingPrompt,
   visibleBookingEntries,
   visibleBookingJobIds,
@@ -12,9 +13,10 @@ import type { RecommendedJobSummary } from '@resolution/job/types';
 import { promptModelOf, renderSection } from '../../../../helpers/prompt-model.fixture';
 
 describe('MemorySection', () => {
-  it('面后工单只显示岗位与对接规则，绝不授权动作，也不呈现无工单兜底', () => {
+  it('无在途时同时显示预约状态和面后对接规则，面后单只供识别岗位', () => {
     const post = {
       workOrderId: 72990,
+      jobId: 81234,
       brandName: '肯德基',
       projectName: '城南店',
       jobName: '服务员',
@@ -24,8 +26,10 @@ describe('MemorySection', () => {
     expect(rendered).toContain('[近期已通过/待入职工单]');
     expect(rendered).toContain('肯德基 · 城南店 · 服务员');
     expect(rendered).toContain('request_handoff(reasonCode="onboarding_paperwork")');
-    expect(rendered).not.toMatch(/当前预约信息|72990|没有任何进行中/);
+    expect(rendered).toContain(NO_BOOKING_STATUS_BLOCK);
+    expect(rendered).not.toMatch(/当前预约信息|72990|81234/);
     expect(visibleBookingWorkOrders(snapshot)).toEqual([]);
+    expect(visibleBookingJobIds(snapshot)).toEqual([]);
     expect(hasCurrentBookingInformation(snapshot)).toBe(false);
     expect(renderBookingPrompt({ state: 'none' })).toContain('没有任何进行中');
   });

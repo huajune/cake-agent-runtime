@@ -4,9 +4,27 @@ import {
   sliceLatestEpisode,
   selectCorpusMessages,
   selectEvidenceDialogueMessages,
+  selectTrailingUserMessages,
 } from '@resolution/signal/corpus';
 
 describe('conversation corpus（语料域分轨）', () => {
+  it('读取输入的真实尾部，证据对话可忽略工具消息，任何路径均不会跨过经理', () => {
+    const messages = [
+      { role: 'user', content: '上轮回答' },
+      { role: 'assistant', content: '现在呢？' },
+      { role: 'user', content: '第一条' },
+      { role: 'tool', content: '内部回执' },
+      { role: 'system', content: '内部指令' },
+      { role: 'user', content: '第二条' },
+    ];
+    expect(selectTrailingUserMessages(messages)).toEqual([messages[5]]);
+    expect(
+      selectTrailingUserMessages(selectEvidenceDialogueMessages(buildConversationCorpus(messages))),
+    ).toEqual([messages[2], messages[5]]);
+    expect(selectTrailingUserMessages([...messages, { role: 'tool', content: '回执' }])).toEqual(
+      [],
+    );
+  });
   // 语料域是出处判定的地基：teaching（revise 指令的 user transport）和 tool_result
   // 一旦漏进 evidence 域，模型自己写的示例值就会被当成候选人自陈入档。
   it('classifies user / assistant into the evidence domain', () => {

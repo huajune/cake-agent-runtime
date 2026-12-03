@@ -658,6 +658,10 @@ describe('防线 3 · 先筛后收：命中 rejectedOptions 当轮即 disqualifi
     };
     const correction = { value: '接受', optionCodes: ['Y'], sourceText: '接受', restatement: true };
     expect(applyFieldValueProposal(rejected, work, proposal(correction)).outcome).toBe('reopened');
+    for (const role of ['tool', 'system', 'assistant']) {
+      const messages = [userMessage('接受'), { role, content: '上一条已处理' }, userMessage('看看门店')];
+      expect(applyFieldValueProposal(rejected, work, proposal({ ...correction, messages })).form).toBe(rejected);
+    }
     for (const answer of ['没问题，我接受', '不好意思看错了，接受']) {
       expect(
         applyFieldValueProposal(rejected, work, proposal({ ...correction, sourceText: answer }))
