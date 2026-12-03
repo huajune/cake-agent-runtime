@@ -1,3 +1,5 @@
+import type { ToolBookingWorkOrderRef } from '@shared-types/tool.types';
+import { isOwnedBookingWorkOrder } from '@tools/booking/booking-ownership.util';
 // business-rules: IB-06, IB-09, IB-10, IB-12, HO-03
 import { formatStoredScheduleConstraint } from '@resolution/schedule/format';
 // 知识归类：semantic —— 本段渲染候选人档案、会话事实、岗位与预约上下文。
@@ -311,36 +313,18 @@ export function hasCurrentBookingInformation(snapshot: BookingPromptSnapshot): b
   );
 }
 
-export interface VisibleBookingWorkOrderRef {
-  workOrderId: number;
-  jobId: number | null;
-  /**
-   * active_booking：蛋糕自建（AI 建单或指针路径）；out_of_band：供应商后台建单
-   * （快照 signupSource=SUPPLIER）或旧带外查询路径。
-   */
-  source: 'active_booking' | 'out_of_band';
-  signupSource?: 'AI' | 'SUPPLIER' | null;
-  ownedByCandidate?: boolean;
-  brandName?: string | null;
-  jobName?: string | null;
-  interviewTime?: string | null;
-  signUpTime?: string | null;
-  /** 门店所在城市；只在本轮加载了预约地址详情时存在。 */
-  storeCity?: string | null;
-}
-
 /**
  * 与 Prompt 可见性同门的工单引用：模型在 [当前预约信息] 里看得到的每一张工单，
  * 工具侧也能拿到同一份工单号、来源与归属（取消/改约放行、查重、转人工卡片都读这一份）。
  */
 export function visibleBookingWorkOrders(
   snapshot: BookingPromptSnapshot,
-): VisibleBookingWorkOrderRef[] {
+): ToolBookingWorkOrderRef[] {
   if (snapshot.state !== 'active') return [];
   return visibleBookingEntries(snapshot)
-    .map(({ entry }): VisibleBookingWorkOrderRef => {
+    .map(({ entry }): ToolBookingWorkOrderRef => {
       const { workOrder } = entry;
-      const source: VisibleBookingWorkOrderRef['source'] =
+      const source: ToolBookingWorkOrderRef['source'] =
         snapshot.source === 'snapshot'
           ? entry.signupSource === 'SUPPLIER'
             ? 'out_of_band'
@@ -355,7 +339,9 @@ export function visibleBookingWorkOrders(
               signupSource: entry.signupSource ?? null,
               ownedByCandidate: entry.ownedByCandidate ?? false,
             }
-          : {}),
+          : entry.ownedByCandidate === undefined
+            ? {}
+            : { ownedByCandidate: entry.ownedByCandidate }),
         brandName: typeof workOrder.brandName === 'string' ? workOrder.brandName : null,
         jobName: typeof workOrder.jobName === 'string' ? workOrder.jobName : null,
         interviewTime: typeof workOrder.interviewTime === 'string' ? workOrder.interviewTime : null,
@@ -373,9 +359,9 @@ export function visibleBookingWorkOrders(
  * 本人校验未通过的工单（同号代报同行人）不参与兜底：别人的岗位不能成为本人的焦点。
  */
 export function bookingFocusJobFallback(
-  refs: readonly VisibleBookingWorkOrderRef[],
+  refs: readonly ToolBookingWorkOrderRef[],
 ): RecommendedJobSummary | null {
-  const withJob = refs.filter((ref) => ref.jobId != null && ref.ownedByCandidate !== false);
+  const withJob = refs.filter((ref) => ref.jobId != null && isOwnedBookingWorkOrder(ref));
   if (withJob.length !== 1) return null;
   const [ref] = withJob;
   return {
@@ -393,7 +379,9 @@ export function bookingFocusJobFallback(
 
 /** 与 Prompt 可见性同门的预约岗位 provenance。 */
 export function visibleBookingJobIds(snapshot: BookingPromptSnapshot): number[] {
+  const trustedPointer = snapshot.state === 'active' && snapshot.source === 'active_booking';
   return visibleBookingEntries(snapshot)
+    .filter(({ entry }) => entry.ownedByCandidate ?? trustedPointer)
     .map(({ entry }) => normalizeJobId(entry.workOrder.jobId))
     .filter((jobId): jobId is number => jobId !== null);
 }

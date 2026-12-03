@@ -1,11 +1,17 @@
 // business-rules: GEO-04, GP-10
 import { normalizeCityName as normalizeCity, isConcreteCityScope } from '@resolution/geo';
-import { mentionsPlaceNameStandalone, scanGeoSignalsFromText } from '@resolution/geo';
+import {
+  isRecognizedCityName,
+  mentionsPlaceNameStandalone,
+  scanGeoSignalsFromText,
+} from '@resolution/geo';
 import { isAssistantQuestionConfirmedInDialogue } from '@resolution/notary/dialogue-confirmation';
 import { extractDialogueTurns } from '@resolution/signal/dialogue';
 import type { FinalizedVisualFactSheet } from '@resolution/signal/visual';
 import { mapLocationCityCandidates } from '@resolution/turn-hints/admission';
 import type { ToolBuildContext } from '@shared-types/tool.types';
+import { isOwnedBookingWorkOrder } from '@tools/booking/booking-ownership.util';
+import { resolveEffectiveBookingWorkOrders } from '@tools/shared/turn-job-context';
 
 /**
  * invite_to_group 城市 provenance gate（tool guardrail，纯函数）。
@@ -80,7 +86,9 @@ export interface InviteCityGateInput {
    * map_location 截图的城市字段是候选人位置证据，作第五档出处；job_posting 的
    * 门店城市不算，因为它不表示候选人所在地。
    */
-  turnVisualSheets?: ReadonlyArray<{ messageId: string; sheet: FinalizedVisualFactSheet }>;
+  turnVisualSheets?: ReadonlyArray<
+    FinalizedVisualFactSheet | { messageId: string; sheet: FinalizedVisualFactSheet }
+  >;
   /**
    * 候选人当前已在的兼职群城市（与 prompt [候选人当前所在兼职群] 同源的实时核验结果，
    * 核验失败为空）。群成员关系是候选人所在城市的强外生证据。
@@ -101,15 +109,16 @@ export interface InviteCityGateInput {
 /** 工具上下文里⑥–⑧ 三档出处的统一取数，geocode 与 invite 两个消费方共用一份口径。 */
 export function collectCityGateContextInputs(
   context: ToolBuildContext,
-  bookedJobCity?: string | null,
 ): Pick<InviteCityGateInput, 'realtimeGroupCities' | 'bookingStoreCities' | 'dialogueMessages'> {
   return {
     realtimeGroupCities: (context.archive.realtimeGroupCities ?? []).filter(isConcreteCityScope),
     bookingStoreCities: [
-      bookedJobCity,
-      // 非本人快照仅供展示；指针路径未显式标记归属，由 active_booking 保证。
-      ...(context.archive.bookingWorkOrders ?? [])
-        .filter((workOrder) => workOrder.ownedByCandidate !== false)
+      // 当轮真实报名可能先返回成功、后补工单号；此时可使用本人的门店城市。
+      ...context.ledger.jobs.confirmedBookings
+        .filter((booking) => booking.workOrderId == null && booking.ownedByCandidate)
+        .map((booking) => booking.storeCity),
+      ...resolveEffectiveBookingWorkOrders(context)
+        .filter(isOwnedBookingWorkOrder)
         .map((workOrder) => workOrder.storeCity),
     ].filter((city): city is string => Boolean(city && isConcreteCityScope(city))),
     dialogueMessages: context.turnInput.messages,
@@ -162,9 +171,10 @@ export function evaluateInviteCityGate(input: InviteCityGateInput): InviteCityGa
   // 出处。job_posting / 聊天截图的城市不进本档（那是门店/他人的位置）。
   const sheetCities = new Set<string>();
   for (const entry of input.turnVisualSheets ?? []) {
-    for (const candidate of mapLocationCityCandidates(entry.sheet)) {
-      const scan = scanGeoSignalsFromText(candidate);
-      const city = scan.city?.value ? normalizeCity(scan.city.value) : null;
+    for (const candidate of mapLocationCityCandidates('sheet' in entry ? entry.sheet : entry)) {
+      const city = normalizeCity(
+        isRecognizedCityName(candidate) ? candidate : scanGeoSignalsFromText(candidate).city?.value,
+      );
       if (city) sheetCities.add(city);
     }
   }

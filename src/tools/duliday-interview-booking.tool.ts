@@ -1,3 +1,11 @@
+import { BOOKING_DUPLICATE_MATCH } from '@shared-types/candidate-progress.types';
+import { isOwnedBookingWorkOrder } from '@tools/booking/booking-ownership.util';
+import { selectCandidateBookingPointers } from '@biz/candidate-progress/policies/legacy-progress.policies';
+import {
+  resolveEffectiveFocusJob,
+  resolveEffectiveActiveBookingJobIds,
+  resolveEffectiveBookingWorkOrders,
+} from '@tools/shared/turn-job-context';
 import { createHash } from 'crypto';
 import { classifyBookingRejection } from '@sponge/booking-rejection';
 import { HANDOFF_REASON_LABELS } from '@enums/handoff-reason.enum';
@@ -199,7 +207,7 @@ export function buildInterviewBookingTool(
       toModelOutput: ({ output }) => ({ type: 'json', value: projectBookingModelOutput(output) }),
       execute: async ({ jobId, interviewTime }) => {
         const fail = <T extends Record<string, unknown>>(result: T): T => {
-          context.ledger.jobs.bookingSucceeded = false;
+          context.ledger.recordBookingAttempt(false);
           return result;
         };
 
@@ -405,7 +413,10 @@ export function buildInterviewBookingTool(
             job,
             name: identity.name,
             interviewTime,
-            currentCandidateBrand: context.turnInput.currentCandidateBrand,
+            currentCandidateBrand:
+              !isAdditionalCandidate && resolveEffectiveActiveBookingJobIds(context).includes(jobId)
+                ? null
+                : context.ledger.currentCandidateBrand,
             requestedPeriod: form.scheduleDraft?.requestedPeriod,
             savedTimeSelection: form.scheduleDraft?.sourceText,
           });
@@ -434,23 +445,29 @@ export function buildInterviewBookingTool(
 
           // active booking 属于当前聊天联系人，不能拿它拦截同一会话中朋友/家人的独立报名。
           // 追加候选人的去重由其手机号表单与上游报名接口负责。
+          const visibleOrders = resolveEffectiveBookingWorkOrders(context);
           const activeBookings = isAdditionalCandidate
             ? []
-            : await longTermService.getActiveBookings(scope.corpId, scope.userId);
+            : selectCandidateBookingPointers(
+                await longTermService.getActiveBookings(scope.corpId, scope.userId),
+                visibleOrders,
+              );
           // 查重三级判据（与 precheck 同口径）：
           // 1) 本轮预约快照（按手机号查得，含自建与带外）同岗位或同品牌在途即命中；
           // 2) active_booking 30 分钟窗口只留给「另一账号刚建单」的并发场景；
           // 3) 报名前再查一次 onlyCurrentAccount=false，别的账号下同岗位/同品牌在途即命中，
           //    如实告诉候选人并用 duplicate_signup 转人工，不等海绵拒绝。
+          const jobInfo = readJobInfo(job);
+          const focus = resolveEffectiveFocusJob(context);
+          const workOrders = visibleOrders.filter(isOwnedBookingWorkOrder);
           const targetBrandName =
+            job.basicInfo.brandName ??
             context.ledger.jobs.fetchedJobs.find((job) => job.jobId === jobId)?.brandName ??
-            (context.archive.currentFocusJob?.jobId === jobId
-              ? context.archive.currentFocusJob.brandName
-              : null) ??
+            (focus?.jobId === jobId ? focus.brandName : null) ??
             null;
           const snapshotHit = isAdditionalCandidate
             ? undefined
-            : findSnapshotDuplicate(context.archive.bookingWorkOrders ?? [], {
+            : findSnapshotDuplicate(workOrders, {
                 jobId,
                 brandName: targetBrandName,
               });
@@ -470,29 +487,17 @@ export function buildInterviewBookingTool(
                       `[booking] 跨账号查重查询失败（按无命中放行）: jobId=${jobId} ${message}`,
                     ),
                 });
-          const duplicate = snapshotHit
-            ? {
-                work_order_id: snapshotHit.workOrderId,
-                interview_time: snapshotHit.interviewTime,
-                matchedBy: snapshotHit.matchedBy,
-                crossAccount: false,
-              }
-            : pointerHit
+          const duplicate =
+            snapshotHit ??
+            (pointerHit
               ? {
-                  work_order_id: pointerHit.work_order_id,
-                  interview_time: pointerHit.interview_time ?? null,
-                  matchedBy: 'job' as const,
-                  // 30 分钟窗口内的单可能是本候选人另一账号/重试刚建的：按"已约上"播报，不转人工。
-                  crossAccount: false,
+                  jobId,
+                  workOrderId: pointerHit.work_order_id,
+                  interviewTime: pointerHit.interview_time ?? null,
+                  matchedBy: BOOKING_DUPLICATE_MATCH.JOB,
+                  brandName: targetBrandName,
                 }
-              : crossAccountHit
-                ? {
-                    work_order_id: crossAccountHit.workOrderId,
-                    interview_time: crossAccountHit.interviewTime,
-                    matchedBy: crossAccountHit.matchedBy,
-                    crossAccount: true,
-                  }
-                : undefined;
+              : crossAccountHit);
           // 换店报名不自动取消旧工单（是否保留两家由候选人决定），但必须把在途的另一家亮出来让
           // 模型当轮问清，不得默默双报（badcase 9m5exulb：换到大学城店报名成功后，世纪联华店旧工单
           // 一直挂着，真人只能事后追问"是只报大学城吗"）。
@@ -500,7 +505,7 @@ export function buildInterviewBookingTool(
             ...activeBookings
               .filter((entry) => entry.job_id != null && entry.job_id !== jobId)
               .map((entry) => ({ workOrderId: entry.work_order_id, jobId: entry.job_id })),
-            ...(context.archive.bookingWorkOrders ?? [])
+            ...workOrders
               .filter((ref) => ref.jobId != null && ref.jobId !== jobId)
               .map((ref) => ({ workOrderId: ref.workOrderId, jobId: ref.jobId })),
           ].filter(
@@ -511,17 +516,24 @@ export function buildInterviewBookingTool(
             // 在途工单是候选人级（corpId+userId）而非会话级：同一候选人同时跟两个托管账号聊、
             // 另一账号刚建单时，这里也会命中。此时预约**已经存在**，不是"没提交成功"——
             // 回复必须如实说已约上，不得编造系统故障或承诺稍后重提（生产 batch …_1789111221226）。
-            context.ledger.jobs.bookingSucceeded = true;
-            if (duplicate.matchedBy === 'job') {
-              context.ledger.jobs.confirmedBookingJobIds = [
-                ...new Set([...(context.ledger.jobs.confirmedBookingJobIds ?? []), jobId]),
-              ];
+            context.ledger.recordBookingAttempt(true);
+            if (!crossAccountHit) {
+              const ref = workOrders.find((entry) => entry.workOrderId === duplicate.workOrderId);
+              context.ledger.recordConfirmedBooking({
+                ...ref,
+                jobId: duplicate.jobId,
+                workOrderId: duplicate.workOrderId,
+                interviewTime: duplicate.interviewTime,
+                brandName: duplicate.brandName,
+                storeCity: (duplicate.jobId === jobId ? jobInfo.storeCity : null) ?? ref?.storeCity,
+                ownedByCandidate: true,
+              });
             }
             return buildDuplicateBookingReceipt({
-              workOrderId: duplicate.work_order_id,
-              interviewTime: duplicate.interview_time,
+              workOrderId: duplicate.workOrderId,
+              interviewTime: crossAccountHit ? undefined : duplicate.interviewTime,
               matchedBy: duplicate.matchedBy,
-              crossAccount: duplicate.crossAccount,
+              crossAccount: Boolean(crossAccountHit),
             });
           }
 
@@ -574,7 +586,6 @@ export function buildInterviewBookingTool(
             );
           }
 
-          const jobInfo = readJobInfo(job);
           const opsEventPayload = {
             job_id: jobId,
             interview_time: interviewTime ?? null,
@@ -627,7 +638,7 @@ export function buildInterviewBookingTool(
               candidateScope: isAdditionalCandidate ? 'additional' : 'primary',
             };
             duplicateReceipts.set(duplicateReceiptKey, committedBookingFallback);
-            context.ledger.jobs.bookingSucceeded = true;
+            context.ledger.recordBookingAttempt(true);
             const recovered = await recoverDuplicateSignup({
               spongeService,
               candidateName: identity.name,
@@ -654,10 +665,16 @@ export function buildInterviewBookingTool(
             if (!ownedOrder) return committedBookingFallback;
             // 只采用已有工单的真实岗位和时间；同品牌另一岗位不得伪装成当前请求已约上。
             const existingJobId = ownedOrder.jobId ?? null;
+            context.ledger.recordConfirmedBooking({
+              jobId: existingJobId,
+              workOrderId: ownedOrder.workOrderId,
+              source: ownedOrder.signupSource === 'SUPPLIER' ? 'out_of_band' : 'active_booking',
+              interviewTime: ownedOrder.interviewTime,
+              brandName: ownedOrder.brandName,
+              storeCity: existingJobId === jobId ? jobInfo.storeCity : null,
+              ownedByCandidate: !isAdditionalCandidate,
+            });
             if (!isAdditionalCandidate && existingJobId != null) {
-              context.ledger.jobs.confirmedBookingJobIds = [
-                ...new Set([...(context.ledger.jobs.confirmedBookingJobIds ?? []), existingJobId]),
-              ];
               await runPostBookingWrite('重复报名 active booking 指针写入', () =>
                 longTermService.setActiveBooking(
                   scope.corpId,
@@ -687,7 +704,6 @@ export function buildInterviewBookingTool(
             });
             const groupInvite = await runPostBookingGroupInvite({
               context,
-              bookedJobCity: existingJobId === jobId ? jobInfo.storeCity : null,
               groupInviteService: deps.groupInvite,
               sessionService: deps.sessionFacts,
               logger,
@@ -712,13 +728,7 @@ export function buildInterviewBookingTool(
             duplicateReceipts.set(duplicateReceiptKey, receipt);
             return receipt;
           }
-          context.ledger.jobs.bookingSucceeded = result.success;
-          if (result.success && !isAdditionalCandidate) {
-            context.ledger.jobs.confirmedBookingJobIds = [
-              ...new Set([...(context.ledger.jobs.confirmedBookingJobIds ?? []), jobId]),
-            ];
-          }
-
+          context.ledger.recordBookingAttempt(result.success);
           const baseToolOutput = {
             ...result,
             ...(action ? actionReceiptFields(action) : {}),
@@ -749,6 +759,15 @@ export function buildInterviewBookingTool(
                     }),
                   }),
             };
+            context.ledger.recordConfirmedBooking({
+              jobId,
+              workOrderId: result.workOrderId ?? undefined,
+              source: 'active_booking',
+              interviewTime,
+              brandName: job.basicInfo.brandName,
+              storeCity: jobInfo.storeCity,
+              ownedByCandidate: !isAdditionalCandidate,
+            });
           }
 
           const interviewType = analysis.interviewMeta.method ?? undefined;
@@ -968,7 +987,6 @@ export function buildInterviewBookingTool(
           // 内部已全量兜底，任何失败都不影响报名成功回执。
           const groupInvite = await runPostBookingGroupInvite({
             context,
-            bookedJobCity: jobInfo.storeCity,
             groupInviteService: deps.groupInvite,
             sessionService: deps.sessionFacts,
             logger,
@@ -1092,11 +1110,11 @@ export function buildInterviewBookingTool(
             logger.error(
               `[booking] 外部已确认报名状态，回执后处理异常（保留已报名口径）: ${toErrorMessage(error)}`,
             );
-            context.ledger.jobs.bookingSucceeded = true;
+            context.ledger.recordBookingAttempt(true);
             return committedBookingFallback;
           }
           logger.error(`预约面试失败: ${toErrorMessage(error)}`);
-          context.ledger.jobs.bookingSucceeded = false;
+          context.ledger.recordBookingAttempt(false);
           await recordBookingEvent(
             opsEventsRecorder,
             context,

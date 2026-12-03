@@ -49,7 +49,7 @@ describe('PreparationService orchestration', () => {
       },
       red_lines: { rules: ['禁止编造'], thresholds: [] },
     },
-    visualSheetsByContent: undefined,
+    visualFacts: undefined,
     turnBrandContext: {
       state: { currentBrand: null, excludedBrands: [] },
       nicknameBrands: [],

@@ -1,3 +1,4 @@
+import { resolveEffectiveFocusJob } from '@tools/shared/turn-job-context';
 // business-rules: GEO-01, GEO-03, GEO-04
 /**
  * 地理编码工具 — 将地名文本解析为标准化地址 + 经纬度
@@ -257,7 +258,7 @@ function evaluateCityProvenance(
       ...context.ledger.geo.anchors.map((anchor) => anchor.city),
       context.turnInput.geocodeLocationAnchor?.city ?? '',
     ].filter(Boolean),
-    turnVisualSheets: context.ledger.visual.factSheets,
+    turnVisualSheets: context.ledger.visual.allSheets,
     ...collectCityGateContextInputs(context),
   });
 }
@@ -971,7 +972,9 @@ function buildAddressProvenance(context: ToolBuildContext, address: string) {
   const corpusBlocks = context.turnInput.corpusBlocks ?? [];
   const dialogueMessages = geoDialogueMessages(context);
   const candidateTexts = corpusBlocks.length
-    ? extractCandidateTextsFromCorpus(corpusBlocks)
+    ? extractCandidateTextsFromCorpus(corpusBlocks, {
+        visualSheetsByContent: context.ledger.visual.sheetsByContent,
+      })
     : extractUserTexts(context.turnInput.messages ?? []);
   const humanAgentTexts: string[] = [];
   const assistantTexts: string[] = [];
@@ -983,7 +986,7 @@ function buildAddressProvenance(context: ToolBuildContext, address: string) {
       assistantTexts.push(turn.text);
     }
   }
-  const focusJob = context.archive.currentFocusJob;
+  const focusJob = resolveEffectiveFocusJob(context);
   const toolResultTexts = [
     ...corpusBlocks
       .filter((block) => block.domain === 'tool_result')
@@ -992,7 +995,7 @@ function buildAddressProvenance(context: ToolBuildContext, address: string) {
       ),
     focusJob?.storeName ?? '',
     focusJob?.storeAddress ?? '',
-    ...context.ledger.visual.factSheets.map((entry) => JSON.stringify(entry.sheet)),
+    ...context.ledger.visual.allSheets.map((sheet) => JSON.stringify(sheet)),
   ].filter(Boolean);
   return evaluateGeocodeAddressProvenance({
     address,

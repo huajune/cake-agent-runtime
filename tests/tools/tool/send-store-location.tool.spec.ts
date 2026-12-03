@@ -16,6 +16,7 @@ interface LocationContextOverrides {
   candidatePool?: RecommendedJobSummary[];
   fetchedJobs?: RecommendedJobSummary[];
   confirmedBookingJobIds?: number[];
+  attestedFocusJob?: RecommendedJobSummary;
   currentFocusJob?: ToolBuildContext['archive']['currentFocusJob'];
   currentUserMessage?: string;
   messages?: unknown[];
@@ -76,6 +77,7 @@ describe('buildSendStoreLocationTool', () => {
         jobs: {
           fetchedJobs: overrides.fetchedJobs ?? [],
           confirmedBookingJobIds: overrides.confirmedBookingJobIds,
+          attestedFocusJob: overrides.attestedFocusJob,
         },
       },
       archive: {
@@ -372,6 +374,23 @@ describe('buildSendStoreLocationTool', () => {
       }
     },
   );
+
+  it.each([false, true])('本轮预检换店后发定位，核对唯一预约冲突 %s', async (conflict) => {
+    const previous = { ...mockContext.archive.currentFocusJob!, jobId: 200, storeName: '原门店' };
+    mockSpongeService.fetchJobs.mockResolvedValue({ jobs: [makeJob()] });
+    const result = await executeTool(
+      { jobId: 100 },
+      {
+        currentFocusJob: previous,
+        attestedFocusJob: mockContext.archive.currentFocusJob!,
+        activeBookingJobIds: conflict ? [200] : [],
+        currentUserMessage: '发下定位',
+      },
+    );
+    if (conflict)
+      expect(result.errorType).toBe(TOOL_ERROR_TYPES.STORE_LOCATION_JOB_REFERENCE_MISMATCH);
+    else expect(result).toMatchObject({ success: true, jobId: 100 });
+  });
 
   it('未点名时绑定唯一预约，明确点名其他门店时核验该店而非预约门店', async () => {
     mockSpongeService.fetchJobs.mockResolvedValue({ jobs: [makeJob()] });

@@ -74,7 +74,7 @@ describe('runBookingScheduleAndNameGuards', () => {
     expect(bookingBrandMismatch(job, { brandId: 17, canonicalName: '测试品牌' })).toContain(
       '测试品牌',
     );
-    expect(bookingBrandMismatch(job, '测试品牌')).toBeUndefined();
+    expect(bookingBrandMismatch(job, { brandId: null, canonicalName: '测试品牌' })).toBeUndefined();
     expect(bookingBrandMismatch(job, { brandId: null, canonicalName: '其他品牌' })).toContain(
       '其他品牌',
     );

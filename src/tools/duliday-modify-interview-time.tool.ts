@@ -1,3 +1,4 @@
+import { resolveEffectiveBookingWorkOrders } from '@tools/shared/turn-job-context';
 import type { ToolActionService } from './actions/tool-action.service';
 import {
   actionReceiptFields,
@@ -146,10 +147,7 @@ export function buildModifyInterviewTimeTool(
         // 将本轮核验到的工单号挂入回合上下文；改约失败转 request_handoff 时该工具用它
         // 兜底关联工单（active_booking 查不到时）。归属 gate 拒绝路径的告警工单号
         // 则直接来自本工具结果的 workOrderId 字段（outcome 层读工具结果，不读此上下文）。
-        if (context.ledger.jobs.resolvedWorkOrderId !== workOrderId) {
-          context.ledger.jobs.resolvedJobId = undefined;
-        }
-        context.ledger.jobs.resolvedWorkOrderId = workOrderId;
+        context.ledger.recordResolvedWorkOrder({ workOrderId });
 
         const tokenContext = buildSpongeTokenContext(context);
 
@@ -157,7 +155,8 @@ export function buildModifyInterviewTimeTool(
         // 带外单）通过本人校验（海绵登记姓名与候选人姓名一致）即视同自有工单放行——账号边界
         // 保证查得到的就是操作得了的，不再要求登记手机号出现在候选人原话里。
         // 本人校验未通过或不在快照里的一律转人工，不做 active_booking 回填（带外工单不落库）。
-        const snapshotRef = findSnapshotWorkOrder(context.archive.bookingWorkOrders, workOrderId);
+        const snapshotRefs = resolveEffectiveBookingWorkOrders(context);
+        const snapshotRef = findSnapshotWorkOrder(snapshotRefs, workOrderId);
         const activeBookings = await longTermService.getActiveBookings(
           context.session.corpId,
           context.session.userId,
@@ -165,7 +164,7 @@ export function buildModifyInterviewTimeTool(
         const ownership = resolveBookingOwnership({
           workOrderId,
           pointerWorkOrderIds: activeBookings.map((booking) => booking.work_order_id),
-          snapshotRefs: context.archive.bookingWorkOrders,
+          snapshotRefs,
         });
         if (ownership.owned === false) {
           const reasonText =

@@ -21,6 +21,7 @@ describe('booking-ownership.util', () => {
       ownedByCandidate: false,
     },
     { workOrderId: 3, jobId: 30, source: 'active_booking' as const },
+    { workOrderId: 5, jobId: 50, source: 'out_of_band' as const },
   ];
 
   it('指针里的工单直接视同自有', () => {
@@ -29,6 +30,15 @@ describe('booking-ownership.util', () => {
     ).toEqual({
       owned: true,
       via: 'active_booking',
+    });
+  });
+
+  it('明确归属同行人的快照优先于同号旧指针', () => {
+    expect(
+      resolveBookingOwnership({ workOrderId: 2, pointerWorkOrderIds: [2], snapshotRefs: refs }),
+    ).toMatchObject({
+      owned: false,
+      reason: 'identity_mismatch',
     });
   });
 
@@ -63,6 +73,13 @@ describe('booking-ownership.util', () => {
   it('findOwnedSnapshotWorkOrder 过滤掉本人校验未通过的引用', () => {
     expect(findOwnedSnapshotWorkOrder(refs, 1)?.workOrderId).toBe(1);
     expect(findOwnedSnapshotWorkOrder(refs, 2)).toBeUndefined();
+    expect(findOwnedSnapshotWorkOrder(refs, 5)).toBeUndefined();
+    expect(
+      resolveBookingOwnership({ workOrderId: 5, pointerWorkOrderIds: [], snapshotRefs: refs }),
+    ).toMatchObject({
+      owned: false,
+      reason: 'identity_mismatch',
+    });
     expect(findOwnedSnapshotWorkOrder(undefined, 1)).toBeUndefined();
   });
 

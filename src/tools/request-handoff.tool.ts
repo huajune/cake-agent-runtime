@@ -1,3 +1,9 @@
+import { isOwnedBookingWorkOrder } from '@tools/booking/booking-ownership.util';
+import {
+  resolveEffectiveFocusJob,
+  resolveEffectiveActiveBookingJobIds,
+  resolveEffectiveBookingWorkOrders,
+} from '@tools/shared/turn-job-context';
 // business-rules: HO-01, HO-02, HO-03, HO-04, IB-09, SW-03, SW-06
 import { Logger } from '@nestjs/common';
 import { tool } from 'ai';
@@ -141,9 +147,9 @@ export function buildRequestHandoffTool(
         // 优先，其次任一可见工单；快照为空再退回指针 / 本轮改约核验到的工单号。
         // 改约例外：本轮工具已核验到具体工单（改约工具 / precheck 命中在途预约）时以它为准——
         // 快照有多张工单时首张未必是候选人要改的那张。
-        const snapshotRefs = context.archive.bookingWorkOrders ?? [];
+        const snapshotRefs = resolveEffectiveBookingWorkOrders(context);
         const snapshotWorkOrder =
-          snapshotRefs.find((ref) => ref.ownedByCandidate !== false) ?? snapshotRefs[0] ?? null;
+          snapshotRefs.find(isOwnedBookingWorkOrder) ?? snapshotRefs[0] ?? null;
         const outOfBandWorkOrder = snapshotRefs.find((ref) => ref.source === 'out_of_band') ?? null;
         const isModifyAppointment = reasonCode === 'modify_appointment';
         const turnResolvedWorkOrderId = context.ledger.jobs.resolvedWorkOrderId;
@@ -170,8 +176,15 @@ export function buildRequestHandoffTool(
         // 纯闲聊/开场即转人工时为 null，属正常缺失，不做兜底猜测。
         const jobId =
           (isModifyAppointment ? context.ledger.jobs.resolvedJobId : undefined) ??
-          context.archive.currentFocusJob?.jobId ??
-          context.archive.activeBookingJobIds?.[0] ??
+          context.ledger.jobs.confirmedBookings.find(
+            (booking) =>
+              booking.ownedByCandidate &&
+              booking.workOrderId != null &&
+              booking.workOrderId === workOrderId,
+          )?.jobId ??
+          resolveEffectiveFocusJob(context)?.jobId ??
+          snapshotWorkOrder?.jobId ??
+          resolveEffectiveActiveBookingJobIds(context)[0] ??
           null;
 
         // 没查到系统工单不能证明没有真人带外预约。这里只提交人工核实意图，

@@ -140,6 +140,23 @@ describe('ReplyRepairAgent', () => {
     expect(JSON.stringify(prompt)).not.toContain('468104');
   });
 
+  it('跨账号同手机号的回执仅给修复模型核实归属的事实', async () => {
+    await service.repair({
+      userMessage: '报上了吗', originalReply: '约好了',
+      violations: [{ type: 'booking_receipt_mismatch', evidence: '归属待查', suggestion: '人工核实' }],
+      feedbackToGenerator: '核实归属', ruleIds: ['booking_receipt_mismatch'],
+      toolCalls: [{ toolName: 'duliday_interview_booking', args: {}, result: {
+        success: false, errorType: 'booking.already_booked', crossAccount: true,
+        _existingInterviewTimeHuman: '周五14:20', existingWorkOrderId: 468104,
+      } }],
+    });
+    const prompt = llm.generate.mock.calls[0][0];
+    expect(prompt.system).toContain('工单归属和面试安排待人工核实');
+    expect(prompt.system).not.toContain('预约已经存在');
+    expect(JSON.stringify(prompt)).not.toContain('周五14:20');
+    expect(JSON.stringify(prompt)).not.toContain('468104');
+  });
+
   // 群邀请 / 定位发送 / 图片事实三类证据曾只进 packet、不进修复 prompt：
   // 修复模型看不到报名后运行时拉群的结果、没发出去的定位和截图字段归属。
   describe('副作用与图片证据进入修复 prompt', () => {

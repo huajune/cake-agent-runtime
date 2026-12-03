@@ -1,3 +1,5 @@
+import { stripTimeContext } from '@resolution/signal/markers';
+import { resolveEffectiveActiveBookingJobIds } from '@tools/shared/turn-job-context';
 // business-rules: GP-01, GP-02, GP-03, GP-04, GP-05, GP-06, GP-07, GP-08, GP-09, SH-03, SH-05, SW-01, SW-04, SW-07, SW-08, SW-09
 import {
   scanJobPages,
@@ -239,23 +241,15 @@ function resolveGroundedGeoCity(context: ToolBuildContext): {
  */
 function collectCandidateBrandProvenanceTexts(context: ToolBuildContext): string[] {
   const blocks = context.turnInput.corpusBlocks ?? [];
-  const sheets = [
-    ...context.ledger.visual.factSheets.map((entry) => entry.sheet),
-    ...(context.turnInput.visualSheetsByContent?.values() ?? []),
-  ];
+  const { allSheets: sheets, sheetsByContent } = context.ledger.visual;
   const messages = selectCorpusMessages(blocks, { domains: ['evidence'], roles: ['user'] }).map(
     (message) => extractMessageText(message.content),
   );
   if (context.turnInput.currentUserMessage) messages.push(context.turnInput.currentUserMessage);
   const texts = messages.flatMap((message) => {
-    const structured = sheets.find(
-      (sheet) =>
-        !sheet.degraded &&
-        sheet.kind === 'job_posting' &&
-        sheet.rawDescription &&
-        message.includes(sheet.rawDescription),
-    );
-    return structured
+    const structured = sheetsByContent.get(stripTimeContext(message).trim());
+    if (structured === null) return [];
+    return structured?.kind === 'job_posting'
       ? visualJobNames(structured)
       : [candidateBrandText(stripMessageDecorations(message), context.session.contactName)];
   });
@@ -1093,7 +1087,7 @@ export function buildJobListTool(
         // 已预约岗位重查（J5/J6）：jobIdList 全部属于候选人已预约岗位（本轮预约快照）时，
         // 豁免拉群后的查询闸，并带 onlySignableJobs:false 取回可能已停招的岗位详情；
         // 结果只用于答疑，不进候选池、不得推荐或再次报名。
-        const bookedJobIds = context.archive.activeBookingJobIds ?? [];
+        const bookedJobIds = resolveEffectiveActiveBookingJobIds(context);
         const bookedJobLookup =
           jobIdList.length > 0 && jobIdList.every((jobId) => bookedJobIds.includes(jobId));
         if (invitedGroup && !candidateGroundedPostInviteLookup && !bookedJobLookup) {
@@ -1331,10 +1325,7 @@ export function buildJobListTool(
         });
 
         const groundedGeo = resolveGroundedGeoCity(context);
-        const visualSheets = [
-          ...context.ledger.visual.factSheets.map((entry) => entry.sheet),
-          ...(context.turnInput.visualSheetsByContent?.values() ?? []),
-        ];
+        const visualSheets = context.ledger.visual.allSheets;
         const hasExplicitStoreFilter = storeNameList.length > 0 || Boolean(searchJobName?.trim());
         if (hasExplicitStoreFilter && !jobIdList.length && groundedGeo.city) {
           const queryTerms = [searchJobName, ...storeNameList].filter((value): value is string =>
@@ -1769,7 +1760,7 @@ export function buildJobListTool(
           // 本轮已产出查岗结论：invite_to_group 的时机 gate 据此判断"是否突兀拉群"
           //（回合内直写，同 bookingSucceeded 模式）。放在请求返回后而非入口，
           // 是因为"发过请求但抛异常"不构成可告知候选人的查岗结论。
-          context.ledger.jobs.jobListExecuted = true;
+          context.ledger.markJobListExecuted();
 
           // 县级市行政层级兜底：候选人报县级市（“延吉市铁南”）时提取会把“延吉”放进
           // cityNameList，而海绵存的是 city=延边朝鲜族自治州、region=延吉市，正确坐标与

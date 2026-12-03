@@ -6,10 +6,19 @@ import type { LaborFormIntentDecision } from '@resolution/labor-form';
 import type { RecommendedJobSummary } from '@resolution/job/types';
 import { normalizeBrandNameForComparison } from '@resolution/brand/brand-normalize';
 import { buildBrandCatalogIndex } from '@resolution/brand/catalog-index';
-import { brandMentionKeys, resolveBrandMentionKeys } from '@resolution/brand/brand-matcher';
-import { visualJobNames } from '@resolution/signal/visual';
+import {
+  brandMentionKeys,
+  resolveBrandMentionKeys,
+  resolveBrands,
+} from '@resolution/brand/brand-matcher';
+import { buildVisualSheetIndex } from '@resolution/signal/self-report';
+import { adjudicateBrandState, EMPTY_BRAND_STATE } from '@resolution/brand/state-policy';
+import { visualJobNames, type VisualFactEntry } from '@resolution/signal/visual';
 import type { BrandItem } from '@sponge/sponge.types';
-import type { BrandResolutionSource } from '@resolution/brand/brand-resolution.types';
+import type {
+  BrandResolution,
+  BrandResolutionSource,
+} from '@resolution/brand/brand-resolution.types';
 import type {
   CityAttestation,
   GeocodeResolvedAnchor,
@@ -21,6 +30,10 @@ import type {
 const logger = new Logger('TurnLedger');
 
 export interface CreateTurnLedgerInput {
+  candidateBrandSignals?: readonly BrandResolution[];
+  initialVisualFacts?: readonly VisualFactEntry[];
+  /** 本轮输入带来的图片 ID，只在这些图片上恢复已保存的品牌来源。 */
+  imageMessageIds?: readonly string[];
   /** 已完成来源装配的标准品牌；省略/null 按未知处理，空集合是有效的无提及结果。 */
   mentionedBrands?: Iterable<string> | null;
   /** 与开轮解析共用的品牌目录。 */
@@ -50,8 +63,20 @@ export function createTurnLedger(input: CreateTurnLedgerInput = {}): TurnLedger 
       for (const key of keys) if (key) mentionedBrands?.add(key);
     }
   };
-  const visualFactSheets: TurnLedgerSnapshot['visual']['factSheets'][number][] = [];
+  const visualById = new Map(
+    (input.initialVisualFacts ?? []).map((entry) => [entry.messageId, entry]),
+  );
+  const writtenVisualIds = new Set<string>();
+  const confirmedBookings: Array<TurnLedgerSnapshot['jobs']['confirmedBookings'][number]> = [];
+  let bookingSucceeded: boolean | undefined;
+  let postBookingGroupInvite: TurnLedgerSnapshot['jobs']['postBookingGroupInvite'];
+  let collectionReadyJobId: number | undefined;
+  let jobListExecuted = false;
+  let resolvedWorkOrder: { workOrderId: number; jobId?: number } | undefined;
   const imageBrandResolutions: TurnLedgerSnapshot['visual']['brandResolutions'][number][] = [];
+  const candidateBrandSignals = (input.candidateBrandSignals ?? []).filter(
+    (signal) => !signal.historyContext,
+  );
   const geocodeAnchors: GeocodeResolvedAnchor[] = [];
   const fetchedJobs: TurnFetchedJob[] = [];
   const currentFocusJob = input.currentFocusJob ? { ...input.currentFocusJob } : null;
@@ -71,6 +96,17 @@ export function createTurnLedger(input: CreateTurnLedgerInput = {}): TurnLedger 
         ? buildBrandCatalogIndex(input.brandCatalog).byBrandId.get(brandId)?.name
         : undefined;
     },
+    get currentCandidateBrand() {
+      // 候选人原话中的别名仍有多个解释时，不能据其他命中拦截报名。
+      if (candidateBrandSignals.some((signal) => signal.ambiguous)) return null;
+      const signals = [
+        ...candidateBrandSignals,
+        ...imageBrandResolutions.flatMap((entry) =>
+          entry.resolutions.filter((signal) => !signal.historyContext),
+        ),
+      ];
+      return adjudicateBrandState(EMPTY_BRAND_STATE, signals).currentBrand;
+    },
     get mentionedBrands() {
       return mentionedBrands;
     },
@@ -78,8 +114,15 @@ export function createTurnLedger(input: CreateTurnLedgerInput = {}): TurnLedger 
       recordBrandMentions(texts);
     },
     visual: {
+      byMessageId: visualById,
+      get sheetsByContent() {
+        return buildVisualSheetIndex(visualById.values());
+      },
+      get allSheets() {
+        return Array.from(visualById.values(), (entry) => entry.sheet);
+      },
       get factSheets() {
-        return visualFactSheets;
+        return Array.from(writtenVisualIds, (id) => visualById.get(id)!);
       },
       get brandResolutions() {
         return imageBrandResolutions;
@@ -114,10 +157,36 @@ export function createTurnLedger(input: CreateTurnLedgerInput = {}): TurnLedger 
       get collectionAnswers() {
         return collectionAnswers.map((answer) => ({ ...answer }));
       },
-      bookingSucceeded: undefined,
-      postBookingGroupInvite: undefined,
-      collectionReadyJobId: undefined,
-      jobListExecuted: false,
+      get confirmedBookings() {
+        return confirmedBookings;
+      },
+      get confirmedBookingJobIds() {
+        return [
+          ...new Set(
+            confirmedBookings.flatMap((b) =>
+              b.ownedByCandidate && b.jobId != null ? [b.jobId] : [],
+            ),
+          ),
+        ];
+      },
+      get bookingSucceeded() {
+        return bookingSucceeded;
+      },
+      get postBookingGroupInvite() {
+        return postBookingGroupInvite;
+      },
+      get collectionReadyJobId() {
+        return collectionReadyJobId;
+      },
+      get jobListExecuted() {
+        return jobListExecuted;
+      },
+      get resolvedWorkOrderId() {
+        return resolvedWorkOrder?.workOrderId;
+      },
+      get resolvedJobId() {
+        return resolvedWorkOrder?.jobId;
+      },
     },
     facts: {
       turnHints: input.turnHints ?? null,
@@ -125,13 +194,25 @@ export function createTurnLedger(input: CreateTurnLedgerInput = {}): TurnLedger 
       collectedFields,
     },
     recordVisualFacts(sheet, meta) {
-      visualFactSheets.push({ messageId: meta.messageId, sheet });
+      visualById.set(meta.messageId, {
+        messageId: meta.messageId,
+        content: meta.content ?? sheet.rawDescription,
+        sheet,
+      });
+      writtenVisualIds.add(meta.messageId);
       if (input.brandCatalog?.length) {
         recordBrandMentions(visualJobNames(sheet), 'image_description');
       }
     },
     recordImageBrands(resolutions, meta) {
-      imageBrandResolutions.push({ messageId: meta.messageId, resolutions: [...resolutions] });
+      const prior = imageBrandResolutions.findIndex((entry) => entry.messageId === meta.messageId);
+      if (prior >= 0) imageBrandResolutions.splice(prior, 1);
+      if (resolutions.length) {
+        imageBrandResolutions.push({
+          messageId: meta.messageId,
+          resolutions: structuredClone(resolutions),
+        });
+      }
       for (const key of brandMentionKeys(resolutions)) mentionedBrands?.add(key);
     },
     recordGeoResolution(input) {
@@ -175,6 +256,61 @@ export function createTurnLedger(input: CreateTurnLedgerInput = {}): TurnLedger 
       }
       cityAttestation = { ...attestation };
     },
+    recordConfirmedBooking(booking) {
+      if (booking.workOrderId == null && booking.jobId == null) return;
+      const sameOrder = confirmedBookings.find(
+        (entry) => booking.workOrderId != null && entry.workOrderId === booking.workOrderId,
+      );
+      const sameJob = confirmedBookings.filter(
+        (entry) =>
+          booking.jobId != null &&
+          entry.jobId === booking.jobId &&
+          entry.ownedByCandidate === booking.ownedByCandidate,
+      );
+      const previous =
+        sameOrder ??
+        sameJob.find((entry) => entry.workOrderId == null) ??
+        (booking.workOrderId == null && sameJob.length === 1 ? sameJob[0] : undefined);
+      if (previous) {
+        if (previous.ownedByCandidate === false && booking.ownedByCandidate) return;
+        confirmedBookings.splice(confirmedBookings.indexOf(previous), 1);
+      }
+      const prior = previous?.ownedByCandidate === booking.ownedByCandidate ? previous : undefined;
+      confirmedBookings.unshift({
+        ...prior,
+        ...booking,
+        workOrderId: booking.workOrderId ?? prior?.workOrderId,
+        jobId: booking.jobId ?? prior?.jobId ?? null,
+        source: booking.source ?? prior?.source ?? 'active_booking',
+        storeCity:
+          booking.storeCity ??
+          (booking.jobId == null || prior?.jobId === booking.jobId ? prior?.storeCity : undefined),
+        brandName: booking.brandName ?? prior?.brandName,
+        interviewTime: booking.interviewTime ?? prior?.interviewTime,
+      });
+    },
+    recordBookingAttempt(succeeded) {
+      bookingSucceeded = succeeded;
+    },
+    recordPostBookingGroupInvite(outcome) {
+      postBookingGroupInvite = { ...outcome };
+    },
+    markCollectionReady(jobId) {
+      collectionReadyJobId = jobId;
+    },
+    markJobListExecuted() {
+      jobListExecuted = true;
+    },
+    recordResolvedWorkOrder(input) {
+      resolvedWorkOrder = {
+        workOrderId: input.workOrderId,
+        jobId:
+          input.jobId ??
+          (resolvedWorkOrder?.workOrderId === input.workOrderId
+            ? resolvedWorkOrder.jobId
+            : undefined),
+      };
+    },
     recordFetchedJobs(jobs) {
       fetchedJobs.splice(0, fetchedJobs.length, ...jobs);
       recordBrandMentions(jobs.flatMap((job) => [job.brandName, job.jobName]));
@@ -202,14 +338,9 @@ export function createTurnLedger(input: CreateTurnLedgerInput = {}): TurnLedger 
     },
     drain() {
       return {
+        currentCandidateBrand: ledger.currentCandidateBrand,
         mentionedBrands: mentionedBrands ? new Set(mentionedBrands) : null,
-        visual: {
-          factSheets: [...visualFactSheets],
-          brandResolutions: imageBrandResolutions.map((entry) => ({
-            messageId: entry.messageId,
-            resolutions: [...entry.resolutions],
-          })),
-        },
+        visual: structuredClone(ledger.visual),
         geo: {
           anchors: geocodeAnchors.map((anchor) => ({ ...anchor })),
           cityAttestation: cityAttestation ? { ...cityAttestation } : undefined,
@@ -222,9 +353,8 @@ export function createTurnLedger(input: CreateTurnLedgerInput = {}): TurnLedger 
           lastQuery: lastQuery && { ...lastQuery },
           invalidatedJobIds: [...invalidatedJobIds],
           bookingSucceeded: ledger.jobs.bookingSucceeded,
-          ...(ledger.jobs.confirmedBookingJobIds === undefined
-            ? {}
-            : { confirmedBookingJobIds: [...ledger.jobs.confirmedBookingJobIds] }),
+          confirmedBookings: structuredClone(confirmedBookings),
+          confirmedBookingJobIds: ledger.jobs.confirmedBookingJobIds,
           ...(ledger.jobs.postBookingGroupInvite === undefined
             ? {}
             : { postBookingGroupInvite: { ...ledger.jobs.postBookingGroupInvite } }),
@@ -253,5 +383,16 @@ export function createTurnLedger(input: CreateTurnLedgerInput = {}): TurnLedger 
       };
     },
   };
+  const catalog = input.brandCatalog;
+  if (catalog?.length) {
+    for (const messageId of input.imageMessageIds ?? []) {
+      const sheet = visualById.get(messageId)?.sheet;
+      if (!sheet || sheet.degraded || sheet.kind !== 'job_posting') continue;
+      const resolutions = visualJobNames(sheet, false).flatMap((text) =>
+        resolveBrands(text, 'image_description', catalog),
+      );
+      ledger.recordImageBrands(resolutions, { messageId });
+    }
+  }
   return ledger;
 }

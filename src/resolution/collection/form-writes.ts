@@ -40,7 +40,7 @@ import {
 } from '@resolution/candidate/value-shape';
 import { numericFactFieldForTitle } from './contract-mapping';
 import { declarativeOptionSegments, matchDeclaredOptions } from './option-matching';
-import { extractCandidateTexts } from '@resolution/signal/self-report';
+import { extractCandidateTexts, type CandidateCorpusOptions } from '@resolution/signal/self-report';
 import { resolveOngoingDraftWindow, selectedInterviewPeriodConflicts } from './interview-period';
 import { proposeHealthCertificate } from './adapters/health-certificate.adapter';
 import type { CandidateFactField, CandidateFactProducer } from '@resolution/candidate/types';
@@ -134,7 +134,7 @@ export interface FieldValueProposal {
  * 由 runtime 从真实 session 构造的公证运行环境。它不是模型提案的一部分，模型无权
  * 构造或修改这两份可信语料。
  */
-export interface FieldValueNotaryContext {
+export interface FieldValueNotaryContext extends CandidateCorpusOptions {
   /** 候选人可作证语料（已剥引用块与时间后缀）。 */
   candidateTexts: readonly string[];
   /** 完整消息序列，确认问答绑定与身份归属门取证用。 */
@@ -394,7 +394,7 @@ export function applyFieldValueProposal(
       const gate =
         identityKey === 'name'
           ? evaluateBookingNameGate(proposal.value, notaryContext.messages)
-          : evaluateBookingPhoneGate(proposal.value, notaryContext.messages);
+          : evaluateBookingPhoneGate(proposal.value, notaryContext.messages, notaryContext);
       if (gate.decision !== 'allow') {
         return reject(form, PROPOSAL_REJECTION_REASONS.identityGateRejected, gate.reason);
       }
@@ -498,7 +498,7 @@ function willingnessCorrection(
   let start = notary.messages.length;
   while (start > 0 && (notary.messages[start - 1] as { role?: string } | null)?.role === 'user')
     start--;
-  const currentAnswers = extractCandidateTexts(notary.messages.slice(start));
+  const currentAnswers = extractCandidateTexts(notary.messages.slice(start), notary);
   // 从末条往前：后一个同字段答复优先，地点或其他字段的续句不丢掉已经提交的原话。
   for (const answer of currentAnswers.reverse()) {
     const cited = verifyCitation({ quote: proposal.sourceText }, [answer]).verified;

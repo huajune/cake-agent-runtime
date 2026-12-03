@@ -1,3 +1,4 @@
+import { resolveEffectiveBookingWorkOrders } from '@tools/shared/turn-job-context';
 import type { ToolActionService } from './actions/tool-action.service';
 import {
   actionReceiptFields,
@@ -189,7 +190,8 @@ export function buildCancelWorkOrderTool(
         // 或本轮预约快照中通过本人校验的工单（含真人后台建的带外单：查得到就是操作得了的）。
         // 记忆污染/示例回声可能让模型引用根本不存在或不属于本人的"预约"（
         // Agent 声称取消一个臆造的上海预约），取消是不可逆动作，必须锚定真实工单证据。
-        const snapshotRef = findSnapshotWorkOrder(context.archive.bookingWorkOrders, workOrderId);
+        const snapshotRefs = resolveEffectiveBookingWorkOrders(context);
+        const snapshotRef = findSnapshotWorkOrder(snapshotRefs, workOrderId);
         try {
           const activeBookings = await longTermService.getActiveBookings(
             context.session.corpId,
@@ -199,7 +201,7 @@ export function buildCancelWorkOrderTool(
           const ownership = resolveBookingOwnership({
             workOrderId,
             pointerWorkOrderIds: ownedWorkOrderIds,
-            snapshotRefs: context.archive.bookingWorkOrders,
+            snapshotRefs,
           });
           if (ownership.owned === false) {
             logger.warn(

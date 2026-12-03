@@ -212,6 +212,15 @@ describe('MemorySection', () => {
     expect(visibleBookingWorkOrders({ state: 'none' })).toEqual([]);
   });
 
+  it('同号他人的工单即使也存在于指针快照，工具仍保留归属并排除本人岗位', () => {
+    const snapshot = {
+      state: 'active' as const, source: 'active_booking' as const, syncing: false,
+      entries: [{ ownedByCandidate: false, workOrder: { workOrderId: 77, jobId: 42, jobName: '店员' } as never }],
+    };
+    expect(visibleBookingWorkOrders(snapshot)).toMatchObject([{workOrderId: 77, ownedByCandidate: false}]);
+    expect(visibleBookingJobIds(snapshot)).toEqual([]);
+  });
+
   it('treats a syncing-only snapshot as visible booking information', () => {
     const snapshot = {
       state: 'active' as const,

@@ -1,3 +1,4 @@
+import { isUnverifiedDuplicate } from '@tools/booking/duplicate-booking-receipt.util';
 // business-rules: IB-04, IB-11, IB-12
 import { createOutputRuleFinding } from '../output-rule-catalog';
 import type { AgentToolCall } from '@agent/generator/generator.types';
@@ -49,8 +50,9 @@ const BOOKING_FAMILY_TOOL_NAMES: ReadonlySet<string> = new Set([
  */
 function hasActiveWorkOrderEvidence(toolCalls: readonly AgentToolCall[]): boolean {
   return toolCalls.some((call) => {
-    if (call.toolName !== 'duliday_interview_precheck') return false;
-    return asRecord(asRecord(call.result)?.duplicateBookingGuard) !== null;
+    if (call.toolName !== 'duliday_interview_precheck' || call.status === 'error') return false;
+    const guard = asRecord(asRecord(call.result)?.duplicateBookingGuard);
+    return guard !== null && !isUnverifiedDuplicate(guard);
   });
 }
 

@@ -171,9 +171,10 @@ describe('runPostBookingGroupInvite', () => {
   it('已报名南京门店优先于旧会话及本轮定位，并作为 booking_store 来源通过邀群门禁', async () => {
     sessionService.getFacts.mockResolvedValue(highCity('常州'));
     const { outcome } = await run(
-      { bookedJobCity: '南京' },
+      {},
       {
         ledger: {
+          jobs: { confirmedBookings: [{ ownedByCandidate: true, jobId: 1, storeCity: '南京' }] },
           geo: { cityAttestation: { city: '苏州', evidence: '定位', source: 'geocode_unique' } },
         },
       },

@@ -1,3 +1,4 @@
+import { finalizeVisualFactSheet } from '@resolution/signal/visual';
 import { Logger } from '@nestjs/common';
 import { buildGeocodeTool } from '@tools/geocode.tool';
 import { GeocodingService } from '@infra/geocoding/geocoding.service';
@@ -1122,6 +1123,35 @@ describe('geocode tool', () => {
         } else {
           expect(result.contextCities).toEqual(['佛山']);
         }
+      },
+    );
+
+    it.each(['booking', 'map'] as const)(
+      '本轮本人预约或上轮地图可独立支持地理查询 %s',
+      async (source) => {
+        const sheet = finalizeVisualFactSheet(
+          { kind: 'map_location', fields: [{ key: 'city', value: '杭州市' }] },
+          '杭州市地图',
+        );
+        const ctx = createToolContext({
+          ledger: {
+            initialVisualFacts:
+              source === 'map'
+                ? [{ messageId: 'map', content: '[图片消息] 杭州市地图', sheet }]
+                : [],
+          },
+          turnInput: { messages: [{ role: 'user', content: '文三路附近' }] },
+        });
+        if (source === 'booking')
+          ctx.ledger.recordConfirmedBooking({
+            jobId: 2,
+            storeCity: '杭州',
+            ownedByCandidate: true,
+          });
+        expect(ctx.ledger.geo.cityAttestation).toBeUndefined();
+        (mockGeocodingService.searchCandidates as jest.Mock).mockResolvedValue([]);
+        await run(ctx, { address: '文三路', city: '杭州' });
+        expect(mockGeocodingService.searchCandidates).toHaveBeenCalledWith('文三路', '杭州');
       },
     );
 

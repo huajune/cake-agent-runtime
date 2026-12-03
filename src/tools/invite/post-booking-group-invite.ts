@@ -1,5 +1,5 @@
+import { collectCityGateContextInputs } from './invite-city-gate';
 import { toErrorMessage } from '@infra/utils/error.util';
-import { isConcreteCityScope } from '@resolution/geo';
 import type { Logger } from '@nestjs/common';
 import type { GroupInviteService } from '@biz/group-task/services/group-invite.service';
 import type { SessionStateService } from '@memory/short-term/session-state.service';
@@ -56,8 +56,6 @@ export interface PostBookingGroupInviteParams {
   groupInviteService?: GroupInviteService;
   sessionService?: SessionStateService;
   logger: Logger;
-  /** 海绵回执对应岗位的门店城市，仅由报名工具提供。 */
-  bookedJobCity?: string | null;
   /** 代报同行人的报名：群邀请对象是当前联系人，不为他人的报名拉群。 */
   isAdditionalCandidate: boolean;
   /** 报名前候选人名下已有其他在途工单：不是本会话首次报名。 */
@@ -69,9 +67,9 @@ async function resolveCandidateCity(
   context: ToolBuildContext,
   sessionService: SessionStateService | undefined,
   logger: Logger,
-  bookedJobCity?: string | null,
 ): Promise<string | null> {
-  if (bookedJobCity && isConcreteCityScope(bookedJobCity)) return bookedJobCity.trim();
+  const storeCity = collectCityGateContextInputs(context).bookingStoreCities?.[0];
+  if (storeCity) return storeCity.trim();
   const attested = context.ledger.geo.cityAttestation?.city?.trim();
   if (attested) return attested;
   const sessionCity = await readSessionCityForInvite(context, sessionService, logger);
@@ -95,7 +93,7 @@ export async function runPostBookingGroupInvite(
 ): Promise<PostBookingGroupInviteOutcome> {
   const { context, groupInviteService, sessionService, logger } = params;
   const outcome = await evaluate(params);
-  context.ledger.jobs.postBookingGroupInvite = outcome;
+  context.ledger.recordPostBookingGroupInvite(outcome);
   logger.log(
     `[booking] 报名后拉群结果: attempted=${outcome.attempted} success=${outcome.success}` +
       ` city=${outcome.city ?? '-'} group=${outcome.groupName ?? '-'}` +
@@ -114,7 +112,7 @@ export async function runPostBookingGroupInvite(
 
     let city: string | null = null;
     try {
-      city = await resolveCandidateCity(context, sessionService, logger, input.bookedJobCity);
+      city = await resolveCandidateCity(context, sessionService, logger);
     } catch (error: unknown) {
       logger.warn(`[booking] 报名后拉群读取城市异常，按城市未知跳过: ${toErrorMessage(error)}`);
     }
@@ -124,7 +122,6 @@ export async function runPostBookingGroupInvite(
       const pipeline = await runGroupInvitePipeline({
         context,
         city,
-        bookedJobCity: input.bookedJobCity,
         groupInviteService,
         sessionService,
         logger,

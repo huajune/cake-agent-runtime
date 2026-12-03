@@ -19,7 +19,7 @@ import {
 import type { CandidateParseResult } from '@resolution/candidate/types';
 import { matchIdentityStatement } from '@resolution/candidate/student-identity';
 import { decideLaborFormIntent } from '@resolution/labor-form';
-import { fieldValues, type FinalizedVisualFactSheet } from '@resolution/signal/visual';
+import { visualJobNames, type VisualSheetIndex } from '@resolution/signal/visual';
 import { resolveExtractionScope } from '../admission';
 import type {
   TurnHint,
@@ -270,7 +270,7 @@ function applyFieldExtractor(
 export interface ProduceTurnHintsOptions {
   contactName?: string;
   /** 剥时间后缀内容 → sheet 的映射（visual-fact-structuring 消费侧读路径）。 */
-  visualSheetsByContent?: ReadonlyMap<string, FinalizedVisualFactSheet>;
+  visualSheetsByContent?: VisualSheetIndex;
 }
 
 export function produceTurnHints(
@@ -292,7 +292,7 @@ export function produceTurnHints(
   // 查表键必须剥时间后缀（评审阻断项）：map 键是 DB 原始内容（无后缀），
   // 而生产窗口消息带 injectTimeContext 注入的 `\n[消息发送时间：…]` 后缀——不剥则
   // 查表永远 miss，sheet 授权域静默失效、全部回落文本兜底（测试曾因 fixture 无后缀漏过）。
-  const sheetFor = (message: string): FinalizedVisualFactSheet | undefined =>
+  const sheetFor = (message: string) =>
     options?.visualSheetsByContent?.get(stripTimeContextSuffix(message).trim());
 
   // 品牌收口（§9.2）：本函数不内联直写 preferences.brands——品牌真相唯一存储是
@@ -302,8 +302,9 @@ export function produceTurnHints(
   // （发布方公司名在 key=publisher，不进品牌语料）；其余消息照旧全文。
   const hintCorpus = normalizedMessages.map((message) => {
     const sheet = sheetFor(message);
+    if (sheet === null) return '';
     if (sheet && !sheet.degraded && sheet.kind === 'job_posting') {
-      return fieldValues(sheet, 'brand').join('；');
+      return visualJobNames(sheet).join('；');
     }
     return message;
   });
@@ -331,7 +332,9 @@ export function produceTurnHints(
   //   看到是北京了还问城市"），一刀切会把它打掉；
   // - 品牌线索同理，图片品牌解析是 §10.2 的显式通道。
   for (const message of normalizedMessages) {
-    const scope = resolveExtractionScope(message, sheetFor(message));
+    const sheet = sheetFor(message);
+    if (sheet === null) continue;
+    const scope = resolveExtractionScope(message, sheet);
     const isSelfReported = scope.identity;
 
     // 注册表驱动：统一应用所有"无字段间联动"的标量/数组提取器（见 FIELD_EXTRACTORS）。

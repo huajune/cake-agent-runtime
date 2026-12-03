@@ -29,6 +29,21 @@ describe('evaluateInviteCityGate', () => {
     });
   });
 
+  it('本人报名门店能提供城市出处，同行人的门店不能', () => {
+    const ctx = createToolContext();
+    ctx.ledger.recordConfirmedBooking({ jobId: 100, storeCity: '杭州', ownedByCandidate: true });
+    ctx.ledger.recordConfirmedBooking({ jobId: 200, storeCity: '上海', ownedByCandidate: false });
+    const inputs = collectCityGateContextInputs(ctx);
+    expect(inputs.bookingStoreCities).toEqual(['杭州']);
+    expect(
+      evaluateGate({ ...inputs, requestedCity: '杭州', sessionCity: null, userTexts: [] }),
+    ).toEqual({ decision: 'allow', matchedBy: 'booking_store' });
+    expect(
+      evaluateGate({ ...inputs, requestedCity: '上海', sessionCity: null, userTexts: [] }).decision,
+    ).toBe('reject');
+    expect(ctx.ledger.geo.cityAttestation).toBeUndefined();
+  });
+
   it('allows when requested city matches session fact (normalized)', () => {
     const verdict = evaluateGate({
       requestedCity: '上海市',

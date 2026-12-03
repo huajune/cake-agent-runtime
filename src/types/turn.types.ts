@@ -1,9 +1,13 @@
 import type { JobListQueryRecord } from '@memory/short-term/short-term.types';
 import type { StoredScheduleConstraint } from '@resolution/schedule/types';
 import type { TurnHints } from '@resolution/turn-hints/turn-hint.types';
-import type { BrandResolution } from '@resolution/brand/brand-resolution.types';
+import type { BrandResolution, SessionBrandRef } from '@resolution/brand/brand-resolution.types';
 import type { CandidateCollectedField, CandidateFieldKey } from '@resolution/candidate/types';
-import type { FinalizedVisualFactSheet } from '@resolution/signal/visual';
+import type {
+  FinalizedVisualFactSheet,
+  VisualFactEntry,
+  VisualSheetIndex,
+} from '@resolution/signal/visual';
 import type { LaborFormIntentDecision } from '@resolution/labor-form';
 import type { RecommendedJobSummary } from '@resolution/job/types';
 import type { PostBookingGroupInviteOutcome } from '@tools/invite/post-booking-group-invite';
@@ -64,7 +68,12 @@ export interface GeocodeLocationAnchor {
 }
 
 export interface TurnVisualSnapshot {
-  readonly factSheets: ReadonlyArray<{ messageId: string; sheet: FinalizedVisualFactSheet }>;
+  /** 所有可见消息的当前视觉事实，同 ID 重写覆盖。 */
+  readonly byMessageId: ReadonlyMap<string, VisualFactEntry>;
+  /** 当前回合发生过写入的消息，仅供轮末和 Repair 取增量。 */
+  readonly factSheets: readonly VisualFactEntry[];
+  readonly sheetsByContent: VisualSheetIndex;
+  readonly allSheets: readonly FinalizedVisualFactSheet[];
   readonly brandResolutions: ReadonlyArray<{
     messageId: string;
     resolutions: BrandResolution[];
@@ -95,7 +104,39 @@ export interface VerifiedCollectionAnswer {
   readonly quote: string;
 }
 
+export interface ToolBookingWorkOrderRef {
+  workOrderId: number;
+  jobId: number | null;
+  /**
+   * active_booking：蛋糕自建（AI 建单或指针路径）；out_of_band：供应商后台建单（signupSource=SUPPLIER）
+   * 或旧带外查询路径。仅可信指针允许省略 ownedByCandidate。
+   */
+  source: 'active_booking' | 'out_of_band';
+  /** 海绵 signupSource；快照路径必有，指针路径为 undefined。 */
+  signupSource?: 'AI' | 'SUPPLIER' | null;
+  /**
+   * 本人校验：海绵登记姓名与会话/档案姓名一致。true 视同自有工单（取消/改约放行、排提醒）；
+   * false 只渲染；undefined 表示该引用来自指针路径（归属由 active_booking 保证）。
+   */
+  ownedByCandidate?: boolean;
+  brandName?: string | null;
+  jobName?: string | null;
+  /** 海绵 `yyyy-MM-dd HH:mm`；等通知单为 null。 */
+  interviewTime?: string | null;
+  signUpTime?: string | null;
+  /**
+   * 门店所在城市（岗位详情 storeInfo.storeCityName）；只在本轮加载了预约地址详情时有值。
+   * 城市出处门（invite/geocode）据此把在途预约门店城市当作候选人所在城市的一档证据。
+   */
+  storeCity?: string | null;
+}
+
+/** 报名已成功但海绵暂未返回工单号时，仍可为本人确认该岗位。 */
+type BookingConfirmationInput = Partial<ToolBookingWorkOrderRef> &
+  Required<Pick<ToolBookingWorkOrderRef, 'jobId' | 'ownedByCandidate'>>;
+
 export interface TurnJobsSnapshot {
+  readonly confirmedBookings: readonly Readonly<BookingConfirmationInput>[];
   readonly fetchedJobs: readonly TurnFetchedJob[];
   /** prep 时刻的当前焦点岗位；供本轮工具与轮末抽取共享同一上下文快照。 */
   readonly currentFocusJob: RecommendedJobSummary | null;
@@ -112,24 +153,24 @@ export interface TurnJobsSnapshot {
   /** precheck 在本轮读取或验证过的表单答案；只供后续工具引用。 */
   readonly collectionAnswers?: readonly VerifiedCollectionAnswer[];
   /** undefined 表示本轮尚未尝试预约；false 仅表示预约工具明确失败。 */
-  bookingSucceeded: boolean | undefined;
+  readonly bookingSucceeded: boolean | undefined;
   /** 本轮已确认报名成功的具体岗位，供后续定位等工具使用；不因另一次报名失败而清空。 */
-  confirmedBookingJobIds?: number[];
+  readonly confirmedBookingJobIds: readonly number[];
   /**
    * 报名成功后由运行时执行的拉群结果（PRD R3）。booking 工具写入；`invite_to_group`
    * 同轮据此短路，不重复邀请。undefined 表示本轮没有走过报名后拉群。
    */
-  postBookingGroupInvite?: PostBookingGroupInviteOutcome;
+  readonly postBookingGroupInvite?: PostBookingGroupInviteOutcome;
   /** 本轮 precheck 已收到提交前复述确认的岗位；booking 只消费这一回合凭据。 */
-  collectionReadyJobId?: number;
-  jobListExecuted: boolean;
+  readonly collectionReadyJobId?: number;
+  readonly jobListExecuted: boolean;
   /**
    * 本轮工具核验到的候选人在约工单号：改约工具核验的工单，或 precheck 岗位详情查不到时
    * 命中的在途预约（booked_job_unverifiable）。request_handoff(modify_appointment) 优先用它。
    */
-  resolvedWorkOrderId?: number;
+  readonly resolvedWorkOrderId?: number;
   /** 与 resolvedWorkOrderId 成对：该工单所属岗位（precheck 命中时写入；改约工具换工单时清空）。 */
-  resolvedJobId?: number;
+  readonly resolvedJobId?: number;
 }
 
 export interface TurnFactsSnapshot {
@@ -140,6 +181,7 @@ export interface TurnFactsSnapshot {
 }
 
 export interface TurnLedgerSnapshot {
+  readonly currentCandidateBrand: SessionBrandRef | null;
   /** 标准品牌名经 normalizeBrandNameForComparison 归一的提及集合；null 表示来源不完整。 */
   readonly mentionedBrands: ReadonlySet<string> | null;
   readonly visual: TurnVisualSnapshot;
@@ -157,7 +199,10 @@ export interface TurnLedger extends TurnLedgerSnapshot {
   lookupBrandName(brandId: number): string | undefined;
   /** 只接收本会话新召回的真实业务文本；工具参数、教学及错误回显不得登记。 */
   recordMentionedBrands(texts: readonly string[]): void;
-  recordVisualFacts(sheet: FinalizedVisualFactSheet, meta: { messageId: string }): void;
+  recordVisualFacts(
+    sheet: FinalizedVisualFactSheet,
+    meta: { messageId: string; content?: string },
+  ): void;
   recordImageBrands(resolutions: BrandResolution[], meta: { messageId: string }): void;
   /**
    * 一次地理解析事件的唯一登记入口：内部完成 anchor 追加 + city 非空时的 attestation 写入。
@@ -172,6 +217,12 @@ export interface TurnLedger extends TurnLedgerSnapshot {
   recordGeocodeAnchor(anchor: GeocodeResolvedAnchor): void;
   /** @internal 同上。写入按 CityAttestation 注释的证据强度优先级裁决。 */
   recordCityAttestation(attestation: CityAttestation): void;
+  recordConfirmedBooking(booking: BookingConfirmationInput): void;
+  recordBookingAttempt(succeeded: boolean): void;
+  recordPostBookingGroupInvite(outcome: PostBookingGroupInviteOutcome): void;
+  markCollectionReady(jobId: number | undefined): void;
+  markJobListExecuted(): void;
+  recordResolvedWorkOrder(input: { workOrderId: number; jobId?: number }): void;
   recordFetchedJobs(jobs: TurnFetchedJob[]): void;
   recordJobListQuery(query: NonNullable<TurnJobsSnapshot['lastQuery']>): void;
   recordScheduleConstraint(constraint: StoredScheduleConstraint): void;

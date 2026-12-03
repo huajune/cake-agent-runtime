@@ -1,3 +1,9 @@
+import {
+  resolveEffectiveActiveBookingJobIds,
+  resolveEffectiveBookingWorkOrders,
+  resolveEffectiveFocusJob,
+} from '@tools/shared/turn-job-context';
+import { buildToolContext } from '@agent/generator/preparation/tool-context.builder';
 import { resolveBrands } from '@resolution/brand/brand-matcher';
 import type { BrandItem } from '@sponge/sponge.types';
 import type { RecommendedJobSummary } from '@resolution/job/types';
@@ -6,6 +12,118 @@ import { createToolContext, mergeToolContext } from '../../../helpers/tool-conte
 import { createTurnLedger } from '@agent/generator/preparation/turn-ledger';
 import { splitToolVerifiedScheduleClaim } from '@resolution/turn-hints/producers/rule-track';
 import { testTurnHint, testTurnHints } from '../../../helpers/turn-hints.fixture';
+
+it('工具的动态预约视图和岗位 ID 出处同步变化', () => {
+  const seed = createToolContext();
+  const ctx = buildToolContext({ ...seed, turnStartRecalledJobIds: [] } as never, seed.ledger);
+  seed.ledger.recordConfirmedBooking({ jobId: 20, workOrderId: 33, ownedByCandidate: true });
+  seed.ledger.recordConfirmedBooking({ jobId: 30, workOrderId: 44, ownedByCandidate: false });
+  expect(ctx.archive.activeBookingJobIds).toEqual(seed.archive.activeBookingJobIds);
+  expect(resolveEffectiveActiveBookingJobIds(ctx)).toEqual([20]);
+  expect(ctx.archive.recalledJobIds).toEqual([20]);
+  expect(ctx.archive.isRecalledJobId?.(20)).toBe(true);
+  expect(ctx.archive.isRecalledJobId?.(30)).toBe(false);
+  expect(ctx.archive.bookingWorkOrders).toEqual(seed.archive.bookingWorkOrders);
+  expect(resolveEffectiveBookingWorkOrders(ctx)).toEqual([
+    expect.objectContaining({ jobId: 20, workOrderId: 33 }),
+  ]);
+});
+
+it('开轮工单明确属于他人时，同号回执不能恢复本人岗位或可操作工单', () => {
+  const ctx = createToolContext({ archive: { bookingWorkOrders: [
+    { workOrderId: 33, jobId: 20, source: 'out_of_band', ownedByCandidate: false },
+  ] } });
+  ctx.ledger.recordConfirmedBooking({ jobId: 20, workOrderId: 33, ownedByCandidate: true });
+  expect(resolveEffectiveActiveBookingJobIds(ctx)).toEqual([]);
+  expect(resolveEffectiveBookingWorkOrders(ctx)).toEqual(ctx.archive.bookingWorkOrders);
+});
+
+it('预检改变工具生效焦点，开轮快照仍可追溯', () => {
+  const first = { jobId: 1 } as RecommendedJobSummary;
+  const next = { jobId: 2 } as RecommendedJobSummary;
+  const seed = createToolContext({ archive: { currentFocusJob: first } });
+  const ctx = buildToolContext({ ...seed, turnStartRecalledJobIds: [] } as never, seed.ledger);
+  expect(resolveEffectiveFocusJob(ctx)).toBe(first);
+  seed.ledger.recordAttestedFocusJob(next);
+  expect(resolveEffectiveFocusJob(ctx)).toEqual(next);
+  expect(ctx.archive.currentFocusJob).toBe(first);
+});
+
+it('本人预约按真实工单补全，代报不成为本人城市或预约，导出后独立', () => {
+  const ledger = createTurnLedger();
+  ledger.recordConfirmedBooking({ jobId: 1, storeCity: '杭州', ownedByCandidate: true });
+  ledger.recordConfirmedBooking({
+    jobId: 1,
+    workOrderId: 10,
+    brandName: '品牌',
+    ownedByCandidate: true,
+  });
+  ledger.recordConfirmedBooking({
+    jobId: 2,
+    workOrderId: 20,
+    storeCity: '上海',
+    ownedByCandidate: false,
+  });
+  const snapshot = ledger.drain();
+  expect(snapshot.jobs.confirmedBookings).toHaveLength(2);
+  expect(snapshot.jobs.confirmedBookings).toContainEqual(
+    expect.objectContaining({ jobId: 1, workOrderId: 10, storeCity: '杭州', brandName: '品牌' }),
+  );
+  expect(ledger.jobs.confirmedBookingJobIds).toEqual([1]);
+  expect(ledger.geo.cityAttestation).toBeUndefined();
+  ledger.recordConfirmedBooking({
+    jobId: 1,
+    workOrderId: 10,
+    storeCity: '苏州',
+    ownedByCandidate: true,
+  });
+  expect(snapshot.jobs.confirmedBookings.find((entry) => entry.ownedByCandidate)?.storeCity).toBe(
+    '杭州',
+  );
+});
+
+it('同岗位的不同外部工单分别保留，无单号的回执不能任意指向其中一张', () => {
+  const ledger = createTurnLedger();
+  ledger.recordConfirmedBooking({ jobId: 1, workOrderId: 10, ownedByCandidate: true });
+  ledger.recordConfirmedBooking({ jobId: 1, workOrderId: 11, ownedByCandidate: true });
+  ledger.recordConfirmedBooking({ jobId: 1, ownedByCandidate: true, storeCity: '杭州' });
+  expect(ledger.jobs.confirmedBookings).toMatchObject([
+    { storeCity: '杭州', workOrderId: undefined },
+    { workOrderId: 11 },
+    { workOrderId: 10 },
+  ]);
+  expect(ledger.jobs.confirmedBookingJobIds).toEqual([1]);
+});
+
+it('同岗位同行人的无号结果不能补入本人工单，冲突的真实工单号不能复用他人城市', () => {
+  const ledger = createTurnLedger();
+  ledger.recordConfirmedBooking({ jobId: 1, ownedByCandidate: false, storeCity: '杭州' });
+  ledger.recordConfirmedBooking({ jobId: 1, workOrderId: 10, ownedByCandidate: true });
+  expect(ledger.jobs.confirmedBookings[0].storeCity).toBeUndefined();
+  ledger.recordConfirmedBooking({ jobId: 1, workOrderId: 10, ownedByCandidate: false });
+  ledger.recordConfirmedBooking({ jobId: 1, workOrderId: 10, ownedByCandidate: true });
+  expect(ledger.jobs.confirmedBookingJobIds).toEqual([]);
+  expect(ledger.jobs.confirmedBookings.filter((entry) => entry.workOrderId === 10)).toHaveLength(1);
+});
+
+it('同一条图片改写后只保留最新的品牌信号，已导出快照保持原品牌', () => {
+  const catalog = [
+    { name: '星巴克', aliases: [] },
+    { name: '麦当劳', aliases: [] },
+  ];
+  const ledger = createTurnLedger();
+  ledger.recordImageBrands(resolveBrands('星巴克', 'image_description', catalog), {
+    messageId: 'image',
+  });
+  const first = ledger.drain();
+  ledger.recordImageBrands(resolveBrands('麦当劳', 'image_description', catalog), {
+    messageId: 'image',
+  });
+  expect(ledger.currentCandidateBrand?.canonicalName).toBe('麦当劳');
+  expect(ledger.visual.brandResolutions).toHaveLength(1);
+  expect(first.currentCandidateBrand?.canonicalName).toBe('星巴克');
+  expect(first.visual.brandResolutions[0].resolutions[0].canonicalName).toBe('星巴克');
+});
 
 describe('createTurnLedger — geo 双记录（议题 4）', () => {
   const locationShare = {
@@ -198,6 +316,38 @@ describe('mentioned brands accumulated by the ledger', () => {
     expect(ledger.mentionedBrands).toEqual(new Set(['肯德基']));
   });
 
+  it('以消息 ID 保留同正文的不同图片，重写同 ID 只更新一个增量', () => {
+    const content = '[图片消息] 招聘海报';
+    const first = finalizeVisualFactSheet(
+      { kind: 'job_posting', fields: [{ key: 'brand', value: '麦当劳' }] },
+      content,
+    );
+    const other = finalizeVisualFactSheet(
+      { kind: 'job_posting', fields: [{ key: 'brand', value: '星巴克' }] },
+      content,
+    );
+    const ledger = createTurnLedger({
+      initialVisualFacts: [
+        { messageId: 'first', content, sheet: first },
+        { messageId: 'other', content, sheet: other },
+      ],
+    });
+    expect(ledger.visual.factSheets).toEqual([]);
+    expect(ledger.visual.allSheets).toEqual([first, other]);
+    expect(ledger.visual.sheetsByContent.get(content)).toBeNull();
+    const snapshot = ledger.drain();
+    const updated = { ...other, rawDescription: '[图片消息] 星巴克岗位' };
+    ledger.recordVisualFacts(updated, { messageId: 'other', content: updated.rawDescription });
+    ledger.recordVisualFacts(updated, { messageId: 'other', content: updated.rawDescription });
+    expect(ledger.visual.allSheets).toEqual([first, updated]);
+    expect(ledger.visual.sheetsByContent.get(content)).toEqual(first);
+    expect(ledger.visual.byMessageId.get('other')?.sheet).toEqual(updated);
+    expect(ledger.visual.factSheets.map((entry) => entry.messageId)).toEqual(['other']);
+    expect(snapshot.visual.byMessageId.get('other')?.sheet).toEqual(other);
+    expect(snapshot.visual.sheetsByContent.get(content)).toBeNull();
+    expect(snapshot.visual.factSheets).toEqual([]);
+  });
+
   it('records current visual facts from either image or resume producers', () => {
     const ledger = createTurnLedger({ mentionedBrands: [], brandCatalog: catalog });
     ledger.recordVisualFacts(
@@ -210,13 +360,16 @@ describe('mentioned brands accumulated by the ledger', () => {
   it('登记岗位标题的品牌，发布方名称不能为查岗品牌提供出处', () => {
     const ledger = createTurnLedger({ mentionedBrands: [], brandCatalog: catalog });
     ledger.recordVisualFacts(
-      finalizeVisualFactSheet({
-        kind: 'job_posting',
-        fields: [
-          { key: 'job_title', value: '肯德基兼职' },
-          { key: 'publisher', value: '麦当劳' },
-        ],
-      }, '发布方麦当劳，招聘标题为肯德基兼职'),
+      finalizeVisualFactSheet(
+        {
+          kind: 'job_posting',
+          fields: [
+            { key: 'job_title', value: '肯德基兼职' },
+            { key: 'publisher', value: '麦当劳' },
+          ],
+        },
+        '发布方麦当劳，招聘标题为肯德基兼职',
+      ),
       { messageId: 'posting-1' },
     );
     expect(ledger.mentionedBrands).toEqual(new Set(['肯德基']));
@@ -240,7 +393,10 @@ describe('mentioned brands accumulated by the ledger', () => {
   it('兼容没有岗位标题槽的旧招聘图，只使用带岗位名称标签的原文', () => {
     const ledger = createTurnLedger({ mentionedBrands: [], brandCatalog: catalog });
     ledger.recordVisualFacts(
-      finalizeVisualFactSheet({ kind: 'job_posting', fields: [] }, '发布方：麦当劳；岗位名称：肯德基兼职'),
+      finalizeVisualFactSheet(
+        { kind: 'job_posting', fields: [] },
+        '发布方：麦当劳；岗位名称：肯德基兼职',
+      ),
       { messageId: 'legacy-posting' },
     );
     expect(ledger.mentionedBrands).toEqual(new Set(['肯德基']));

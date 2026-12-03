@@ -93,7 +93,7 @@ export class CandidateProgressService {
     return result;
   }
 
-  /** 守卫仍读快照镜像 + 全量指针；任一路未知且无正证据时保持未知。 */
+  /** 守卫读取快照镜像与候选人指针，交由同一归属规则合并。 */
   async readGuardBookings(
     corpId: string,
     userId: string,
@@ -102,15 +102,7 @@ export class CandidateProgressService {
       this.snapshot.peekForCandidate(corpId, userId).catch(() => null),
       this.longTerm.tryGetActiveBookings(corpId, userId, { bypassCache: true }),
     ]);
-    const snapshot = record?.entries
-      .filter((entry) => entry.ownedByCandidate !== false)
-      .map((entry) => ({
-        work_order_id: entry.workOrderId,
-        linked_at: new Date(record.fetchedAt).toISOString(),
-        job_id: entry.jobId,
-        interview_time: entry.interviewTime ? `${entry.interviewTime}:00` : null,
-      }));
-    return mergeLegacyGuardBookings(snapshot, pointers ?? undefined);
+    return mergeLegacyGuardBookings(record, pointers);
   }
 
   /** 复聊事实视图；新鲜模式跨账号查本人手机号，缓存模式沿用既有 5 分钟快照。 */

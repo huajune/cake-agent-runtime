@@ -1,13 +1,16 @@
-import { readEpisodeWindow } from '../../../helpers/episode-window.fixture';
+import { createTurnLedger } from '@agent/generator/preparation/turn-ledger';
 import type { TurnSourceSnapshot } from '@agent/generator/preparation/turn-data-loader.service';
 import type { BrandItem } from '@sponge/sponge.types';
 import type { CorpusBlock } from '@shared-types/corpus.types';
 import type { RecommendedJobSummary } from '@resolution/job/types';
 import { bookingBrandMismatch } from '@tools/booking/booking-guards.util';
+import { resolveBrands } from '@resolution/brand/brand-matcher';
 import { finalizeVisualFactSheet } from '@resolution/signal/visual';
 import { cityFixture, sessionFactsOf } from '../../../helpers/session-facts.fixture';
+import { readEpisodeWindow } from '../../../helpers/episode-window.fixture';
 import { testTurnHint, testTurnHints } from '../../../helpers/turn-hints.fixture';
 import { CallerKind } from '@/enums/agent.enum';
+import { MessageType } from '@enums/message-callback.enum';
 import { StorageMessageSource, StorageMessageType } from '@enums/storage-message.enum';
 import {
   HUMAN_AGENT_MESSAGE_MARKER,
@@ -49,7 +52,7 @@ function buildResolverInput(paramsOverride: Record<string, unknown> = {}) {
         stage_goals: { stages: [{ stage: 'trust_building' }] },
         red_lines: { thresholds: [] },
       },
-      visualSheetsByContent: undefined,
+      visualFacts: undefined,
       turnBrandContext: {
         state: { currentBrand: null, excludedBrands: [] },
         nicknameBrands: [],
@@ -69,26 +72,59 @@ function buildResolverInput(paramsOverride: Record<string, unknown> = {}) {
 describe('resolveTurnContext', () => {
   it.each([
     ['我要报奥乐齐', '奥乐齐'],
+    ['麦当劳还有吗？我想报这个', '麦当劳'],
     ['不要KFC，要奥乐齐', '奥乐齐'],
     ['我不做奥乐齐', undefined],
     ['不干奥乐齐', undefined],
     ['不报奥乐齐', undefined],
     ['我不是学生，要奥乐齐', '奥乐齐'],
-    ['姓名：王丽，另外肯德基薪资多少？', undefined],
+    ['姓名：王丽，另外肯德基薪资多少？', '肯德基'],
     ['奥乐齐和肯德基都想看看', undefined],
     ['[引用 小陈：奥乐齐] 帮我登记', undefined],
     ['换成肯德基', '肯德基'],
     ['我以前在肯德基工作过', undefined],
+    ['[图片消息] 简历：任职单位肯德基', undefined],
   ])('只投影候选人本轮唯一的意向品牌 %s', (text, expected) => {
     const input = buildResolverInput();
     (input.sources as TurnSourceSnapshot).brandCatalog = [
+      { name: '麦当劳', aliases: [] },
       { name: '奥乐齐', aliases: [] },
       { name: '肯德基', aliases: ['KFC'] },
     ];
     input.normalizedInput.currentTurnTexts = [text!];
-    expect(resolveTurnContext(input).toolModel.turnInput.currentCandidateBrand).toEqual(
-      expected ? { canonicalName: expected, brandId: null } : undefined,
+    expect(createTurnLedger(resolveTurnContext(input).ledgerSeed).currentCandidateBrand).toEqual(
+      expected ? { canonicalName: expected, brandId: null } : null,
     );
+  });
+  it.each([
+    ['麦当劳还有吗？我想报这个', '星巴克', '麦当劳'],
+    ['麦当劳还有吗？我想报这个', '小龙', '麦当劳'],
+    ['小龙', '星巴克', null],
+    ['小龙和麦当劳还有吗？', '星巴克', null],
+    ['不要星巴克', '星巴克', null],
+    ['以前在麦当劳工作过', '星巴克', '星巴克'],
+    ['你好', '小龙', null],
+  ])('用户说「%s」，另发「%s」的图，报名守卫采用 %s', (text, image, expected) => {
+    const input = buildResolverInput();
+    const catalog = [
+      { name: '麦当劳', aliases: [] },
+      { name: '星巴克', aliases: [] },
+      { name: '小龙坎', aliases: ['小龙'] },
+      { name: '小龙翻大江', aliases: ['小龙'] },
+    ];
+    (input.sources as TurnSourceSnapshot).brandCatalog = catalog;
+    input.normalizedInput.currentTurnTexts = [text!];
+    const ledger = createTurnLedger(resolveTurnContext(input).ledgerSeed);
+    ledger.recordImageBrands(resolveBrands(image, 'image_description', catalog), {
+      messageId: 'posting',
+    });
+    expect(ledger.currentCandidateBrand?.canonicalName ?? null).toBe(expected);
+    for (const target of ['麦当劳', '星巴克']) {
+      const job = { basicInfo: { jobId: 1, brandName: target } };
+      expect(Boolean(bookingBrandMismatch(job, ledger.currentCandidateBrand))).toBe(
+        expected !== null && target !== expected,
+      );
+    }
   });
   it.each([
     ['得闲饮茶佛山', undefined],
@@ -102,8 +138,48 @@ describe('resolveTurnContext', () => {
       { id: 22, name: '肯德基', aliases: [] },
     ];
     input.normalizedInput.currentTurnTexts = [String(text)];
-    const brand = resolveTurnContext(input).toolModel.turnInput.currentCandidateBrand;
-    expect(typeof brand === 'object' ? brand.brandId : undefined).toBe(expected);
+    const brand = createTurnLedger(resolveTurnContext(input).ledgerSeed).currentCandidateBrand;
+    expect(brand?.brandId).toBe(expected);
+  });
+  it.each([
+    [[], null],
+    [['尚未识别的图'], null],
+    [['表情'], null],
+    [['本轮图'], '星巴克'],
+  ] as const)('开轮只从本批次真实图片 ID %j 取岗位品牌', (imageMessageIds, expected) => {
+    const input = buildResolverInput({
+      imageMessageIds,
+      visualMessageTypes: { 表情: MessageType.EMOTION },
+    });
+    const catalog = [
+      { name: '星巴克', aliases: [] },
+      { name: '麦当劳', aliases: [] },
+    ];
+    const sources = input.sources as TurnSourceSnapshot;
+    sources.brandCatalog = catalog;
+    const content = '[图片消息] 招聘页面';
+    sources.visualFacts = [
+      { messageId: '本轮图', name: '星巴克' },
+      { messageId: '旧图', name: '麦当劳' },
+      { messageId: '表情', name: '麦当劳' },
+    ].map(({ messageId, name }) => ({
+      messageId,
+      content,
+      sheet: finalizeVisualFactSheet(
+        { kind: 'job_posting', fields: [{ key: 'brand', value: name }] },
+        content,
+      ),
+    }));
+    input.normalizedInput.currentTurnTexts = [content];
+    const ledger = createTurnLedger(resolveTurnContext(input).ledgerSeed);
+    expect(ledger.currentCandidateBrand?.canonicalName ?? null).toBe(expected);
+    if (expected) {
+      ledger.recordImageBrands(resolveBrands('麦当劳', 'image_description', catalog), {
+        messageId: '本轮图',
+      });
+      expect(ledger.currentCandidateBrand?.canonicalName).toBe('麦当劳');
+      expect(ledger.visual.brandResolutions).toHaveLength(1);
+    }
   });
   it('exposes archived intent only after a candidate has received a reply in this episode', () => {
     const input = buildResolverInput();
@@ -145,7 +221,7 @@ describe('resolveTurnContext', () => {
     ['我是得闲饮茶佛山', 82, '其他品牌', false],
     ['我就想应聘得闲饮茶', 82, '得闲饮茶', true],
     ['我就想应聘得闲饮茶', 21, '更新后的展示名', false],
-    ['姓名：王丽，得闲饮茶还招人吗？', 82, '其他品牌', false],
+    ['姓名：王丽，得闲饮茶还招人吗？', 82, '其他品牌', true],
   ] as const)(
     '报名品牌从候选人原话经 resolver 到预检守卫：%s / %s',
     (text, jobBrandId, jobBrandName, blocked) => {
@@ -154,7 +230,7 @@ describe('resolveTurnContext', () => {
         { id: 21, name: '得闲饮茶', aliases: [] },
       ];
       input.normalizedInput.currentTurnTexts = [text];
-      const selected = resolveTurnContext(input).toolModel.turnInput.currentCandidateBrand;
+      const selected = createTurnLedger(resolveTurnContext(input).ledgerSeed).currentCandidateBrand;
       const job = { basicInfo: { jobId: 1, brandId: jobBrandId, brandName: jobBrandName } };
       expect(Boolean(bookingBrandMismatch(job, selected))).toBe(blocked);
     },
@@ -384,7 +460,7 @@ describe('resolveTurnContext', () => {
           },
           red_lines: { thresholds: [] },
         },
-        visualSheetsByContent: undefined,
+        visualFacts: undefined,
         turnBrandContext: {
           state: { currentBrand: null, excludedBrands: [] },
           nicknameBrands: [],
@@ -580,7 +656,7 @@ function sources(): TurnSourceSnapshot {
     },
     booking: { state: 'none' },
     warnings: [],
-    visualSheetsByContent: new Map(),
+    visualFacts: [],
   } as unknown as TurnSourceSnapshot;
 }
 
@@ -748,15 +824,16 @@ describe('mentioned brands at turn start', () => {
 
   it('includes valid visual fields even when the description omitted the brand', () => {
     const snapshot = sources();
-    snapshot.visualSheetsByContent = new Map([
-      [
-        '截图',
-        finalizeVisualFactSheet(
+    snapshot.visualFacts = [
+      {
+        messageId: 'image',
+        content: '截图',
+        sheet: finalizeVisualFactSheet(
           { kind: 'job_posting', fields: [{ key: 'brand', value: 'KFC' }] },
           '招聘岗位',
         ),
-      ],
-    ]);
+      },
+    ];
     expect(collect(snapshot)).toEqual(new Set(['肯德基']));
   });
 

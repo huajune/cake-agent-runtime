@@ -13,6 +13,8 @@ export type {
   VisualFactSheet,
   FinalizedVisualFactField,
   FinalizedVisualFactSheet,
+  VisualFactEntry,
+  VisualSheetIndex,
 } from './visual-fact.types';
 export {
   finalizeVisualFactSheet,

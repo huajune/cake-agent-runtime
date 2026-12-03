@@ -1,3 +1,5 @@
+import { buildSaveImageDescriptionTool } from '@tools/save-image-description.tool';
+import { resolveBrands } from '@resolution/brand/brand-matcher';
 import { wrapToolsWithTiming } from '@agent/generator/preparation/tool-context.builder';
 import { AgentTracerService } from '@observability/agent-tracer.service';
 import { RequestContextService } from '@observability/context/request-context.service';
@@ -341,8 +343,62 @@ describe('duliday_interview_precheck（collection form 唯一路径）', () => {
     ).toBe(false);
   });
 
+  it.each(['certificate', 'resume', 'job_posting'] as const)(
+    '本轮保存 %s 后预检按图片归属公证电话',
+    async (kind) => {
+      context.turnInput.messages = [
+        { role: 'user', content: [{ type: 'text', text: '[图片 messageId=img-1]' }] },
+      ];
+      const saver = buildSaveImageDescriptionTool({ updateMessageContent: jest.fn() } as never, [
+        'img-1',
+      ])(context);
+      const description = '材料载明联系电话18271421690';
+      const saved = await saver.execute!(
+        { messageId: 'img-1', description, kind, fields: [{ key: 'phone', value: '18271421690' }] },
+        {} as never,
+      );
+      expect(saved).toMatchObject({ success: true });
+      expect(context.ledger.visual.sheetsByContent.get('[图片消息] ' + description)?.kind).toBe(
+        kind,
+      );
+      const result = await execute({
+        jobId: 100,
+        fieldValueProposals: [
+          { labelTitle: '联系电话', value: '18271421690', quote: '联系电话18271421690' },
+        ],
+      });
+      if (kind === 'job_posting') {
+        expect(currentForm?.slots[102]?.value).toBeUndefined();
+        expect(result.rejectedAnswers).toEqual(
+          expect.arrayContaining([expect.objectContaining({ reason: 'source_text_not_found' })]),
+        );
+      } else {
+        expect(currentForm?.slots[102]?.value?.value).toBe('18271421690');
+      }
+    },
+  );
+
   it('候选人本轮要求其他品牌时不写入错误岗位的报名表', async () => {
-    context.turnInput.currentCandidateBrand = '奥乐齐';
+    const catalog = [{ name: '星巴克', aliases: [] }];
+    const tool = buildSaveImageDescriptionTool(
+      { updateMessageContent: jest.fn() } as never,
+      ['image'],
+      undefined,
+      undefined,
+      {
+        resolve: async (text: string) => resolveBrands(text, 'image_description', catalog),
+      } as never,
+    )(context);
+    await tool.execute!(
+      {
+        messageId: 'image',
+        description: '星巴克招人',
+        kind: 'job_posting',
+        fields: [{ key: 'brand', value: '星巴克' }],
+      },
+      {} as never,
+    );
+    expect(context.ledger.currentCandidateBrand?.canonicalName).toBe('星巴克');
     expect((await execute({ jobId: 100 })).errorType).toBe('precheck.failed');
     expect(collectionForms.loadOrCreate).not.toHaveBeenCalled();
     expect(context.ledger.jobs.collectionReadyJobId).toBeUndefined();
@@ -728,6 +784,22 @@ describe('duliday_interview_precheck（collection form 唯一路径）', () => {
 
       expect(result.errorType).toBe(TOOL_ERROR_TYPES.PRECHECK_JOB_NOT_FOUND);
       expect(context.ledger.jobs.invalidatedJobIds).toEqual([100]);
+    });
+
+    it.each([
+      { pointerId: 467501, expected: TOOL_ERROR_TYPES.PRECHECK_JOB_NOT_FOUND },
+      { pointerId: 467502, expected: TOOL_ERROR_TYPES.PRECHECK_BOOKED_JOB_UNVERIFIABLE },
+    ])('岗位查不到时按工单号排除代报指针 $pointerId', async ({ pointerId, expected }) => {
+      context.archive.bookingWorkOrders = [
+        { workOrderId: 467501, jobId: 100, source: 'out_of_band', ownedByCandidate: false },
+      ];
+      longTerm.getActiveBookings.mockResolvedValue([
+        { work_order_id: pointerId, job_id: 100, linked_at: new Date().toISOString() },
+      ]);
+
+      const result = await execute({ jobId: 100 });
+      expect(result.errorType).toBe(expected);
+      expect(result.workOrderId).toBe(pointerId === 467501 ? undefined : pointerId);
     });
 
     it('别的岗位的预约、面试日已过的预约、存量空 job_id 指针都不算 → 原 job_not_found 路径', async () => {
@@ -1446,7 +1518,7 @@ describe('duliday_interview_precheck（collection form 唯一路径）', () => {
     expect(currentForm?.lastRecap?.affirmed).toBe(true);
 
     // 模拟新回合：ledger 是轮内态，但 Redis 表单保留上轮的复述确认。
-    context.ledger.jobs.collectionReadyJobId = undefined;
+    context.ledger.markCollectionReady(undefined);
     context.turnInput.messages = [{ role: 'user', content: '明天10点' }];
     sponge.fetchJobs.mockResolvedValue({ jobs: [JOB_WITH_WINDOWS] });
 
@@ -1996,6 +2068,22 @@ describe('duliday_interview_precheck（collection form 唯一路径）', () => {
       return recapConfirmationInput();
     }
 
+    it.each([
+      { pointerId: 464336, action: 'ready_to_book' },
+      { pointerId: 464337, action: 'already_booked' },
+    ])('同岗位指针 $pointerId 仅在快照未判该工单为他人时命中', async ({ pointerId, action }) => {
+      context.archive.bookingWorkOrders = [
+        { workOrderId: 464336, jobId: 100, source: 'out_of_band', ownedByCandidate: false },
+      ];
+      longTerm.getActiveBookings.mockResolvedValue([recentBooking({ work_order_id: pointerId })]);
+
+      const result = await execute(readyToBookSetup());
+      expect(result.nextAction).toBe(action);
+      expect(result.duplicateBookingGuard?.workOrderId).toBe(
+        action === 'already_booked' ? pointerId : undefined,
+      );
+    });
+
     it('资料已授权但候选人名下 30 分钟内已有同岗位工单 → already_booked，不发 ready_to_book 凭据', async () => {
       longTerm.getActiveBookings.mockResolvedValue([
         recentBooking({ interview_time: '2026-09-14 13:30:00' }),
@@ -2107,13 +2195,15 @@ describe('duliday_interview_precheck（collection form 唯一路径）', () => {
         expect.objectContaining({ botImId: 'bot-A' }),
         { timeoutMs: 3000, allowDefaultToken: false },
       );
-      expect(result.nextAction).toBe('already_booked');
-      expect(result.duplicateBookingGuard).toMatchObject({
-        workOrderId: 888001,
-        matchedBy: 'job',
-        crossAccount: true,
-      });
-      expect(result._replyInstruction).toContain('你之前已经报过这个岗位/品牌');
+      expect(result.nextAction).toBe('handoff');
+      expect(result.duplicateBookingGuard).toMatchObject({ matchedBy: 'job', crossAccount: true });
+      expect(result.duplicateBookingGuard).not.toHaveProperty('workOrderId');
+      expect(result.duplicateBookingGuard).not.toHaveProperty('interviewTime');
+      expect(result._replyInstruction).toContain('核实归属');
+      const calls = [{ toolName: 'duliday_interview_precheck', args: {}, status: 'ok', result }] as never[];
+      expect(detectBookingDoneClaimWithoutSubmission('之前已经帮你约好了，周一直接到店', calls, { activeBookings: [] })?.ruleId).toBe('booking_done_claim_no_work_order');
+      expect(context.ledger.jobs.confirmedBookingJobIds).toEqual([]);
+      expect(context.ledger.jobs.resolvedWorkOrderId).toBeUndefined();
       expect(result._replyInstruction).toContain('reasonCode="duplicate_signup"');
     });
 

@@ -15,11 +15,15 @@ import { StrategyConfigService } from '@biz/strategy/services/strategy-config.se
 import type { StrategyConfigRecord } from '@biz/strategy/entities/strategy-config.entity';
 import { GeocodingService } from '@infra/geocoding/geocoding.service';
 import { normalizeCityName as normalizeCity } from '@resolution/geo';
-import { parseLocationShareCoordinates, parseTimeContextAt } from '@resolution/signal/markers';
+import {
+  parseLocationShareCoordinates,
+  parseTimeContextAt,
+  stripTimeContext,
+} from '@resolution/signal/markers';
 import { produceTurnHints } from '@resolution/turn-hints/producers/rule-track';
 import { projectTurnHints } from '@resolution/turn-hints/reducer';
-import { buildVisualSheetIndex } from '@resolution/signal/self-report';
-import type { FinalizedVisualFactSheet } from '@resolution/signal/visual';
+import { buildVisualSheetIndex, parseStoredVisualFacts } from '@resolution/signal/self-report';
+import type { VisualSheetIndex, VisualFactEntry } from '@resolution/signal/visual';
 import { type ShortTermMessage, unwrapSessionFacts } from '@memory/short-term/short-term.types';
 import type { GeneratorInvokeParams } from '../generator.types';
 import type {
@@ -75,7 +79,7 @@ export interface TurnSourceSnapshot {
   availableGroupCities?: ReadonlySet<string>;
   accountIdentity: { nickname: string | null; gender: string | null };
   strategyConfig: StrategyConfigRecord;
-  visualSheetsByContent: ReadonlyMap<string, FinalizedVisualFactSheet> | undefined;
+  visualFacts: readonly VisualFactEntry[] | undefined;
   turnBrandContext: TurnBrandContext;
   /** 前置解析与品牌提及集合共用；null 表示目录加载失败。 */
   brandCatalog: readonly BrandItem[] | null;
@@ -127,14 +131,36 @@ export class TurnDataLoaderService {
       return promise;
     };
     try {
-      const brandCatalogPromise = observe('brand_catalog', () => this.loadBrandCatalog(warnings));
-      const turnHintsPromise = observe('turn_hints', async () =>
-        this.detectTurnHints(
-          input.currentTurnTexts,
-          (await brandCatalogPromise) ?? [],
-          params.contactName,
-        ),
+      const visualFactsPromise = observe('visual_facts', () =>
+        this.loadVisualFactRows(params.sessionId, warnings),
       );
+      const currentImageIds = new Set(params.imageMessageIds);
+      const brandCatalogPromise = observe('brand_catalog', () => this.loadBrandCatalog(warnings));
+      const turnHintsPromise = observe('turn_hints', async () => {
+        const catalog = (await brandCatalogPromise) ?? [];
+        if (!currentImageIds.size)
+          return this.detectTurnHints(input.currentTurnTexts, catalog, params.contactName);
+        const currentImages = ((await visualFactsPromise) ?? []).filter((row) =>
+          currentImageIds.has(row.messageId),
+        );
+        const existingTexts = new Set(
+          input.currentTurnTexts.map((text) => stripTimeContext(text).trim()),
+        );
+        const texts = [...input.currentTurnTexts];
+        for (const entry of currentImages) {
+          const key = stripTimeContext(entry.content).trim();
+          if (!existingTexts.has(key)) {
+            texts.push(entry.content);
+            existingTexts.add(key);
+          }
+        }
+        return this.detectTurnHints(
+          texts,
+          catalog,
+          params.contactName,
+          buildVisualSheetIndex(currentImages),
+        );
+      });
       const memoryPromise = turnHintsPromise.then((turnHints) =>
         observe(
           'memory',
@@ -198,7 +224,7 @@ export class TurnDataLoaderService {
         observe('strategy', () =>
           this.strategyConfig.getActiveConfig(params.strategySource ?? 'released'),
         ),
-        observe('visual_facts', () => this.loadVisualFactRows(params.sessionId, warnings)),
+        visualFactsPromise,
         observe('geocode', () => this.loadLocationShareAnchor(input.currentUserMessage, warnings)),
         bookingPromise,
         groupsPromise,
@@ -221,11 +247,9 @@ export class TurnDataLoaderService {
           ),
         accountIdentity,
         strategyConfig,
-        visualSheetsByContent:
+        visualFacts:
           visualSheets &&
-          buildVisualSheetIndex(
-            selectWindowVisualFacts(visualSheets, memory.shortTerm.messageWindow ?? [], params),
-          ),
+          selectWindowVisualFacts(visualSheets, memory.shortTerm.messageWindow ?? [], params),
         turnBrandContext,
         brandCatalog,
         geoAnchor: geo,
@@ -315,10 +339,11 @@ export class TurnDataLoaderService {
     currentTurnTexts: string[],
     brandData: BrandItem[],
     contactName?: string,
+    visualSheetsByContent?: VisualSheetIndex,
   ) {
     const texts = currentTurnTexts.map((text) => text.trim()).filter(Boolean);
     if (texts.length === 0) return null;
-    const facts = produceTurnHints(texts, brandData, { contactName });
+    const facts = produceTurnHints(texts, brandData, { contactName, visualSheetsByContent });
     if (facts) this.logger.debug(`前置规则识别命中: ${facts.reasoning}`);
     return facts;
   }
@@ -399,12 +424,9 @@ export class TurnDataLoaderService {
     }
   }
 
-  private async loadVisualFactRows(
-    sessionId: string,
-    warnings: TurnSourceWarning[],
-  ): Promise<Awaited<ReturnType<ChatSessionService['getVisualFacts']>> | undefined> {
+  private async loadVisualFactRows(sessionId: string, warnings: TurnSourceWarning[]) {
     try {
-      return await this.chatSession.getVisualFacts(sessionId);
+      return parseStoredVisualFacts(await this.chatSession.getVisualFacts(sessionId));
     } catch (error) {
       this.recordWarning(warnings, 'visual_facts', '视觉事实索引装配失败，回落文本兜底', error);
       return undefined;
@@ -513,8 +535,8 @@ export function buildGroupInventoryView(
   return { city, industries };
 }
 
-function selectWindowVisualFacts(
-  rows: Awaited<ReturnType<ChatSessionService['getVisualFacts']>>,
+function selectWindowVisualFacts<T extends { messageId: string; timestamp?: string | null }>(
+  rows: readonly T[],
   window: readonly ShortTermMessage[],
   params: Pick<GeneratorInvokeParams, 'imageMessageIds' | 'shortTermEndTimeInclusive'>,
 ) {

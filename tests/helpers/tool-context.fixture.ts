@@ -10,6 +10,10 @@ import type { TurnLedger } from '@shared-types/turn.types';
 import type { BrandItem } from '@sponge/sponge.types';
 
 export interface TurnLedgerOverrides {
+  candidateBrandSignals?: NonNullable<
+    Parameters<typeof createTurnLedger>[0]
+  >['candidateBrandSignals'];
+  initialVisualFacts?: NonNullable<Parameters<typeof createTurnLedger>[0]>['initialVisualFacts'];
   brandCatalog?: readonly BrandItem[];
   mentionedBrands?: TurnLedger['mentionedBrands'];
   recordMentionedBrands?: TurnLedger['recordMentionedBrands'];
@@ -37,6 +41,8 @@ export interface ToolContextOverrides {
 /** 测试专用五组化上下文；默认值只负责消除与用例无关的装配噪声。 */
 export function createToolContext(overrides: ToolContextOverrides = {}): ToolBuildContext {
   const ledger = createTurnLedger({
+    candidateBrandSignals: overrides.ledger?.candidateBrandSignals,
+    initialVisualFacts: overrides.ledger?.initialVisualFacts,
     mentionedBrands: overrides.ledger?.mentionedBrands,
     brandCatalog: overrides.ledger?.brandCatalog,
     turnHints: overrides.ledger?.facts?.turnHints ?? null,
@@ -68,6 +74,10 @@ export function mergeToolContext(
   let ledger = base.ledger;
   if (overrides.ledger) {
     ledger = createTurnLedger({
+      initialVisualFacts: overrides.ledger.initialVisualFacts ?? [
+        ...base.ledger.visual.byMessageId.values(),
+      ],
+      candidateBrandSignals: overrides.ledger.candidateBrandSignals,
       brandCatalog: overrides.ledger.brandCatalog,
       mentionedBrands:
         overrides.ledger.mentionedBrands === undefined
@@ -82,12 +92,11 @@ export function mergeToolContext(
           ? base.ledger.jobs.currentFocusJob
           : overrides.ledger.jobs.currentFocusJob,
     });
-    ledger.jobs.bookingSucceeded = base.ledger.jobs.bookingSucceeded;
-    ledger.jobs.confirmedBookingJobIds = base.ledger.jobs.confirmedBookingJobIds
-      ? [...base.ledger.jobs.confirmedBookingJobIds]
-      : undefined;
-    ledger.jobs.jobListExecuted = base.ledger.jobs.jobListExecuted;
-    ledger.jobs.resolvedWorkOrderId = base.ledger.jobs.resolvedWorkOrderId;
+    applyLedgerOverrides(ledger, {
+      jobs: base.ledger.jobs,
+      visual: base.ledger.visual,
+      geo: base.ledger.geo,
+    });
     applyLedgerOverrides(ledger, overrides.ledger);
   }
   return {
@@ -102,7 +111,7 @@ export function mergeToolContext(
 function applyLedgerOverrides(ledger: TurnLedger, overrides?: TurnLedgerOverrides): void {
   if (!overrides) return;
   for (const entry of overrides.visual?.factSheets ?? []) {
-    ledger.recordVisualFacts(entry.sheet, { messageId: entry.messageId });
+    ledger.recordVisualFacts(entry.sheet, { messageId: entry.messageId, content: entry.content });
   }
   for (const entry of overrides.visual?.brandResolutions ?? []) {
     ledger.recordImageBrands(entry.resolutions, { messageId: entry.messageId });
@@ -116,21 +125,24 @@ function applyLedgerOverrides(ledger: TurnLedger, overrides?: TurnLedgerOverride
     ledger.recordJobListQuery(overrides.jobs.lastQuery);
   }
   for (const jobId of overrides.jobs?.invalidatedJobIds ?? []) ledger.markJobInvalidated(jobId);
-  if (overrides.jobs && 'bookingSucceeded' in overrides.jobs) {
-    ledger.jobs.bookingSucceeded = overrides.jobs.bookingSucceeded;
-  }
-  if (overrides.jobs?.confirmedBookingJobIds) {
-    ledger.jobs.confirmedBookingJobIds = [...overrides.jobs.confirmedBookingJobIds];
-  }
-  if (overrides.jobs?.jobListExecuted !== undefined) {
-    ledger.jobs.jobListExecuted = overrides.jobs.jobListExecuted;
-  }
-  if (overrides.jobs?.resolvedWorkOrderId !== undefined) {
-    ledger.jobs.resolvedWorkOrderId = overrides.jobs.resolvedWorkOrderId;
-  }
-  if (overrides.jobs?.resolvedJobId !== undefined) {
-    ledger.jobs.resolvedJobId = overrides.jobs.resolvedJobId;
-  }
+  if (overrides.jobs?.attestedFocusJob)
+    ledger.recordAttestedFocusJob(overrides.jobs.attestedFocusJob);
+  if (overrides.jobs?.bookingSucceeded !== undefined)
+    ledger.recordBookingAttempt(overrides.jobs.bookingSucceeded);
+  for (const booking of overrides.jobs?.confirmedBookings ?? [])
+    ledger.recordConfirmedBooking(booking);
+  for (const jobId of overrides.jobs?.confirmedBookingJobIds ?? [])
+    ledger.recordConfirmedBooking({ jobId, ownedByCandidate: true });
+  if (overrides.jobs?.jobListExecuted) ledger.markJobListExecuted();
+  if (overrides.jobs?.resolvedWorkOrderId !== undefined)
+    ledger.recordResolvedWorkOrder({
+      workOrderId: overrides.jobs.resolvedWorkOrderId,
+      jobId: overrides.jobs.resolvedJobId,
+    });
+  if (overrides.jobs?.collectionReadyJobId !== undefined)
+    ledger.markCollectionReady(overrides.jobs.collectionReadyJobId);
+  if (overrides.jobs?.postBookingGroupInvite)
+    ledger.recordPostBookingGroupInvite(overrides.jobs.postBookingGroupInvite);
   if (overrides.recordVisualFacts) ledger.recordVisualFacts = overrides.recordVisualFacts;
   if (overrides.recordMentionedBrands)
     ledger.recordMentionedBrands = overrides.recordMentionedBrands;

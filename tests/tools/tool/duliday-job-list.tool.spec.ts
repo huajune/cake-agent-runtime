@@ -951,35 +951,45 @@ describe('buildJobListTool', () => {
     expect(mockSpongeService.fetchJobs).not.toHaveBeenCalled();
   });
 
-  it('按已预约岗位 ID 重查：豁免拉群后的查询闸、带 onlySignableJobs:false、结果标注且不进候选池', async () => {
-    mockSpongeService.fetchJobs.mockResolvedValue({ jobs: [makeJobData()], total: 1 });
-    const recordFetchedJobs = jest.fn();
-    const result = await executeTool(
-      {
-        ...mockContext,
-        invitedGroups: [
-          {
-            groupName: '上海餐饮兼职群',
-            city: '上海',
-            industry: '餐饮',
-            invitedAt: '2026-08-20T09:00:00.000Z',
-          },
-        ],
-        activeBookingJobIds: [528697],
-        isRecalledJobId: (jobId: number) => jobId === 528697,
-        currentUserMessage: '我约的那个岗位工资怎么算的',
-        recordFetchedJobs,
-      },
-      { ...defaultInput, jobIdList: [528697] },
-    );
+  it.each(['archived', 'same_turn'])(
+    '按已预约岗位 ID 重查（%s），保留拉群后查询豁免与候选池隔离',
+    async (source) => {
+      mockSpongeService.fetchJobs.mockResolvedValue({ jobs: [makeJobData()], total: 1 });
+      const recordFetchedJobs = jest.fn();
+      const result = await executeTool(
+        {
+          ...createToolContext({
+            ledger: {
+              jobs: {
+                confirmedBookings:
+                  source === 'same_turn' ? [{ jobId: 528697, ownedByCandidate: true }] : [],
+              },
+            },
+          }),
+          invitedGroups: [
+            {
+              groupName: '上海餐饮兼职群',
+              city: '上海',
+              industry: '餐饮',
+              invitedAt: '2026-08-20T09:00:00.000Z',
+            },
+          ],
+          activeBookingJobIds: source === 'archived' ? [528697] : [],
+          isRecalledJobId: (jobId: number) => jobId === 528697,
+          currentUserMessage: '我约的那个岗位工资怎么算的',
+          recordFetchedJobs,
+        },
+        { ...defaultInput, jobIdList: [528697] },
+      );
 
-    expect(result.errorType).toBeUndefined();
-    expect(mockSpongeService.fetchJobs.mock.calls[0][0]).toEqual(
-      expect.objectContaining({ jobIdList: [528697], onlySignableJobs: false }),
-    );
-    expect(result.bookedJobLookupNote).toContain('不得据此推荐、不得再次报名');
-    expect(recordFetchedJobs).not.toHaveBeenCalled();
-  });
+      expect(result.errorType).toBeUndefined();
+      expect(mockSpongeService.fetchJobs.mock.calls[0][0]).toEqual(
+        expect.objectContaining({ jobIdList: [528697], onlySignableJobs: false }),
+      );
+      expect(result.bookedJobLookupNote).toContain('不得据此推荐、不得再次报名');
+      expect(recordFetchedJobs).not.toHaveBeenCalled();
+    },
+  );
 
   it('jobIdList 混入未预约岗位时不按已预约重查：仍走原闸门与默认 onlySignableJobs', async () => {
     const result = await executeTool(
@@ -1295,7 +1305,9 @@ describe('buildJobListTool', () => {
         archive: { confirmedCity: '苏州' },
         turnInput: {
           currentUserMessage: '上次看的还招吗？',
-          visualSheetsByContent: new Map([['较早的岗位截图', sheet]]),
+        },
+        ledger: {
+          initialVisualFacts: [{ messageId: 'prior-image', content: '较早的岗位截图', sheet }],
         },
       });
       if (source === 'ledger')
@@ -2194,16 +2206,19 @@ describe('buildJobListTool', () => {
         turnInput: {
           corpusBlocks: [evidence('[图片]')],
           currentUserMessage: '[图片]',
-          visualSheetsByContent: new Map([
-            [
-              '[图片]',
-              {
+        },
+        ledger: {
+          initialVisualFacts: [
+            {
+              messageId: 'posting',
+              content: '[图片]',
+              sheet: {
                 kind: 'other',
                 fields: [],
                 rawDescription: '招聘截图：星巴克 门店伙伴 兼职',
               } as never,
-            ],
-          ]),
+            },
+          ],
         },
       });
       const result = await executeTool(context as JobListTestContext, {

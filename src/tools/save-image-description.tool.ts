@@ -147,7 +147,7 @@ export function buildSaveImageDescriptionTool(
         // 视觉事实旁路（镜像品牌域 §10.2）：sheet 挂回合上下文，供同轮工具
         //（invite 城市门等）与 turn-finalizer 消费。
         if (!sheet.degraded) {
-          context.ledger.recordVisualFacts(sheet, { messageId });
+          context.ledger.recordVisualFacts(sheet, { messageId, content });
         }
 
         // 图片品牌解析执行点（§10.2）：描述落库即同步经 resolve() 目录验证，结果挂
@@ -166,10 +166,14 @@ export function buildSaveImageDescriptionTool(
                 brandInputs.map((text) => brandResolution.resolve(text, 'image_description')),
               )
             ).flat();
-            if (resolutions.length > 0) {
-              context.ledger.recordImageBrands(resolutions, { messageId });
-            }
+            context.ledger.recordImageBrands(
+              sheetResume || legacyResume
+                ? resolutions.map((signal) => ({ ...signal, historyContext: true }))
+                : resolutions,
+              { messageId },
+            );
           } catch (error) {
+            context.ledger.recordImageBrands([], { messageId });
             logger.warn(`图片品牌解析失败（按无品牌降级）[${messageId}]: ${toErrorMessage(error)}`);
           }
         }

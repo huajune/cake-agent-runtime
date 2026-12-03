@@ -1,3 +1,4 @@
+import type { CandidateCorpusOptions } from '@resolution/signal/self-report';
 /**
  * 收资核：一轮消息进来 → 表单出去。precheck 的收资部分整体由本模块承担。
  *
@@ -80,7 +81,7 @@ export interface CollectionAuditEvent {
   channel?: string;
 }
 
-export interface CollectionCoreInput {
+export interface CollectionCoreInput extends CandidateCorpusOptions {
   form: BookingCollectionForm;
   contract: readonly ContractFieldDef[];
   candidateTexts: readonly string[];
@@ -154,6 +155,8 @@ export function runCollectionCore(input: CollectionCoreInput): CollectionCoreRes
     const field = fieldById.get(proposal.labelId);
     if (!field) continue;
     const result = applyFieldValueProposal(form, field, proposal, {
+      visualSheetsByContent: input.visualSheetsByContent,
+      visualFactsById: input.visualFactsById,
       candidateTexts: input.candidateTexts,
       messages: input.messages,
     });

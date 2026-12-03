@@ -58,6 +58,56 @@ describe('buildSaveImageDescriptionTool', () => {
     expect(typeof builder).toBe('function');
   });
 
+  it('重新描述同一条图时替换品牌，无品牌和履历图片都不能锁定报名品牌', async () => {
+    const catalog = [{ id: 1, name: '星巴克', aliases: [] }];
+    const resolve = (text: string) =>
+      Promise.resolve(resolveBrands(text, 'image_description', catalog));
+    const context = createToolContext();
+    const tool = buildSaveImageDescriptionTool(
+      mockChatSession as never,
+      imageMessageIds,
+      undefined,
+      undefined,
+      { resolve } as never,
+    )(context);
+    const messageId = imageMessageIds[0];
+    await tool.execute!(
+      {
+        messageId,
+        description: '星巴克岗位图',
+        kind: 'job_posting',
+        fields: [{ key: 'brand', value: '星巴克' }],
+      },
+      {} as never,
+    );
+    expect(context.ledger.currentCandidateBrand?.canonicalName).toBe('星巴克');
+    await tool.execute!(
+      {
+        messageId,
+        description: '发布方名为星巴克，岗位没有标示品牌',
+        kind: 'job_posting',
+        fields: [{ key: 'publisher', value: '星巴克' }],
+      },
+      {} as never,
+    );
+    expect(context.ledger.currentCandidateBrand).toBeNull();
+    expect(context.ledger.visual.brandResolutions).toHaveLength(0);
+    await tool.execute!(
+      {
+        messageId,
+        description: '公司名称：星巴克',
+        kind: 'resume',
+        fields: [{ key: 'other', value: '星巴克' }],
+      },
+      {} as never,
+    );
+    expect(context.ledger.currentCandidateBrand).toBeNull();
+    expect(context.ledger.visual.brandResolutions[0].resolutions[0]).toMatchObject({
+      canonicalName: '星巴克',
+      historyContext: true,
+    });
+  });
+
   it('should build a tool that returns a valid tool object', () => {
     const builder = buildSaveImageDescriptionTool(mockChatSession as never, imageMessageIds);
     const builtTool = builder({} as never);

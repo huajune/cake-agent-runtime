@@ -35,7 +35,7 @@ export function runBookingScheduleAndNameGuards(input: {
   job: JobDetail;
   name: string;
   interviewTime?: string;
-  currentCandidateBrand?: SessionBrandRef | string;
+  currentCandidateBrand?: SessionBrandRef | null;
   requestedPeriod?: InterviewPeriod;
   savedTimeSelection?: string;
 }): ToolErrorReturn | null {
@@ -67,11 +67,10 @@ export function runBookingScheduleAndNameGuards(input: {
 
 export function bookingBrandMismatch(
   job: JobDetail,
-  selected?: SessionBrandRef | string,
+  selected?: SessionBrandRef | null,
 ): string | undefined {
   if (!selected) return undefined;
-  const name = typeof selected === 'string' ? selected : selected.canonicalName;
-  const id = typeof selected === 'string' ? null : selected.brandId;
+  const { canonicalName: name, brandId: id } = selected;
   const target = job.basicInfo?.brandName?.trim();
   const targetId = job.basicInfo?.brandId;
   const mismatch =

@@ -1,3 +1,4 @@
+import { finalizeVisualFactSheet } from '@resolution/signal/visual';
 import { ActionPermitService } from '@biz/action-permit/services/action-permit.service';
 import { ActionExecutorService } from '@biz/action-execution/action-executor.service';
 import { ActionRecoveryRegistry } from '@biz/action-execution/action-recovery.registry';
@@ -85,6 +86,36 @@ describe('runGroupInvitePipeline', () => {
       logger,
       ...overrides,
     });
+
+  it.each(['booking', 'map', 'additional', 'posting'] as const)(
+    '拉群按本人预约与会话内地图出处鉴权 %s',
+    async (source) => {
+      sessionService.getFacts.mockResolvedValue(null);
+      const sheet = finalizeVisualFactSheet(
+        {
+          kind: source === 'map' ? 'map_location' : 'job_posting',
+          fields: [{ key: 'city', value: '杭州' }],
+        },
+        '杭州图片',
+      );
+      const ctx = buildContext({
+        ledger: {
+          initialVisualFacts: ['map', 'posting'].includes(source)
+            ? [{ messageId: 'image', content: '图片', sheet }]
+            : [],
+        },
+      });
+      if (source === 'booking' || source === 'additional')
+        ctx.ledger.recordConfirmedBooking({
+          jobId: 100,
+          storeCity: '杭州',
+          ownedByCandidate: source === 'booking',
+        });
+      const outcome = await run({ context: ctx, city: '杭州' });
+      expect(outcome.kind).toBe(['map', 'booking'].includes(source) ? 'invited' : 'city_rejected');
+      expect(ctx.ledger.geo.cityAttestation).toBeUndefined();
+    },
+  );
 
   describe('重复邀请 gate（第一道）', () => {
     it('本会话已给同城市拉过群：短路 already_invited 并带出群名，不触达任何服务', async () => {

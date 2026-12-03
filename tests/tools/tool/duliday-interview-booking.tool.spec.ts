@@ -1,3 +1,6 @@
+import { collectCityGateContextInputs } from '@tools/invite/invite-city-gate';
+import { resolveEffectiveBookingWorkOrders } from '@tools/shared/turn-job-context';
+import { resolveBrands } from '@resolution/brand/brand-matcher';
 import { spongeActionCompletion } from '@tools/actions/business-action.util';
 import type { ToolActionService } from '@tools/actions/tool-action.service';
 import {
@@ -162,7 +165,7 @@ describe('duliday_interview_booking（form → labelList）', () => {
       },
       turnInput: { messages: [{ role: 'user', content: '确认' }] },
     });
-    context.ledger.jobs.collectionReadyJobId = 100;
+    context.ledger.markCollectionReady(100);
     sponge.fetchJobCollectionContract.mockResolvedValue({ jobId: 100, fields: CONTRACT });
     sponge.fetchJobs.mockResolvedValue({ jobs: [JOB] });
     sponge.fetchSignupWorkOrders.mockReset().mockResolvedValue({ workOrders: [] });
@@ -314,14 +317,14 @@ describe('duliday_interview_booking（form → labelList）', () => {
   });
 
   it('本轮没有 ready_to_book 凭据时，在任何外部请求前拒绝', async () => {
-    context.ledger.jobs.collectionReadyJobId = undefined;
+    context.ledger.markCollectionReady(undefined);
     const result = await execute({ jobId: 100 });
     expect(result.errorType).toBe(TOOL_ERROR_TYPES.BOOKING_REJECTED);
     expect(sponge.fetchJobCollectionContract).not.toHaveBeenCalled();
   });
 
   it('jobId 无召回出处时恢复防伪短路与专用错误码', async () => {
-    context.ledger.jobs.collectionReadyJobId = undefined;
+    context.ledger.markCollectionReady(undefined);
     context.archive.recalledJobIds = [99];
     context.archive.isRecalledJobId = () => false;
 
@@ -519,10 +522,27 @@ describe('duliday_interview_booking（form → labelList）', () => {
   });
 
   it('同轮预检凭据也不能把候选人报名提交到另一个品牌', async () => {
-    context.turnInput.currentCandidateBrand = '奥乐齐';
+    context.ledger.recordImageBrands(
+      resolveBrands('奥乐齐', 'image_description', [{ name: '奥乐齐', aliases: [] }]),
+      { messageId: 'image' },
+    );
     const result = await execute({ jobId: 100 });
     expect(result.errorType).toBe(TOOL_ERROR_TYPES.BOOKING_REJECTED);
     expect(result._replyInstruction).toContain('奥乐齐');
+    expect(sponge.bookInterview).not.toHaveBeenCalled();
+  });
+
+  it('已约岗位优先返回重复回执，即使本轮另提品牌', async () => {
+    context.ledger.recordConfirmedBooking({ jobId: 100, workOrderId: 77, ownedByCandidate: true });
+    context.ledger.recordImageBrands(
+      resolveBrands('奥乐齐', 'image_description', [{ name: '奥乐齐', aliases: [] }]),
+      { messageId: 'image' },
+    );
+    const result = await execute({ jobId: 100 });
+    expect(result).toMatchObject({
+      errorType: TOOL_ERROR_TYPES.BOOKING_ALREADY_BOOKED,
+      existingWorkOrderId: 77,
+    });
     expect(sponge.bookInterview).not.toHaveBeenCalled();
   });
 
@@ -619,6 +639,9 @@ describe('duliday_interview_booking（form → labelList）', () => {
 
   it('追加候选人可独立报名，不受主联系人同岗查重拦截且不覆盖主联系人记忆', async () => {
     currentForm = { ...readyForm(), candidateRef: '18271421691', candidateScope: 'additional' };
+    sponge.fetchJobs.mockResolvedValue({
+      jobs: [{ ...JOB, basicInfo: { ...JOB.basicInfo, cityName: '上海' } }],
+    });
     currentForm.slots[101].value = {
       value: '小李',
       sourceText: '姓名：小李',
@@ -636,7 +659,13 @@ describe('duliday_interview_booking（form → labelList）', () => {
     const result = await execute({ jobId: 100 });
 
     expect(result).toMatchObject({ success: true, candidateScope: 'additional' });
-    expect(context.ledger.jobs.confirmedBookingJobIds ?? []).not.toContain(100);
+    expect(context.ledger.jobs.confirmedBookingJobIds).toEqual([]);
+    expect(context.ledger.jobs.confirmedBookings).toContainEqual(
+      expect.objectContaining({ ownedByCandidate: false, storeCity: '上海' }),
+    );
+    expect(resolveEffectiveBookingWorkOrders(context)).toEqual([]);
+    expect(collectCityGateContextInputs(context).bookingStoreCities).toEqual([]);
+    expect(context.ledger.geo.cityAttestation).toBeUndefined();
     expect(result._replyInstruction).toContain('只有告知成功后才能处理下一位候选人');
     expect(sponge.bookInterview).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -844,6 +873,10 @@ describe('duliday_interview_booking（form → labelList）', () => {
     expect(result.errorType).toBe(TOOL_ERROR_TYPES.BOOKING_ALREADY_BOOKED);
     expect(sponge.bookInterview).not.toHaveBeenCalled();
     expect(result.existingWorkOrderId).toBe(8001);
+    expect(context.ledger.jobs.confirmedBookingJobIds).toEqual([100]);
+    expect(resolveEffectiveBookingWorkOrders(context)).toContainEqual(
+      expect.objectContaining({ workOrderId: 8001, jobId: 100, ownedByCandidate: true }),
+    );
     expect(result._existingInterviewTimeHuman).toBeUndefined();
     // 查重 ≠ 失败：指令必须说"已约上"，并明令禁止系统故障/稍后重提口径
     //（生产 batch …_1789111221226 把它改写成"系统有点问题，稍后再帮你提交"）。
@@ -862,6 +895,7 @@ describe('duliday_interview_booking（form → labelList）', () => {
         source: 'out_of_band',
         signupSource: 'SUPPLIER',
         ownedByCandidate: true,
+        storeCity: '杭州',
         brandName: JOB.basicInfo.brandName,
         interviewTime: '2026-09-14 13:30',
       },
@@ -874,34 +908,103 @@ describe('duliday_interview_booking（form → labelList）', () => {
     expect(result.existingWorkOrderId).toBe(9001);
     expect(result.matchedBy).toBe('brand');
     expect(result.crossAccount).toBe(false);
+    expect(context.ledger.jobs.confirmedBookingJobIds).toEqual([900]);
+    expect(collectCityGateContextInputs(context).bookingStoreCities).toEqual(['杭州']);
+    expect(context.ledger.geo.cityAttestation).toBeUndefined();
     expect(result._replyInstruction).toContain('同品牌');
     expect(sponge.fetchSignupWorkOrders).not.toHaveBeenCalled();
     expect(sponge.bookInterview).not.toHaveBeenCalled();
   });
 
-  it('快照与指针都没命中时再查 onlyCurrentAccount=false：别的账号同岗位在途 → 如实告知并转 duplicate_signup', async () => {
+  it.each([
+    [100, 'job'],
+    [900, 'brand'],
+  ] as const)(
+    '跨账号同手机号命中岗位 %i（%s），只返回待核实的查重回执',
+    async (existingJobId, matchedBy) => {
+      sponge.fetchJobs.mockResolvedValue({
+        jobs: [{ ...JOB, basicInfo: { ...JOB.basicInfo, cityName: '杭州' } }],
+      });
+      sponge.fetchSignupWorkOrders.mockResolvedValue({
+        workOrders: [
+          {
+            workOrderId: 9002,
+            jobId: existingJobId,
+            brandName: JOB.basicInfo.brandName,
+            candidateName: '同行人',
+            currentStatus: '约面成功',
+            signUpTime: new Date().toISOString().replace('T', ' ').slice(0, 19),
+            interviewTime: '2026-09-14 13:30',
+          },
+        ],
+      });
+      const result = await execute({ jobId: 100 });
+      expect(sponge.fetchSignupWorkOrders).toHaveBeenCalledWith(
+        expect.objectContaining({ onlyCurrentAccount: false, phone: expect.any(String) }),
+        expect.objectContaining({ botImId: 'bot-A' }),
+        { timeoutMs: 3000, allowDefaultToken: false },
+      );
+      expect(result).toMatchObject({
+        errorType: TOOL_ERROR_TYPES.BOOKING_ALREADY_BOOKED,
+        existingWorkOrderId: 9002,
+        matchedBy,
+        crossAccount: true,
+      });
+      expect(result._replyInstruction).toContain('核实归属');
+      expect(result._replyInstruction).toContain('reasonCode="duplicate_signup"');
+      expect(result.existingInterviewTime).toBeUndefined();
+      expect(result._existingInterviewTimeHuman).toBeUndefined();
+      expect(context.ledger.jobs.confirmedBookings).toEqual([]);
+      expect(context.ledger.jobs.confirmedBookingJobIds).toEqual([]);
+      expect(resolveEffectiveBookingWorkOrders(context)).toEqual([]);
+      expect(collectCityGateContextInputs(context).bookingStoreCities).toEqual([]);
+      expect(context.ledger.geo.cityAttestation).toBeUndefined();
+      expect(longTerm.setActiveBooking).not.toHaveBeenCalled();
+      expect(sponge.bookInterview).not.toHaveBeenCalled();
+    },
+  );
+
+  it('上游确认本人报名但缺单号，仅本人岗位与门店可见', async () => {
+    sponge.fetchJobs.mockResolvedValue({
+      jobs: [{ ...JOB, basicInfo: { ...JOB.basicInfo, cityName: '杭州' } }],
+    });
+    sponge.bookInterview.mockResolvedValue({ success: true, code: 0, message: '预约成功' });
+    const result = await execute({ jobId: 100 });
+    expect(result.success).toBe(true);
+    expect(context.ledger.jobs.confirmedBookingJobIds).toEqual([100]);
+    expect(collectCityGateContextInputs(context).bookingStoreCities).toEqual(['杭州']);
+    expect(context.ledger.geo.cityAttestation).toBeUndefined();
+    expect(resolveEffectiveBookingWorkOrders(context)).toEqual([]);
+    expect(longTerm.setActiveBooking).not.toHaveBeenCalled();
+  });
+
+  it('同号同行人工单的旧指针不得覆盖本轮快照中的归属', async () => {
+    context.archive.bookingWorkOrders = [
+      {
+        workOrderId: 9010,
+        jobId: 100,
+        source: 'out_of_band',
+        ownedByCandidate: false,
+        storeCity: '上海',
+      },
+    ];
+    longTerm.getActiveBookings.mockResolvedValue([
+      { work_order_id: 9010, job_id: 100, linked_at: new Date().toISOString() },
+    ]);
     sponge.fetchSignupWorkOrders.mockResolvedValue({
       workOrders: [
         {
-          workOrderId: 9002,
+          workOrderId: 9010,
           jobId: 100,
           currentStatus: '约面成功',
           signUpTime: new Date().toISOString().replace('T', ' ').slice(0, 19),
-          interviewTime: '2026-09-14 13:30',
         },
       ],
     });
     const result = await execute({ jobId: 100 });
-    expect(sponge.fetchSignupWorkOrders).toHaveBeenCalledWith(
-      expect.objectContaining({ onlyCurrentAccount: false, phone: expect.any(String) }),
-      expect.objectContaining({ botImId: 'bot-A' }),
-      { timeoutMs: 3000, allowDefaultToken: false },
-    );
-    expect(result.errorType).toBe(TOOL_ERROR_TYPES.BOOKING_ALREADY_BOOKED);
-    expect(result.existingWorkOrderId).toBe(9002);
-    expect(result.crossAccount).toBe(true);
-    expect(result._replyInstruction).toContain('你之前已经报过这个岗位/品牌');
-    expect(result._replyInstruction).toContain('reasonCode="duplicate_signup"');
+    expect(result).toMatchObject({ existingWorkOrderId: 9010, crossAccount: true });
+    expect(context.ledger.jobs.confirmedBookings).toEqual([]);
+    expect(collectCityGateContextInputs(context).bookingStoreCities).toEqual([]);
     expect(sponge.bookInterview).not.toHaveBeenCalled();
   });
 
@@ -962,7 +1065,7 @@ describe('duliday_interview_booking（form → labelList）', () => {
           reasonCode: 'duplicate_signup',
           recordHandoff: true,
         });
-        expect(result._replyInstruction).toContain('系统显示你已报过');
+        expect(result._replyInstruction).toContain('这个手机号查到同岗位或品牌的报名');
         expect(result._replyInstruction).toContain('不要再调用 request_handoff');
         expect(longTerm.setActiveBooking).not.toHaveBeenCalled();
         expect(verdictOf(currentForm)).toBe('ready');
@@ -971,7 +1074,7 @@ describe('duliday_interview_booking（form → labelList）', () => {
         detectBookingReceiptMismatch(
           owns
             ? '你已经报过名了，不用再提交。'
-            : '系统显示你已报过这个岗位或品牌，我让同事核实一下已有报名和面试安排。',
+            : '这个手机号查到同岗位或品牌的报名，我让同事核实归属和面试安排。',
           [{ toolName: 'duliday_interview_booking', status: 'ok', result } as never],
         ),
       ).toBeNull();
@@ -1002,6 +1105,8 @@ describe('duliday_interview_booking（form → labelList）', () => {
       const result = await execute({ jobId: 100 });
       expect(result.crossAccount).toBe(true);
       expect(result._existingInterviewTimeHuman).toBeUndefined();
+      expect(context.ledger.jobs.confirmedBookings).toEqual([]);
+      expect(collectCityGateContextInputs(context).bookingStoreCities).toEqual([]);
       expect(longTerm.setActiveBooking).not.toHaveBeenCalled();
       expect(verdictOf(currentForm)).toBe('ready');
     });
@@ -1009,6 +1114,9 @@ describe('duliday_interview_booking（form → labelList）', () => {
     it('同品牌另一岗位只写真实工单岗位，不把当前岗位标为已约', async () => {
       currentForm.scheduleDraft = { sourceText: '希望明天下午面试' };
       rejectAsDuplicate(...duplicateMessages[0]);
+      sponge.fetchJobs.mockResolvedValue({
+        jobs: [{ ...JOB, basicInfo: { ...JOB.basicInfo, cityName: '杭州' } }],
+      });
       const otherJobOrder = { ...order, jobId: 200 };
       sponge.fetchSignupWorkOrders
         .mockResolvedValueOnce({ workOrders: [] })
@@ -1021,6 +1129,8 @@ describe('duliday_interview_booking（form → labelList）', () => {
         interview_time: order.interviewTime,
       });
       expect(context.ledger.jobs.confirmedBookingJobIds).toEqual([200]);
+      expect(context.ledger.jobs.confirmedBookings[0].storeCity).toBeFalsy();
+      expect(context.ledger.geo.cityAttestation).toBeUndefined();
       expect(currentForm.scheduleDraft).toEqual({ sourceText: '希望明天下午面试' });
       expect(verdictOf(currentForm)).toBe('ready');
     });
@@ -1087,7 +1197,7 @@ describe('duliday_interview_booking（form → labelList）', () => {
             content: [
               {
                 type: 'text',
-                text: '系统显示你已报过这个岗位或品牌，我让同事核实一下已有报名和面试安排。',
+                text: '这个手机号查到同岗位或品牌的报名，我让同事核实归属和面试安排。',
               },
             ],
             finishReason: { unified: 'stop', raw: 'stop' },
@@ -1104,12 +1214,12 @@ describe('duliday_interview_booking（form → labelList）', () => {
         maxRetries: 0,
       });
       const modelReceipt = JSON.stringify(model.doGenerateCalls[1].prompt);
-      expect(modelReceipt).toContain('系统显示你已报过');
+      expect(modelReceipt).toContain('这个手机号查到同岗位或品牌的报名');
       expect(modelReceipt).not.toMatch(/workOrderId|sideEffect|recordHandoff/);
       expect(output.steps[0].toolResults[0].output).toMatchObject({
         sideEffect: { reasonCode: 'duplicate_signup' },
       });
-      expect(output.text).toContain('已报过');
+      expect(output.text).toContain('查到同岗位或品牌的报名');
       expect(sponge.bookInterview).toHaveBeenCalledTimes(1);
     });
 
@@ -1175,7 +1285,7 @@ describe('duliday_interview_booking（form → labelList）', () => {
       workOrderId: 467600,
       scheduleDraft: { selectedInterviewTime: '2026-09-23 10:30:00', sourceText: '明天十点半' },
     };
-    context.ledger.jobs.bookingSucceeded = true;
+    context.ledger.recordBookingAttempt(true);
     const result = await execute({ jobId: 100, interviewTime: '2026-09-23 10:30:00' });
     expect(result.errorType).toBe(TOOL_ERROR_TYPES.BOOKING_ALREADY_BOOKED);
     expect(result.existingWorkOrderId).toBe(467600);

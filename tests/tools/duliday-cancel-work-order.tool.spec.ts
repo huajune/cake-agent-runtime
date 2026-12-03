@@ -122,6 +122,14 @@ describe('buildCancelWorkOrderTool', () => {
         { bookingSnapshot: bookingSnapshot as never },
       )(ctx);
 
+    it.each([true, false])('仅当轮已核验本人真实工单可自助取消 %s', async (ownedByCandidate) => {
+      const ctx = mergeToolContext(mockContext, { ledger: {}, archive: { bookingWorkOrders: [] } });
+      ctx.ledger.recordConfirmedBooking({ jobId: 529005, workOrderId: 464227, ownedByCandidate });
+      const result = await exec(buildWithSnapshot(ctx), { workOrderId: 464227, cancelReasonId: 12010 });
+      expect(spongeService.cancelWorkOrder).toHaveBeenCalledTimes(ownedByCandidate ? 1 : 0);
+      expect(result).toMatchObject({success: ownedByCandidate});
+    });
+
     it('快照里通过本人校验的带外工单视同自有：放行取消、事件带 source=oob、失效快照缓存', async () => {
       bookingSnapshot.invalidate.mockClear();
       const ctx = mergeToolContext(mockContext, {

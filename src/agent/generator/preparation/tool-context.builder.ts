@@ -1,3 +1,4 @@
+import { resolveEffectiveActiveBookingJobIds } from '@tools/shared/turn-job-context';
 import {
   observeToolExecution,
   type ToolExecutionObservation,
@@ -19,7 +20,7 @@ import type {
   ToolBookingWorkOrderRef,
 } from '@shared-types/tool.types';
 import type { GeocodeLocationAnchor, TurnLedger } from '@shared-types/turn.types';
-import type { SessionBrandRef, SessionBrandState } from '@resolution/brand/brand-resolution.types';
+import type { SessionBrandState } from '@resolution/brand/brand-resolution.types';
 import { type LaborFormIntentDecision } from '@resolution/labor-form';
 import type { CandidatePrefillField, CandidatePrefillHints } from '@resolution/candidate/types';
 import { unwrapUserProfileFacts } from '@memory/long-term/long-term.types';
@@ -34,7 +35,6 @@ import { type TurnStartMemory } from './prompt-memory-adjudicator';
 import { createTurnLedger } from './turn-ledger';
 import { bookingFocusJobFallback } from '../context/sections/semantic/memory.section';
 import type { CorpusBlock } from '@shared-types/corpus.types';
-import type { FinalizedVisualFactSheet } from '@resolution/signal/visual';
 import type { StageGoalConfig, Threshold } from '@biz/strategy/types/strategy.types';
 import { isHumanAgentTextMessage } from '@biz/message/utils/message-provenance.util';
 import { produceTurnHints } from '@resolution/turn-hints/producers/rule-track';
@@ -187,9 +187,6 @@ export function resolveToolContextModel(input: {
   bookingWorkOrderJobIds: number[];
   /** 与 [当前预约信息] 同门可见的工单引用（含来源），供改期转人工回落带外工单号。 */
   bookingWorkOrders?: ToolBookingWorkOrderRef[];
-  /** 剥时间后缀内容 → 视觉事实 sheet；出处公证据此认简历/证件类自陈材料。 */
-  visualSheetsByContent?: ReadonlyMap<string, FinalizedVisualFactSheet>;
-  currentCandidateBrand?: SessionBrandRef | string;
   /** 与 normalizedMessages 同批计算的「真人正在沟通」态；缺省 false（见 ToolTurnInputContext）。 */
   humanTakeoverActive?: boolean;
   /** 候选人当前已在的兼职群城市（实时核验结果；见 ToolArchiveContext.realtimeGroupCities）。 */
@@ -283,7 +280,6 @@ export function resolveToolContextModel(input: {
     turnInput: {
       messages: normalizedMessages,
       availableGroupCities: input.availableGroupCities,
-      currentCandidateBrand: input.currentCandidateBrand,
       humanTakeoverActive: input.humanTakeoverActive ?? false,
       corpusBlocks: conversationCorpusBlocks,
       currentUserMessage,
@@ -293,7 +289,6 @@ export function resolveToolContextModel(input: {
       visualMessageTypes: params.visualMessageTypes,
       contactBrandAliases,
       geocodeLocationAnchor,
-      visualSheetsByContent: input.visualSheetsByContent,
     },
     runtime: {
       hasNewerUserInput: params.hasNewerUserInput,
@@ -310,11 +305,17 @@ export function buildToolContext(model: ToolContextModel, ledger: TurnLedger): T
   const archive: ToolArchiveContext = {
     ...model.archive,
     isRecalledJobId: (jobId: number) =>
-      turnStartIds.has(jobId) || ledger.jobs.fetchedJobs.some((job) => job.jobId === jobId),
+      turnStartIds.has(jobId) ||
+      resolveEffectiveActiveBookingJobIds({ archive: model.archive, ledger }).includes(jobId) ||
+      ledger.jobs.fetchedJobs.some((job) => job.jobId === jobId),
     get recalledJobIds() {
-      return [...ledger.jobs.fetchedJobs.map((job) => job.jobId), ...turnStartIds].filter(
-        (id, index, all) => all.indexOf(id) === index,
-      );
+      return [
+        ...new Set([
+          ...ledger.jobs.fetchedJobs.map((job) => job.jobId),
+          ...turnStartIds,
+          ...resolveEffectiveActiveBookingJobIds({ archive: model.archive, ledger }),
+        ]),
+      ];
     },
   };
   return {

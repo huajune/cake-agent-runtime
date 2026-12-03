@@ -1,9 +1,10 @@
 import { normalizeHealthCertificateState } from '@resolution/candidate/health-certificate-state';
+import { MessageType } from '@enums/message-callback.enum';
 import { inferCitiesFromGeoSignals } from '@resolution/geo/city-adjudicator';
 import { isConcreteCityScope } from '@resolution/geo';
 import { parseCandidateFieldsFromText } from '@resolution/candidate';
 import {
-  extractCandidateTexts,
+  buildVisualSheetIndex,
   extractCandidateTextsFromCorpus,
 } from '@resolution/signal/self-report';
 import {
@@ -19,10 +20,9 @@ import type {
 import { unwrapSessionFacts, unwrapSessionFactValue } from '@memory/short-term/short-term.types';
 import type { RecommendedJobSummary } from '@resolution/job/types';
 import { classifyStudentEligibility } from '@resolution/job';
-import { declarativeOptionSegments } from '@resolution/collection/option-matching';
 import type {
   BrandResolutionSource,
-  SessionBrandRef,
+  BrandResolution,
   SessionBrandState,
 } from '@resolution/brand/brand-resolution.types';
 import {
@@ -62,7 +62,6 @@ import { extractTextFromContent, HUMAN_AGENT_MESSAGE_MARKER } from './conversati
 import { resolveToolContextModel, type ToolContextModel } from './tool-context.builder';
 import type { LoadedGeoAnchor } from './turn-data-loader.service';
 import { resolveBrands, resolveBrandMentionKeys } from '@resolution/brand/brand-matcher';
-import { adjudicateBrandState, initBrandState } from '@resolution/brand/state-policy';
 import { resolveContactCityHint } from './contact-city-hint';
 import {
   hasPriorCandidateTurn as hasPriorTurn,
@@ -70,10 +69,12 @@ import {
 } from '@resolution/signal/corpus';
 import {
   stripFriendVerifyGreeting,
+  stripTimeContext,
+  isVisualSourcePart,
   stripLocationShareMarkup,
   stripMessageDecorations,
 } from '@resolution/signal/markers';
-import { visualJobNames } from '@resolution/signal/visual';
+import { visualJobNames, type VisualSheetIndex } from '@resolution/signal/visual';
 
 const RETURNING_USER_ENTRY_STAGE = 'job_consultation';
 
@@ -179,15 +180,26 @@ export function resolveTurnContext(input: {
       }
     : {};
 
+  const visualSheetsByContent = buildVisualSheetIndex(sources.visualFacts ?? []);
   const candidateTexts = extractCandidateTextsFromCorpus(conversationCorpusBlocks, {
-    visualSheetsByContent: sources.visualSheetsByContent,
+    visualSheetsByContent,
   });
   const bookingWorkOrderJobIds = visibleBookingJobIds(sources.booking);
   const bookingWorkOrders = visibleBookingWorkOrders(sources.booking);
   const ledgerSeed: CreateTurnLedgerInput = {
     brandCatalog: sources.brandCatalog,
+    initialVisualFacts: sources.visualFacts,
+    imageMessageIds: params.imageMessageIds?.filter(
+      (messageId) => params.visualMessageTypes?.[messageId] !== MessageType.EMOTION,
+    ),
+    candidateBrandSignals: resolveCandidateBrandSignals(
+      normalizedInput.currentTurnTexts,
+      sources.brandCatalog,
+      params.contactName,
+    ),
     mentionedBrands: collectMentionedBrands({
       sources,
+      visualSheetsByContent,
       dialogue,
       hasPriorCandidateTurn,
       contactName: params.contactName,
@@ -253,11 +265,6 @@ export function resolveTurnContext(input: {
       }
     : null;
   const toolModel = resolveToolContextModel({
-    currentCandidateBrand: currentBookingBrand(
-      normalizedInput.currentTurnTexts,
-      sources,
-      params.contactName,
-    ),
     params,
     memory: sources.memory,
     normalizedMessages,
@@ -272,7 +279,6 @@ export function resolveTurnContext(input: {
     currentLaborFormIntent: normalizedInput.laborFormIntent,
     bookingWorkOrderJobIds,
     bookingWorkOrders,
-    visualSheetsByContent: sources.visualSheetsByContent,
     humanTakeoverActive: input.humanTakeoverActive,
     realtimeGroupCities: sources.realtimeGroups
       .map((group) => group.city)
@@ -290,21 +296,17 @@ export function resolveTurnContext(input: {
   };
 }
 
-/** 当前候选人文本做一次独立品牌裁决，排除否定、履历、品类和歧义，不读历史主品牌。 */
-function currentBookingBrand(
+/** 只提取本轮候选人原话的品牌信号，供账本与同期图片一起裁决。 */
+function resolveCandidateBrandSignals(
   messages: readonly string[],
-  sources: TurnSourceSnapshot,
+  catalog: TurnSourceSnapshot['brandCatalog'],
   contactName?: string,
-): SessionBrandRef | undefined {
-  const texts = extractCandidateTexts(messages.map((content) => ({ role: 'user', content })));
-  const signals = texts.flatMap((text) =>
-    declarativeOptionSegments(text).flatMap((statement) =>
-      resolveBrands(statement, 'user_text', sources.brandCatalog ?? [], contactName),
-    ),
-  );
-  if (signals.some((signal) => signal.ambiguous)) return undefined;
-  const grounded = signals.filter((signal) => !signal.historyContext);
-  return adjudicateBrandState(initBrandState({}), grounded).currentBrand ?? undefined;
+): BrandResolution[] {
+  return messages
+    .filter((message) => !isVisualSourcePart(message))
+    .flatMap((message) =>
+      resolveBrands(stripMessageDecorations(message), 'user_text', catalog ?? [], contactName),
+    );
 }
 
 /**
@@ -313,6 +315,7 @@ function currentBookingBrand(
  */
 function collectMentionedBrands(input: {
   sources: TurnSourceSnapshot;
+  visualSheetsByContent: VisualSheetIndex;
   dialogue: Readonly<ReturnType<typeof selectEvidenceDialogueMessages>>;
   hasPriorCandidateTurn: boolean;
   contactName?: string;
@@ -351,11 +354,13 @@ function collectMentionedBrands(input: {
   // 经理侧只认带来源标记的真人手动文本，经理发图走 visualSheetsByContent。
   for (const message of input.dialogue) {
     const text = extractTextFromContent(message.content);
-    const picture = [...(sources.visualSheetsByContent?.entries() ?? [])].find(
-      ([content]) => content && text.includes(content),
-    )?.[1];
-    if (picture && !picture.degraded && picture.kind === 'job_posting') {
-      collect(visualJobNames(picture), 'image_description');
+    const body = text.startsWith(HUMAN_AGENT_MESSAGE_MARKER)
+      ? text.slice(HUMAN_AGENT_MESSAGE_MARKER.length).trim()
+      : text;
+    const picture = input.visualSheetsByContent.get(stripTimeContext(body).trim());
+    if (picture?.kind === 'job_posting' || picture === null) {
+      // 已确认图片的品牌统一从下方消息事实读取。正文无法消歧时不把发布方当作候选人提及。
+      continue;
     } else if (message.role !== 'assistant') {
       for (const key of resolveBrandMentionKeys(text, 'user_text', catalog, input.contactName))
         mentioned.add(key);
@@ -393,7 +398,7 @@ function collectMentionedBrands(input: {
       collectIds([workOrder.brandId]);
     }
   }
-  for (const sheet of sources.visualSheetsByContent?.values() ?? []) {
+  for (const { sheet } of sources.visualFacts ?? []) {
     collect(visualJobNames(sheet), 'image_description');
   }
   return mentioned;

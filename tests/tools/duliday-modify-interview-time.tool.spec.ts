@@ -8,7 +8,8 @@ describe('buildModifyInterviewTimeTool', () => {
   const opsEventsRecorder = { recordEvent: jest.fn() };
   const longTermService = { getActiveBookings: jest.fn(), setActiveBooking: jest.fn() };
 
-  const mockContext: ToolBuildContext = createToolContext({
+  let mockContext: ToolBuildContext;
+  const makeContext = () => createToolContext({
     session: {
       userId: 'user-1',
       corpId: 'corp-1',
@@ -31,7 +32,7 @@ describe('buildModifyInterviewTimeTool', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    delete mockContext.ledger.jobs.resolvedWorkOrderId;
+    mockContext = makeContext();
     longTermService.getActiveBookings.mockResolvedValue([{ work_order_id: 123 }]);
     longTermService.setActiveBooking.mockResolvedValue(undefined);
     spongeService.fetchSignupWorkOrders.mockResolvedValue({ total: 0, workOrders: [] });
@@ -178,6 +179,19 @@ describe('buildModifyInterviewTimeTool', () => {
         errorType: TOOL_ERROR_TYPES.MODIFY_INTERVIEW_WORK_ORDER_NOT_IN_MEMORY,
       });
 
+    it.each([true, false])('当轮本人报名的改约权限取决于是否拿到真实工单号 %s', async (hasOrderId) => {
+      const context = mergeToolContext(mockContext, {
+        archive: { bookingWorkOrders: [] },
+        ledger: {},
+        turnInput: { currentUserMessage: '确定改到下午两点', messages: [] },
+      });
+      context.ledger.recordConfirmedBooking({ jobId: 529005, ownedByCandidate: true, ...(hasOrderId ? { workOrderId: 464227 } : {}) });
+      const result = await exec(buildWithSnapshot(context), { workOrderId: 464227, newInterviewTime: '2026-09-18 14:00' });
+      expect(spongeService.modifyInterviewTime).toHaveBeenCalledTimes(hasOrderId ? 1 : 0);
+      if (hasOrderId) expect(result).toMatchObject({success: true, workOrderId: 464227});
+      else expectRejected(result);
+    });
+
     it('快照里通过本人校验的带外工单视同自有：放行改约，不再要求原话含手机号，也不回填 active_booking', async () => {
       const context = mergeToolContext(mockContext, {
         archive: { bookingWorkOrders: [snapshotRef()] },
@@ -284,7 +298,7 @@ describe('buildModifyInterviewTimeTool', () => {
   });
 
   describe('失败回执自带转人工（PRD R5.1：删「说衔接语 + 调 request_handoff」互斥指令）', () => {
-    const contextWithFocus = mergeToolContext(mockContext, {
+    const contextWithFocus = () => mergeToolContext(mockContext, {
       archive: { currentStage: 'interview_booked', activeBookingJobIds: [777] },
       turnInput: { currentUserMessage: '能改到 20 号下午两点吗' },
     });
@@ -302,7 +316,7 @@ describe('buildModifyInterviewTimeTool', () => {
       ],
     ])('%s carries a modify_appointment handoff sideEffect', async (_label, arrange, errorType) => {
       arrange();
-      const result = await exec(buildTool(contextWithFocus), {
+      const result = await exec(buildTool(contextWithFocus()), {
         workOrderId: 123,
         newInterviewTime: '2026-06-20 14:00',
       });
@@ -328,7 +342,7 @@ describe('buildModifyInterviewTimeTool', () => {
     it('ownership gate rejection keeps the short-circuit contract (no extra sideEffect)', async () => {
       longTermService.getActiveBookings.mockResolvedValue([]);
       spongeService.fetchSignupWorkOrders.mockResolvedValue({ total: 0, workOrders: [] });
-      const result = await exec(buildTool(contextWithFocus), {
+      const result = await exec(buildTool(contextWithFocus()), {
         workOrderId: 999,
         newInterviewTime: '2026-06-20 14:00',
       });

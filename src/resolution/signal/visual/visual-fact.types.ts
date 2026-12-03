@@ -110,6 +110,16 @@ export interface FinalizedVisualFactField {
   value: string;
   ownership: FieldOwnership;
 }
+/** 一条已保存视觉事实的消息身份及正文。 */
+export interface VisualFactEntry {
+  messageId: string;
+  content?: string;
+  sheet: FinalizedVisualFactSheet;
+}
+
+// null 表示不同消息共用同一正文，缺键表示没有结构化出处。
+export type VisualSheetIndex = ReadonlyMap<string, FinalizedVisualFactSheet | null>;
+
 export interface FinalizedVisualFactSheet {
   kind: VisualFactKind;
   fields: FinalizedVisualFactField[];

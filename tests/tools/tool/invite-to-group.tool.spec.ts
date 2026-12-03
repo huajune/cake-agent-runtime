@@ -1262,7 +1262,7 @@ describe('buildInviteToGroupTool', () => {
       const inviteSpy = jest.spyOn(service, 'invite');
       const builder = buildInviteToGroupTool(service);
       const context = buildContext();
-      context.ledger.jobs.postBookingGroupInvite = runtimeInvite as never;
+      context.ledger.recordPostBookingGroupInvite(runtimeInvite as never);
       const builtTool = builder(context);
       const result = (await builtTool.execute({ city: '上海' } as never, {
         toolCallId: 'test',

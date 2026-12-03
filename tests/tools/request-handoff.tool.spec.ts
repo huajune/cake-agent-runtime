@@ -168,6 +168,20 @@ describe('buildRequestHandoffTool', () => {
     expect(result.sideEffect).toEqual(expect.objectContaining({ workOrderId: 467501, jobId: 100 }));
   });
 
+  it('同轮报名后转人工取本人新工单与对应岗位', async () => {
+    const ctx = mergeToolContext(mockContext, {
+      archive: { currentFocusJob: { jobId: 300 } as never },
+      ledger: {},
+    });
+    ctx.ledger.recordConfirmedBooking({ jobId: 200, workOrderId: 8181, ownedByCandidate: true });
+    ctx.ledger.recordConfirmedBooking({ jobId: 400, workOrderId: 9191, ownedByCandidate: false });
+    const result = await buildTool(ctx).execute!(
+      { reasonCode: 'booking_conflict', reason: '门店查不到预约' } as never,
+      {} as never,
+    );
+    expect(result).toMatchObject({ sideEffect: { workOrderId: 8181, jobId: 200 } });
+  });
+
   it('非改约原因码仍以快照工单与焦点岗位为准', async () => {
     const tool = buildTool(
       mergeToolContext(mockContext, {

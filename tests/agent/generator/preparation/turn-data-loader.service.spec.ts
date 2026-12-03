@@ -16,9 +16,19 @@ describe('TurnDataLoaderService', () => {
       fields: [{ key: 'brand', value: '肯德基' }],
     };
     const getVisualFacts = jest.fn().mockResolvedValue([
-      { content: '旧海报', visualFacts, timestamp: endTime },
-      { content: '新海报', visualFacts, timestamp: '2026-11-20T10:00:00.231+08:00' },
-      { content: '毫秒边界前', visualFacts, timestamp: '2026-11-20T10:00:00.230+08:00' },
+      { messageId: 'historical', content: '旧海报', visualFacts, timestamp: endTime },
+      {
+        messageId: 'fresh',
+        content: '新海报',
+        visualFacts,
+        timestamp: '2026-11-20T10:00:00.231+08:00',
+      },
+      {
+        messageId: 'earlier',
+        content: '毫秒边界前',
+        visualFacts,
+        timestamp: '2026-11-20T10:00:00.230+08:00',
+      },
       { messageId: 'current', content: '本轮缺时间戳', visualFacts },
       { messageId: 'unknown', content: '无法核实的旧图', visualFacts },
     ]);
@@ -46,7 +56,7 @@ describe('TurnDataLoaderService', () => {
       } as never,
       baseInput(),
     );
-    expect([...snapshot.visualSheetsByContent!.keys()]).toEqual(
+    expect(snapshot.visualFacts?.map((entry) => entry.content)).toEqual(
       exact ? ['新海报', '本轮缺时间戳'] : ['新海报', '毫秒边界前', '本轮缺时间戳'],
     );
   });
@@ -80,9 +90,61 @@ describe('TurnDataLoaderService', () => {
       } as never,
       baseInput(),
     );
-    expect(snapshot.visualSheetsByContent?.get(content)?.fields).toEqual([
+    expect(snapshot.visualFacts?.find((entry) => entry.messageId === 'new')?.sheet.fields).toEqual([
       expect.objectContaining({ key: 'brand', value: '麦当劳' }),
     ]);
+  });
+
+  it.each(['new', 'missing'])('本轮视觉提示只使用所指的图片 ID %s', async (messageId) => {
+    const content = '[图片消息] 招聘海报';
+    const rows = [
+      ['new', '麦当劳'],
+      ['old', '星巴克'],
+    ].map(([id, brand]) => ({
+      messageId: id,
+      content,
+      visualFacts: {
+        kind: 'job_posting',
+        rawDescription: content,
+        fields: [{ key: 'brand', value: brand }],
+      },
+    }));
+    let finish!: (result: typeof rows) => void;
+    const onTurnStart = jest.fn().mockResolvedValue(buildMemory());
+    const pending = buildLoader({
+      onTurnStart,
+      getVisualFacts: jest.fn(
+        () =>
+          new Promise<typeof rows>((resolve) => {
+            finish = resolve;
+          }),
+      ),
+      fetchBrandList: jest.fn().mockResolvedValue([
+        { name: '星巴克', aliases: [] },
+        { name: '麦当劳', aliases: [] },
+      ]),
+    }).load(
+      {
+        callerKind: CallerKind.WECOM,
+        corpId: 'c',
+        userId: 'u',
+        sessionId: 's',
+        messages: [],
+        imageMessageIds: [messageId],
+      } as never,
+      { ...baseInput(), currentTurnTexts: ['我25岁', content] },
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    try {
+      expect(onTurnStart).not.toHaveBeenCalled();
+    } finally {
+      finish(rows);
+      await pending;
+    }
+    const reasoning = onTurnStart.mock.calls[0][4].turnHints.reasoning;
+    if (messageId === 'new') expect(reasoning).toContain('麦当劳');
+    else expect(reasoning).not.toContain('麦当劳');
+    expect(reasoning).not.toContain('星巴克');
   });
 
   it('keeps memory and visual IO in flight together on a text-only turn', async () => {
@@ -384,7 +446,7 @@ describe('TurnDataLoaderService', () => {
       persisted: false,
       nicknameBrands: [],
     });
-    expect(snapshot.visualSheetsByContent).toBeUndefined();
+    expect(snapshot.visualFacts).toBeUndefined();
     expect(snapshot.warnings.map((warning) => warning.source).sort()).toEqual([
       'account_identity',
       'brand',

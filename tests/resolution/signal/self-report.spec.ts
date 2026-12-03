@@ -1,4 +1,9 @@
-import { buildVisualSheetIndex, extractCandidateTexts } from '@resolution/signal/self-report';
+import {
+  buildVisualSheetIndex,
+  extractCandidateTexts,
+  parseStoredVisualFacts,
+  projectSavedVisualMessages,
+} from '@resolution/signal/self-report';
 import { finalizeVisualFactSheet, type FinalizedVisualFactSheet } from '@resolution/signal/visual';
 import { appendTimeContext } from '@resolution/signal/markers';
 
@@ -43,7 +48,9 @@ describe('出处池 · 自陈材料准入', () => {
   it('sheet 键剥时间后缀：生产窗口消息带后缀仍能命中索引', () => {
     const withSuffix = appendTimeContext(CERT_DESC, '2026-08-31 14:38');
     // 索引由库行装配（库里的 content 无后缀），查表侧是带后缀的窗口消息
-    const index = buildVisualSheetIndex([{ content: CERT_DESC, visualFacts: certSheet }]);
+    const index = buildVisualSheetIndex([
+      { messageId: 'cert', content: CERT_DESC, sheet: certSheet },
+    ]);
 
     const texts = extractCandidateTexts([userMessage(withSuffix)], {
       visualSheetsByContent: index,
@@ -76,8 +83,40 @@ describe('出处池 · 自陈材料准入', () => {
     ).toEqual([]);
   });
 
+  it('同正文的证件与第三方截图只按明确的消息 ID 认领身份', () => {
+    const posting = finalizeVisualFactSheet({ kind: 'job_posting', fields: [] }, CERT_DESC);
+    const entries = [
+      { messageId: 'cert', content: CERT_DESC, sheet: certSheet },
+      { messageId: 'posting', content: CERT_DESC, sheet: posting },
+    ];
+    const visualFactsById = new Map(entries.map((entry) => [entry.messageId, entry]));
+    const options = { visualSheetsByContent: buildVisualSheetIndex(entries), visualFactsById };
+    for (const id of ['cert', 'posting']) {
+      const evidence = projectSavedVisualMessages(
+        [userMessage('[图片 messageId=' + id + ']')],
+        visualFactsById,
+      );
+      const texts = extractCandidateTexts(evidence, options);
+      if (id === 'cert') expect(texts[0]).toContain('周小雨');
+      else expect(texts).toEqual([]);
+    }
+    expect(extractCandidateTexts([userMessage(CERT_DESC)], options)).toEqual([]);
+    const resumeText = '[图片消息] 简历：姓名：周小雨';
+    const ambiguous = buildVisualSheetIndex(
+      entries.map((entry) => ({ ...entry, content: resumeText })),
+    );
+    expect(
+      extractCandidateTexts([userMessage(resumeText)], { visualSheetsByContent: ambiguous }),
+    ).toEqual([]);
+    expect(extractCandidateTexts([userMessage(resumeText)])).toHaveLength(1);
+  });
+
   it('降级 sheet 回落文本兜底，不误放行', () => {
-    const index = buildVisualSheetIndex([{ content: CERT_DESC, visualFacts: { bogus: true } }]);
+    const index = buildVisualSheetIndex(
+      parseStoredVisualFacts([
+        { messageId: 'bad', content: CERT_DESC, visualFacts: { bogus: true } },
+      ]),
+    );
     expect(index.size).toBe(0);
     expect(
       extractCandidateTexts([userMessage(CERT_DESC)], { visualSheetsByContent: index }),
