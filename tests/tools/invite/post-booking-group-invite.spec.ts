@@ -168,6 +168,59 @@ describe('runPostBookingGroupInvite', () => {
     );
   });
 
+  it.each([null, '佛山'])('全国唯一北京不能代替会话城市 %s，整次自动拉群只读一次', async (city) => {
+    sessionService.getFacts.mockResolvedValue(city ? highCity(city) : null);
+    const context = createToolContext();
+    context.ledger.recordGeoResolution({
+      city: '北京市',
+      longitude: 116.4,
+      latitude: 39.9,
+      areaName: null,
+      areaLevelQuery: false,
+      evidence: '王府井大街',
+      source: 'geocode_unique',
+      nationwideSearch: true,
+    });
+    const { outcome } = await run({ context });
+    expect(sessionService.getFacts).toHaveBeenCalledTimes(1);
+    if (city) {
+      expect(outcome).toMatchObject({ city, success: true });
+      expect(groupInviteService.invite).toHaveBeenCalledWith(expect.objectContaining({ city }));
+    } else {
+      expect(outcome).toEqual({ attempted: false, success: false, skippedReason: 'city_unknown' });
+      expect(groupInviteService.invite).not.toHaveBeenCalled();
+    }
+  });
+
+  it('仅上海定位分享支持自动拉群，同轮北京解析坐标和空会话事实不改变选城', async () => {
+    sessionService.getFacts.mockResolvedValue(null);
+    const context = createToolContext();
+    context.ledger.recordGeoResolution({
+      city: '上海',
+      longitude: 121.5,
+      latitude: 31.2,
+      areaName: null,
+      areaLevelQuery: false,
+      evidence: '候选人定位分享',
+      source: 'location_share',
+    });
+    context.ledger.recordGeoResolution({
+      city: '北京',
+      longitude: 116.4,
+      latitude: 39.9,
+      areaName: null,
+      areaLevelQuery: false,
+      evidence: '北京地址',
+      source: 'geocode_unique',
+    });
+    const { outcome } = await run({ context });
+    expect(outcome).toMatchObject({ city: '上海', success: true });
+    expect(sessionService.getFacts).toHaveBeenCalledTimes(1);
+    expect(groupInviteService.invite).toHaveBeenCalledWith(
+      expect.objectContaining({ city: '上海' }),
+    );
+  });
+
   it('已报名南京门店优先于旧会话及本轮定位，并作为 booking_store 来源通过邀群门禁', async () => {
     sessionService.getFacts.mockResolvedValue(highCity('常州'));
     const { outcome } = await run(

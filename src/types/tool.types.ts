@@ -72,8 +72,6 @@ export interface ToolArchiveContext {
 
 export interface ToolTurnInputContext {
   messages: unknown[];
-  /** 本轮兼职群资源快照。空集合表示确实无可用群，undefined 表示未核实。 */
-  availableGroupCities?: ReadonlySet<string>;
   /**
    * 候选人当前消息块之前最近一条经理侧消息是否为真人手动发送（见
    * conversation-normalizer.resolveHumanTakeoverActive）。skip_reply(scene=human_takeover)
@@ -92,6 +90,8 @@ export interface ToolTurnInputContext {
 }
 
 export interface ToolRuntimeContext {
+  /** 本轮兼职群资源快照。空集合表示确实无可用群，undefined 表示未核实。 */
+  availableGroupCities?: ReadonlySet<string>;
   hasNewerUserInput?: () => Promise<boolean>;
   strategySource?: 'released' | 'testing';
   thresholds?: Threshold[];

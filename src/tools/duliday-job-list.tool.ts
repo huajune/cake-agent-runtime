@@ -56,12 +56,10 @@ import {
   isRecognizedCityName,
   mentionsPlaceNameStandalone,
   normalizeCityName,
-  resolveCityFromDistrict,
-  resolveCityFromLocation,
-  scanGeoSignalsFromText,
 } from '@resolution/geo';
 import { candidateBrandText } from '@resolution/brand/brand-matcher';
 import { getTurnHintValue } from '@resolution/turn-hints/reducer';
+import { resolveEffectiveTurnCity } from '@tools/shared/turn-geo-context';
 import {
   buildJobListQuerySignature,
   REPEAT_QUERY_NOTICE,
@@ -93,7 +91,7 @@ import {
 import { ScheduleCitationSchema, verifyScheduleCitation } from './job-list/schedule-evidence';
 import { WorkTimeContractError } from '@sponge/work-time.types';
 import { SpongeResponseContractError } from '@sponge/response-contract.error';
-import { selectCorpusMessages, selectEvidenceDialogueMessages } from '@resolution/signal/corpus';
+import { selectCorpusMessages } from '@resolution/signal/corpus';
 import { fieldValues, visualJobNames } from '@resolution/signal/visual';
 import { extractMessageText } from '@resolution/signal/markers';
 import { getJobSchedule } from '@tools/job-list/schedule-normalizer.util';
@@ -136,7 +134,7 @@ import {
   type AgeScreeningSignal,
 } from '@resolution/candidate/age';
 import { normalizeCitationText, normalizedIncludes } from '@resolution/notary/text-normalization';
-import { isVisualDescriptionText, stripMessageDecorations } from '@resolution/signal/markers';
+import { stripMessageDecorations } from '@resolution/signal/markers';
 
 // ==================== 常量 ====================
 
@@ -187,51 +185,6 @@ function hasCandidateGroundedPostInviteLookup(params: {
     if (!queryTerm || Array.from(normalizeCitationText(queryTerm)).length < 2) return false;
     return normalizedIncludes(currentUserMessage, queryTerm);
   });
-}
-
-/**
- * 仅从 `@resolution/geo` 唯一真相源推导当前会话已锚定的城市：
- * 1) 本轮候选人消息经 `scanGeoSignalsFromText` 识别出的唯一城市（已遵守路名/通名后缀排除）；
- * 2) 本轮非全国搜索的地理工具确权城市；
- * 3) 会话已确认城市。
- * 绝不在工具层用店名前缀或排除词表猜测城市。
- */
-function resolveGroundedGeoCity(context: ToolBuildContext): {
-  spokenTexts: string[];
-  spokenCity: string | null;
-  city: string | null;
-} {
-  const dialogue = selectEvidenceDialogueMessages(context.turnInput.corpusBlocks ?? []);
-  const current = dialogue.slice(
-    dialogue.map((message) => message.role).lastIndexOf('assistant') + 1,
-  );
-  const spokenTexts = [
-    ...current.map((message) => extractMessageText(message.content)),
-    context.turnInput.currentUserMessage ?? '',
-  ]
-    .filter((value) => !isVisualDescriptionText(value.trim()))
-    .map((value) => candidateBrandText(stripMessageDecorations(value), context.session.contactName))
-    .filter(Boolean);
-  const spokenCities = new Set<string>();
-  const addRecognizedCity = (value: string | null | undefined) => {
-    if (value && isRecognizedCityName(value)) spokenCities.add(normalizeCityName(value));
-  };
-  for (const text of spokenTexts) {
-    const scan = scanGeoSignalsFromText(text);
-    for (const hit of scan.cityHits) addRecognizedCity(hit.key);
-    for (const hit of scan.districtHits) addRecognizedCity(resolveCityFromDistrict(hit.key));
-    for (const hit of scan.locationHits) addRecognizedCity(resolveCityFromLocation(hit.key));
-    addRecognizedCity(scan.city?.value);
-  }
-  const attestation = context.ledger.geo.cityAttestation;
-  const spokenCity = spokenCities.size === 1 ? [...spokenCities][0] : null;
-  const city =
-    spokenCities.size > 0
-      ? spokenCity
-      : (!attestation?.nationwideSearch && attestation?.city) ||
-        context.archive.confirmedCity ||
-        null;
-  return { spokenTexts, spokenCity, city };
 }
 
 /**
@@ -381,12 +334,6 @@ function buildBrandRejectedResult(params: {
 }
 
 // ==================== 输入 Schema ====================
-
-/** 会话已确认城市（sessionFacts.preferences.city，带来源包装）。 */
-function readSessionCity(context: ToolBuildContext): string | null {
-  const value = readFactValue(context.archive.sessionFacts?.preferences?.city);
-  return typeof value === 'string' && value.trim() ? value.trim() : null;
-}
 
 /** 场所名通用后缀：剥掉后剩下的词头才是库内岗位名里可能出现的简名。 */
 const SEARCH_NAME_GENERIC_SUFFIX =
@@ -1048,10 +995,10 @@ export function buildJobListTool(
             );
           }
         }
-        // 包住模式会去掉坐标做全城召回，上游至少要留一个筛选条件：没传城市时先用会话已确认城市兜底。
-        if (requireAccommodation && cityNameList.length === 0) {
-          const sessionCity = readSessionCity(context);
-          if (sessionCity) cityNameList = [sessionCity];
+        // 包住全城召回与门店跨城消歧使用同一个生效城市。
+        const groundedGeo = resolveEffectiveTurnCity(context);
+        if (requireAccommodation && !cityNameList.length && groundedGeo.city) {
+          cityNameList = [groundedGeo.city];
         }
         let normalizedCityNameList = cityNameList.map((city) => city.trim()).filter(Boolean);
         const geocodeAnchorForQuery = () => {
@@ -1072,7 +1019,7 @@ export function buildJobListTool(
                 ? normalizedCityNameList[0]
                 : null;
           const city = normalizeCityName(queryCity);
-          const cities = context.turnInput.availableGroupCities;
+          const cities = context.runtime.availableGroupCities;
           return city && cities ? { cityGroupAvailable: cities.has(city) } : {};
         };
         let normalizedRegionNameList = regionNameList
@@ -1324,7 +1271,6 @@ export function buildJobListTool(
           catalog: brandCatalog,
         });
 
-        const groundedGeo = resolveGroundedGeoCity(context);
         const visualSheets = context.ledger.visual.allSheets;
         const hasExplicitStoreFilter = storeNameList.length > 0 || Boolean(searchJobName?.trim());
         if (hasExplicitStoreFilter && !jobIdList.length && groundedGeo.city) {
@@ -2647,9 +2593,6 @@ export function buildJobListTool(
             result.bookedJobLookupNote =
               '以下为候选人已预约岗位的详情（含可能已停招的岗位），仅用于回答候选人对已约岗位的追问；不得据此推荐、不得再次报名，也不进入候选池。';
           }
-          const knownCityFactValue = readFactValue(context.archive.sessionFacts?.preferences?.city);
-          const knownCityForConflict =
-            typeof knownCityFactValue === 'string' ? knownCityFactValue : null;
           result.queryMeta = {
             purpose,
             ...scanMeta,
@@ -2721,7 +2664,7 @@ export function buildJobListTool(
             geoSignalConflictShadow: detectGeoSignalConflict(
               context.archive.sessionFacts?.preferences?.district ?? null,
               context.archive.sessionFacts?.preferences?.location ?? null,
-              { knownCity: knownCityForConflict },
+              { knownCity: context.archive.confirmedCity },
             ),
             distanceThresholdKm: maxKm ?? null,
             // 距离上限来源：model_range=模型显式传 location.range（候选人要求的半径），

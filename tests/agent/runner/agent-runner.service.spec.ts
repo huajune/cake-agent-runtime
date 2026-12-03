@@ -1958,14 +1958,19 @@ describe('AgentRunnerService.runInboundTurn', () => {
   });
 
   it('output guard repair triggers one rewrite with feedback, then adopts revised reply', async () => {
-    generator.invoke.mockResolvedValueOnce(makeResult({ text: '原始回复（语气僵硬）' }));
+    const turnLedger = createTurnLedger();
+    turnLedger.recordGeoResolution({
+      longitude: 121.47, latitude: 31.23, areaLevelQuery: false, areaName: '上海',
+      city: '上海', district: null, evidence: '用户本轮分享位置', source: 'location_share',
+    });
+    generator.invoke.mockResolvedValueOnce(makeResult({ text: '原始回复（语气僵硬）', turnLedger }));
     replyRepairContextProvider.build.mockResolvedValueOnce({
       recentMessages: [{ role: 'user', content: '你好' }],
       factLines: ['城市：上海'],
       invitedGroups: [
         { groupName: '上海餐饮兼职群', city: '上海', industry: '餐饮', invitedAt: 't' },
       ],
-      groupInventory: { city: '上海', hasAnyGroup: true, lines: ['- 餐饮：1 个群（均有空位）'] },
+      groupInventory: { city: '上海', industries: [{industry: '餐饮', groupCount: 1, availableCount: 1}] },
       presentedJobs: [],
       candidatePool: [],
       sessionFacts: null,
@@ -2009,6 +2014,7 @@ describe('AgentRunnerService.runInboundTurn', () => {
       }),
     );
     expect(replyRepairContextProvider.build).toHaveBeenCalledWith({
+      turnGeo: turnLedger.geo,
       corpId: 'c1',
       userId: 'u1',
       sessionId: 's1',

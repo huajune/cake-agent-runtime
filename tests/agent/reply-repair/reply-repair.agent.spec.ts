@@ -56,8 +56,7 @@ describe('ReplyRepairAgent', () => {
         invitedGroupLines: ['- 上海餐饮兼职群（上海/餐饮，邀请于 2026-07-09）'],
         groupInventory: {
           city: '上海',
-          hasAnyGroup: true,
-          lines: ['- 餐饮：1 个群（均有空位）'],
+          industries: [{ industry: '餐饮', groupCount: 1, availableCount: 1 }],
         },
       },
     });
@@ -92,6 +91,30 @@ describe('ReplyRepairAgent', () => {
       { role: 'assistant', content: '可以，我帮你看看' },
     ]);
     expect(call.system).not.toContain('## 近期对话');
+  });
+
+  it.each([
+    { city: '杭州', industries: [] },
+    { city: '杭州', industries: [{ industry: '餐饮', groupCount: 2, availableCount: 0 }] },
+  ])('全城没有可用群时，修复提示只说明暂无可用群（%j）', async (groupInventory) => {
+    await service.repair({
+      originalReply: '我拉你进群',
+      violations: [],
+      ruleIds: [],
+      toolCalls: [],
+      repairContext: {
+        recentMessages: [],
+        factLines: [],
+        profileLines: [],
+        longTermPreferenceLines: [],
+        jobLines: [],
+        invitedGroupLines: [],
+        groupInventory,
+      },
+    });
+    const prompt = llm.generate.mock.calls[0][0].system;
+    expect(prompt).toContain('## 可用群库（杭州）\n- 该城市暂无可用兼职群');
+    expect(prompt).not.toContain('餐饮：');
   });
 
   it('strips markdown fences from model output', async () => {

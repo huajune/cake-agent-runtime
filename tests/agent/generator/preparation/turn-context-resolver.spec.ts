@@ -70,6 +70,18 @@ function buildResolverInput(paramsOverride: Record<string, unknown> = {}) {
 }
 
 describe('resolveTurnContext', () => {
+  it('城市推断只使用手打位置，简历曾工作和教学提到的区不能为邀群作证', () => {
+    const resolved = resolveTurnContext({
+      ...buildResolverInput(),
+      conversationCorpusBlocks: [
+        { id: 'cv', domain: 'evidence', role: 'user', content: '[图片消息] 简历：曾在顺义区工作' },
+        { id: 'place', domain: 'evidence', role: 'user', content: '我在陆家嘴' },
+        { id: 'sample', domain: 'teaching', role: 'user', content: '顺义区' },
+      ],
+    });
+    expect(new Set(resolved.ledgerSeed.geoSignalCities)).toEqual(new Set(['上海']));
+  });
+
   it.each([
     ['我要报奥乐齐', '奥乐齐'],
     ['麦当劳还有吗？我想报这个', '麦当劳'],
@@ -448,6 +460,7 @@ describe('resolveTurnContext', () => {
           turnHints: null,
         },
         booking: { state: 'none' },
+        availableGroupCities: new Set(['佛山']),
         realtimeGroups: [
           { groupName: '佛山兼职群', city: '佛山' },
           { groupName: '全国兼职群', city: '全国' },
@@ -486,6 +499,8 @@ describe('resolveTurnContext', () => {
     });
     // 实时群城市穿线进工具上下文：geocode/invite 城市出处门的「已在群」档据此取数。
     expect(result.toolModel.archive.realtimeGroupCities).toEqual(['佛山']);
+    expect(result.toolModel.runtime.availableGroupCities).toEqual(new Set(['佛山']));
+    expect(result.toolModel.turnInput).not.toHaveProperty('availableGroupCities');
     expect(result.ledgerSeed).toEqual(
       expect.objectContaining({
         laborFormIntent: { kind: 'ignore' },

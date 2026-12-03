@@ -16,6 +16,8 @@ import type { CorpusBlock } from '@shared-types/corpus.types';
 import { selectCorpusMessages } from './corpus';
 
 export interface CandidateCorpusOptions {
+  /** 城市等只接受候选人手打文本的消费方传 false。 */
+  includeVisualSelfReports?: boolean;
   visualSheetsByContent?: VisualSheetIndex;
   visualFactsById?: ReadonlyMap<string, VisualFactEntry>;
 }
@@ -104,7 +106,9 @@ export function keepSelfReportedMessages(
   options?: CandidateCorpusOptions,
 ): string[] {
   return messages.filter((message) =>
-    isSelfReportedCandidateMessage(message, sheetFor(message, options)),
+    options?.includeVisualSelfReports === false
+      ? !isVisualSourcePart(message)
+      : isSelfReportedCandidateMessage(message, sheetFor(message, options)),
   );
 }
 
@@ -148,6 +152,8 @@ export function extractCandidateTexts(
     const selected = parts.flatMap((part) => {
       const text = extractMessageText(part);
       if (!text) return [];
+      if (!isVisualSourcePart(text)) return [text];
+      if (options?.includeVisualSelfReports === false) return [];
       const id =
         part && typeof part === 'object' && 'messageId' in part ? part.messageId : record.messageId;
       let sheet = sheetFor(text, options);
@@ -155,10 +161,7 @@ export function extractCandidateTexts(
         // 已知消息 ID 时，同正文的其他消息不能为该条作证。
         sheet = options.visualFactsById.get(id)?.sheet ?? (sheet === undefined ? undefined : null);
       }
-      return !isVisualSourcePart(text) ||
-        (sheet !== null && isSelfReportedVisualMessage(text, sheet))
-        ? [text]
-        : [];
+      return sheet !== null && isSelfReportedVisualMessage(text, sheet) ? [text] : [];
     });
     const cleaned = stripMessageDecorations(selected.join(' ').trim());
     if (cleaned) texts.push(cleaned);

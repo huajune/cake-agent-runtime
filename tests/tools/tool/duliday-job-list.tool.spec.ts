@@ -498,7 +498,7 @@ describe('buildJobListTool', () => {
     const result = await executeTool(
       {
         ...mockContext,
-        turnInput: { ...mockContext.turnInput, availableGroupCities: groupCities },
+        runtime: { ...mockContext.runtime, availableGroupCities: groupCities },
       },
       { ...defaultInput, cityNameList: [city] as never },
     );
@@ -530,9 +530,9 @@ describe('buildJobListTool', () => {
             areaLevelQuery: false,
           },
         ],
+        runtime: { ...mockContext.runtime, availableGroupCities: new Set(['上海']) },
         turnInput: {
           ...mockContext.turnInput,
-          availableGroupCities: new Set(['上海']),
           geocodeLocationAnchor: {
             city: '上海市',
             districts: [],
@@ -1114,6 +1114,47 @@ describe('buildJobListTool', () => {
       location: shLocation,
       searchJobName: '南京路',
     });
+  });
+
+  it.each([true, false])(
+    '昵称与本人原话同为上海，包住或门店搜索取上海（包住 %s）',
+    async (accommodation) => {
+      mockSpongeService.fetchJobs.mockResolvedValue({ jobs: [], total: 0 });
+      const ctx = createToolContext({
+        session: { contactName: '上海' },
+        archive: { confirmedCity: '北京' },
+        turnInput: { currentUserMessage: '上海' },
+      });
+      await executeTool(ctx, {
+        ...defaultInput,
+        ...(accommodation ? { requireAccommodation: true } : { storeNameList: ['龙华店'] }),
+      } as typeof defaultInput);
+      expect(mockSpongeService.fetchJobs.mock.calls[0][0].cityNameList).toEqual(['上海']);
+    },
+  );
+
+  it.each([
+    ['北京和上海都看看', '北京'],
+    ['上饶市或三明市都可以', '上饶'],
+  ])('本轮说「%s」时，高置信提示、账本和归档均不能替候选人选定门店城市', async (quote, city) => {
+    const ctx = createToolContext({
+      archive: { confirmedCity: '广州' },
+      ledger: {
+        facts: { turnHints: testTurnHints(testTurnHint('preferences.city', city, quote)) },
+      },
+      turnInput: { currentUserMessage: quote },
+    });
+    ctx.ledger.recordCityAttestation({
+      city: '深圳',
+      evidence: '本轮高德',
+      source: 'geocode_unique',
+    });
+    const result = await executeTool(ctx, {
+      ...defaultInput,
+      storeNameList: ['人民路店'],
+    } as typeof defaultInput);
+    expect(result.errorType).toBe(TOOL_ERROR_TYPES.JOB_LIST_MISSING_CITY_CONTEXT);
+    expect(mockSpongeService.fetchJobs).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -4716,6 +4757,26 @@ describe('buildJobListTool', () => {
       const result = await executeTool(mockContext, { ...defaultInput, cityNameList: ['北京'] });
 
       expect(result.queryMeta.geoSignalConflictShadow).toBeNull();
+    });
+    it('冲突观测以已归档的武汉消歧，忽略本轮投影的上海', async () => {
+      mockSpongeService.fetchJobs.mockResolvedValue({ jobs: [makeJobData()], total: 1 });
+      const ctx = createToolContext({
+        archive: {
+          confirmedCity: '武汉',
+          sessionFacts: {
+            preferences: {
+              city: { value: '上海', confidence: 'high' },
+              district: ['静安区'],
+              location: ['光谷'],
+            },
+          } as ToolBuildContext['archive']['sessionFacts'],
+        },
+      });
+      const result = await executeTool(ctx, { ...defaultInput, cityNameList: ['武汉'] });
+      expect(result.queryMeta.geoSignalConflictShadow).toMatchObject({
+        firstHitCity: '上海',
+        adjudicatedByKnownCity: '武汉',
+      });
     });
   });
 

@@ -182,7 +182,7 @@ export function resolveTurnContext(input: {
 
   const visualSheetsByContent = buildVisualSheetIndex(sources.visualFacts ?? []);
   const candidateTexts = extractCandidateTextsFromCorpus(conversationCorpusBlocks, {
-    visualSheetsByContent,
+    includeVisualSelfReports: false,
   });
   const bookingWorkOrderJobIds = visibleBookingJobIds(sources.booking);
   const bookingWorkOrders = visibleBookingWorkOrders(sources.booking);

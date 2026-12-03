@@ -1,4 +1,5 @@
 import { collectCityGateContextInputs } from './invite-city-gate';
+import { getAttestedCandidateCity } from '@resolution/geo';
 import { toErrorMessage } from '@infra/utils/error.util';
 import type { Logger } from '@nestjs/common';
 import type { GroupInviteService } from '@biz/group-task/services/group-invite.service';
@@ -62,25 +63,6 @@ export interface PostBookingGroupInviteParams {
   hasOtherActiveBookings: boolean;
 }
 
-/** 门店与本轮确权优先，旧岗位缺城市时仍可按会话事实或定位锚点邀群。 */
-async function resolveCandidateCity(
-  context: ToolBuildContext,
-  sessionService: SessionStateService | undefined,
-  logger: Logger,
-): Promise<string | null> {
-  const storeCity = collectCityGateContextInputs(context).bookingStoreCities?.[0];
-  if (storeCity) return storeCity.trim();
-  const attested = context.ledger.geo.cityAttestation?.city?.trim();
-  if (attested) return attested;
-  const sessionCity = await readSessionCityForInvite(context, sessionService, logger);
-  if (sessionCity) return sessionCity;
-  for (const anchor of [...(context.ledger.geo.anchors ?? [])].reverse()) {
-    const city = anchor.city?.trim();
-    if (city) return city;
-  }
-  return null;
-}
-
 function skipped(
   reason: PostBookingGroupInviteSkipReason,
   extra: Partial<PostBookingGroupInviteOutcome> = {},
@@ -110,11 +92,17 @@ export async function runPostBookingGroupInvite(
     if (input.isAdditionalCandidate) return skipped('additional_candidate');
     if (input.hasOtherActiveBookings) return skipped('not_first_booking');
 
-    let city: string | null = null;
+    let city: string | null;
+    let sessionCity: string | null;
     try {
-      city = await resolveCandidateCity(context, sessionService, logger);
+      sessionCity = await readSessionCityForInvite(context, sessionService, logger);
+      city =
+        collectCityGateContextInputs(context).bookingStoreCities?.[0]?.trim() ||
+        getAttestedCandidateCity(context.ledger.geo.cityAttestation) ||
+        sessionCity;
     } catch (error: unknown) {
       logger.warn(`[booking] 报名后拉群读取城市异常，按城市未知跳过: ${toErrorMessage(error)}`);
+      return skipped('city_unknown');
     }
     if (!city) return skipped('city_unknown');
 
@@ -124,6 +112,7 @@ export async function runPostBookingGroupInvite(
         city,
         groupInviteService,
         sessionService,
+        resolvedSessionCity: sessionCity,
         logger,
       });
       switch (pipeline.kind) {

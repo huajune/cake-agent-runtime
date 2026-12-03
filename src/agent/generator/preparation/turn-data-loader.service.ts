@@ -6,6 +6,11 @@ import { MemoryService } from '@memory/memory.service';
 import { GroupResolverService } from '@biz/group-task/services/group-resolver.service';
 import { GroupMembershipService } from '@biz/group-task/services/group-membership.service';
 import type { GroupContext } from '@biz/group-task/group-task.types';
+import {
+  collectAvailableGroupCities,
+  summarizeCityGroupInventory,
+  type CityGroupInventory,
+} from '@biz/group-task/group-inventory.util';
 import { HostingMemberConfigService } from '@biz/hosting-config/services/hosting-member-config.service';
 import { BrandStateService, type TurnBrandContext } from '@memory/short-term/brand-state.service';
 import { ChatSessionService } from '@biz/message/services/chat-session.service';
@@ -14,7 +19,6 @@ import type { BrandItem } from '@sponge/sponge.types';
 import { StrategyConfigService } from '@biz/strategy/services/strategy-config.service';
 import type { StrategyConfigRecord } from '@biz/strategy/entities/strategy-config.entity';
 import { GeocodingService } from '@infra/geocoding/geocoding.service';
-import { normalizeCityName as normalizeCity } from '@resolution/geo';
 import {
   parseLocationShareCoordinates,
   parseTimeContextAt,
@@ -30,7 +34,6 @@ import type {
   BookingPromptSnapshot,
   RealtimeGroupStatus,
 } from '../context/sections/semantic/memory.section';
-import type { GroupInventoryPromptView } from '../context/sections/working/group-inventory.section';
 import type { NormalizedTurnInput } from './conversation-normalizer';
 import type { TurnStartMemory } from './prompt-memory-adjudicator';
 import { BookingContextLoaderService } from './booking-context-loader.service';
@@ -74,7 +77,7 @@ export interface TurnSourceSnapshot {
   memory: TurnStartMemory;
   booking: BookingPromptSnapshot;
   realtimeGroups: RealtimeGroupStatus[];
-  groupInventory: GroupInventoryPromptView | undefined;
+  groupInventory: CityGroupInventory | undefined;
   /** 加载成功的本轮群库中有空位的城市。缺省为资源未知。 */
   availableGroupCities?: ReadonlySet<string>;
   accountIdentity: { nickname: string | null; gender: string | null };
@@ -237,14 +240,7 @@ export class TurnDataLoaderService {
         booking,
         realtimeGroups,
         groupInventory: buildGroupInventoryView(memory, groups, this.groupMemberLimit, geo?.city),
-        availableGroupCities:
-          groups &&
-          new Set(
-            groups
-              .filter((group) => hasGroupCapacity(group, this.groupMemberLimit))
-              .map((group) => normalizeCity(group.city))
-              .filter((city): city is string => Boolean(city)),
-          ),
+        availableGroupCities: groups && collectAvailableGroupCities(groups, this.groupMemberLimit),
         accountIdentity,
         strategyConfig,
         visualFacts:
@@ -496,43 +492,20 @@ function buildEnrichmentIdentity(params: GeneratorInvokeParams): CandidateIdenti
   };
 }
 
-function hasGroupCapacity(group: GroupContext, memberLimit: number): boolean {
-  return (
-    Boolean(group.imRoomId) && (group.memberCount === undefined || group.memberCount < memberLimit)
-  );
-}
-
 /** 本轮确权城市优先于旧会话城市；资源读取失败时保留未知。 */
 export function buildGroupInventoryView(
   memory: TurnStartMemory,
   groups: GroupContext[] | undefined,
   groupMemberLimit: number,
   geoCity?: string,
-): GroupInventoryPromptView | undefined {
+): CityGroupInventory | undefined {
   const city =
     geoCity?.trim() ||
     projectTurnHints(memory.turnHints, { minConfidence: 'high' })?.preferences.city?.value ||
     unwrapSessionFacts(memory.shortTerm.sessionState?.facts ?? null, {
       minConfidence: 'high',
     })?.preferences.city?.value?.trim();
-  if (!city || !groups) return undefined;
-
-  const normalizedTargetCity = normalizeCity(city);
-  const cityGroups = groups.filter((group) => normalizeCity(group.city) === normalizedTargetCity);
-  const byIndustry = new Map<string, { groupCount: number; availableCount: number }>();
-  for (const group of cityGroups) {
-    const industry = group.industry ?? '未分类';
-    const entry = byIndustry.get(industry) ?? { groupCount: 0, availableCount: 0 };
-    entry.groupCount += 1;
-    if (hasGroupCapacity(group, groupMemberLimit)) {
-      entry.availableCount += 1;
-    }
-    byIndustry.set(industry, entry);
-  }
-  const industries = Array.from(byIndustry.entries())
-    .sort((left, right) => right[1].groupCount - left[1].groupCount)
-    .map(([industry, stats]) => ({ industry, ...stats }));
-  return { city, industries };
+  return city && groups ? summarizeCityGroupInventory(city, groups, groupMemberLimit) : undefined;
 }
 
 function selectWindowVisualFacts<T extends { messageId: string; timestamp?: string | null }>(

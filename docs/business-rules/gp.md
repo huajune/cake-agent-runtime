@@ -141,15 +141,24 @@ R8 的配置变更见[定向迁移](../../supabase/migrations/20261110080000_rem
 
 ## GP-10 拉群时机与后续边界
 
-首次报名自动邀群优先使用本次工单对应岗位的门店城市。岗位缺城市时，依次取本轮工具确权、高置信会话城市、定位锚点。来源为 2026-12-01 WP4，BadCase `by1w9i38`、`qmmu39y6`。
+首次报名自动邀群优先使用候选人本人本次预约门店的城市。门店缺城市时，先取本轮已确权且非全国搜索所得的候选人城市，再取高置信会话城市。原始参考地址和坐标仅支撑检索。门店优先的历史来源为 2026-12-01 WP4，BadCase `by1w9i38`、`qmmu39y6`。
 
 按当前邀群契约选择城市与群，已有邀请走去重；无岗收口后不主动续推，候选人提出新诉求时再处理。报名后的群用途与报名回执一致。invite_card 成功只代表邀请已发送，不代表候选人已入群；direct_add 和已核实 alreadyInGroup 分别说明本轮直接加入和原已在群。invitedGroups 邀请记录不能证明成员状态。
+
+群库按城市和行业统计。群有房间 ID，且人数未知或低于容量上限，才计入可用数。首版回复、回复修复和实际邀群共用该标准。全城可用数为零时，回复说明暂无可用群。群库调用返回错误时，库存保持未知。回复修复优先读取首版本轮确权的城市，全国搜索唯一结果除外，再回退到高置信会话城市。
 
 - 状态：现行基线
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/reengagement/scenario-registry.ts#generationPolicy`
 - 落点：`src/tools/invite/invite-city-gate.ts`
 - 落点：`src/tools/invite/post-booking-group-invite.ts#runPostBookingGroupInvite`
+- 落点：`src/biz/group-task/group-inventory.util.ts#hasGroupCapacity`
+- 落点：`src/biz/group-task/group-inventory.util.ts#summarizeCityGroupInventory`
+- 落点：`src/agent/reply-repair/reply-repair-context.provider.ts#ReplyRepairContextProvider`
+- 验证：`tests/agent/generator/preparation/turn-data-loader.service.spec.ts`
+- 验证：`tests/agent/reply-repair/reply-repair-context.provider.spec.ts`
+- 验证：`tests/agent/reply-repair/reply-repair.agent.spec.ts`
+- 验证：`tests/biz/group-task/services/group-invite.service.spec.ts`
 - 验证：`tests/tools/invite/post-booking-group-invite.spec.ts`
 - 验证：`tests/tools/tool/duliday-interview-booking.tool.spec.ts`
 - 落点：`src/tools/invite-to-group.tool.ts#buildInviteToGroupTool`

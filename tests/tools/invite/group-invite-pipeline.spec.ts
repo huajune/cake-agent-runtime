@@ -219,6 +219,62 @@ describe('runGroupInvitePipeline', () => {
   });
 
   describe('城市 provenance gate（第三道）', () => {
+    it.each(['job_posting', 'map_location'] as const)(
+      '群门禁区分历史 %s 与手打城市',
+      async (kind) => {
+        sessionService.getFacts.mockResolvedValue(null);
+        const raw = '[图片消息] 北京地址';
+        const sheet = finalizeVisualFactSheet(
+          { kind, fields: [{ key: 'city', value: '北京' }] },
+          raw,
+        );
+        const context = buildContext({
+          ledger: { initialVisualFacts: [{ messageId: 'history-image', content: raw, sheet }] },
+          turnInput: {
+            messages: [{ role: 'user', content: '北京' }],
+            corpusBlocks: [
+              {
+                id: 'human',
+                domain: 'evidence',
+                role: 'assistant',
+                content: '同事提到的门店在北京。',
+              },
+              {
+                id: 'image',
+                domain: 'evidence',
+                role: 'user',
+                content: [
+                  { type: 'text', text: raw },
+                  { type: 'text', text: '[引用 经理：北京] 我想看看兼职' },
+                ],
+              },
+            ],
+          },
+        });
+        context.ledger.recordGeoResolution({
+          city: '上海',
+          longitude: 121.5,
+          latitude: 31.2,
+          areaName: null,
+          areaLevelQuery: false,
+          evidence: '候选人定位分享',
+          source: 'location_share',
+        });
+        expect((await run({ context, city: '北京' })).kind).toBe(
+          kind === 'map_location' ? 'invited' : 'city_rejected',
+        );
+        expect((await run({ context, city: '上海' })).kind).toBe('invited');
+      },
+    );
+    it.each([
+      { resolvedSessionCity: null, kind: 'city_rejected' },
+      { resolvedSessionCity: '南京', kind: 'invited' },
+    ])('复用调用方读过的会话城市 $resolvedSessionCity', async ({ resolvedSessionCity, kind }) => {
+      sessionService.getFacts.mockResolvedValue(cityFact('南京'));
+      const result = await run({ city: '南京', resolvedSessionCity });
+      expect(result.kind).toBe(kind);
+      expect(sessionService.getFacts).not.toHaveBeenCalled();
+    });
     it('city 无任何出处（无会话事实、原文未提、无地名推断）：city_rejected/city_unverified', async () => {
       sessionService.getFacts.mockResolvedValue(null);
 

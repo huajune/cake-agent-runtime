@@ -279,6 +279,11 @@ describe('TurnDataLoaderService', () => {
         industry: '餐饮',
         memberCount: 100,
       },
+      { imRoomId: '', groupName: '无房间 ID', city: '上海市', industry: '餐饮', memberCount: 1 },
+      { imRoomId: 'room-2', groupName: '已满群', city: '北京', industry: '餐饮', memberCount: 200 },
+      { imRoomId: '', groupName: '待建群', city: '天津', industry: '餐饮' },
+      { imRoomId: 'room-3', groupName: '杭州餐饮群', city: '杭州市', industry: '餐饮' },
+      { imRoomId: 'room-4', groupName: '杭州零售群', city: '杭州', industry: '零售' },
     ];
     const booking = {
       load: jest.fn().mockResolvedValue({ state: 'none' }),
@@ -361,10 +366,10 @@ describe('TurnDataLoaderService', () => {
         memory,
         booking: { state: 'none' },
         realtimeGroups: [{ groupName: '上海餐饮群', city: '上海' }],
-        availableGroupCities: new Set(['上海']),
+        availableGroupCities: new Set(['上海', '杭州']),
         groupInventory: {
           city: '上海',
-          industries: [{ industry: '餐饮', groupCount: 1, availableCount: 1 }],
+          industries: [{ industry: '餐饮', groupCount: 2, availableCount: 1 }],
         },
         accountIdentity: { nickname: '小蛋', gender: '女' },
         strategyConfig: strategyRecord,

@@ -1,12 +1,15 @@
-import {
-  isRecognizedCityName,
-  normalizeCityName,
-  resolveCityFromDistrict,
-  resolveCityFromLocation,
-  scanGeoSignalsFromText,
-} from '@resolution/geo';
+import { isRecognizedCityName, resolveCityFromDistrict } from './administrative-area.resolver';
+import { normalizeCityName } from './geo-name.normalizer';
+import { resolveCityFromLocation } from './place-alias.resolver';
+import { scanGeoSignalsFromText } from './geo-text-scan';
 import { isVisualDescriptionText } from '@resolution/signal/markers';
 import type { CandidateFactProducer } from '@resolution/candidate/types';
+import type { CityAttestation } from '@shared-types/turn.types';
+
+/** 全国搜索返回的城市只描述命中坐标，不能用作候选人的所属城市。 */
+export function getAttestedCandidateCity(attestation?: CityAttestation): string | null {
+  return attestation?.nationwideSearch ? null : attestation?.city?.trim() || null;
+}
 
 export interface CityEvidenceClaim {
   value: string;

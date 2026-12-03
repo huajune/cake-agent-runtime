@@ -279,7 +279,6 @@ export function resolveToolContextModel(input: {
     },
     turnInput: {
       messages: normalizedMessages,
-      availableGroupCities: input.availableGroupCities,
       humanTakeoverActive: input.humanTakeoverActive ?? false,
       corpusBlocks: conversationCorpusBlocks,
       currentUserMessage,
@@ -291,6 +290,7 @@ export function resolveToolContextModel(input: {
       geocodeLocationAnchor,
     },
     runtime: {
+      availableGroupCities: input.availableGroupCities,
       hasNewerUserInput: params.hasNewerUserInput,
       strategySource: params.strategySource,
       thresholds,

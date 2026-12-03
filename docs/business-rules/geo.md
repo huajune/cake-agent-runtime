@@ -54,12 +54,17 @@
 
 本轮本人预约的门店城市按预约来源供邀群核对。代报与未核验的同号工单只供人工核实，候选人的定位确权仍由地理账本维护。
 
+地理编码的城市入参和邀群共用城市出处门。定位分享优先于同轮异城地址解析，全国搜索的唯一结果可供查岗使用坐标。群邀请仍须有独立的候选人城市证据。
+
 - 状态：现行基线
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/tools/geocode.tool.ts#buildGeocodeTool`
-- 落点：`src/tools/invite/invite-city-gate.ts`
+- 落点：`src/tools/invite/invite-city-gate.ts#buildCityGateInput`
+- 落点：`src/tools/invite/post-booking-group-invite.ts#runPostBookingGroupInvite`
 - 验证：`tests/tools/tool/geocode.tool.spec.ts`
 - 验证：`tests/tools/invite/invite-city-gate.spec.ts`
+- 验证：`tests/tools/tool/invite-to-group.tool.spec.ts`
+- 验证：`tests/tools/invite/post-booking-group-invite.spec.ts`
 - 落点：`src/resolution/geo/geo-text-scan.ts#scanGeoSignalsFromText`
 - 验证：`tests/resolution/geo/geo-text-scan.spec.ts`
 - 落点：`src/agent/guardrail/tool/tool-guardrail.catalog.ts#TOOL_GATE.INVITE_CITY_PROVENANCE`

@@ -4,6 +4,7 @@ import { LlmExecutorService } from '@/llm/llm-executor.service';
 import { ModelRole } from '@/llm/llm.types';
 import type { AgentToolCall } from '@agent/generator/generator.types';
 import { buildDateTimeGroundingLines } from '@agent/generator/context/sections/working/datetime.section';
+import { formatGroupInventoryLines } from '@agent/generator/context/sections/working/group-inventory.section';
 import type { GuardViolation } from '@shared-types/guardrail.contract';
 import type { TurnLedger } from '@shared-types/turn.types';
 import { GROUP_INVITE_DELIVERY } from '@shared-types/group-invite.types';
@@ -29,8 +30,8 @@ export interface ReplyRepairInput {
   feedbackToGenerator?: string;
   ruleIds: string[];
   toolCalls: AgentToolCall[];
-  /** 首版回合账本；视觉事实以它为准，缺省时只剩 save_image_description 降级描述。 */
-  turnLedger?: Pick<TurnLedger, 'visual'>;
+  /** 首版回合的视觉与城市证据。 */
+  turnLedger?: Pick<TurnLedger, 'visual' | 'geo'>;
   redLines?: string[];
   committedSideEffects?: string;
   repairContext?: ReplyRepairContext;
@@ -161,7 +162,6 @@ export class ReplyRepairAgent {
     return parts.length > 0 ? parts.join('\n') : '按出站守卫意见修订原回复。';
   }
 
-  // 纯 section 布局：各行块已由 provider 渲染好，这里只套标题、拼版。
   private formatRepairContext(context: ReplyRepairContext | undefined): string {
     if (!context) return '（未提供）';
     const sections: string[] = [];
@@ -179,7 +179,13 @@ export class ReplyRepairAgent {
     add('## 相关岗位', context.jobLines);
     add('## 已邀请入群', context.invitedGroupLines);
     if (context.groupInventory) {
-      add(`## 可用群库（${context.groupInventory.city}）`, context.groupInventory.lines);
+      add(
+        `## 可用群库（${context.groupInventory.city}）`,
+        formatGroupInventoryLines(
+          context.groupInventory,
+          '- 该城市暂无可用兼职群。不要承诺拉群、进群或发群邀请。',
+        ),
+      );
     }
     if (context.warnings?.length) {
       add(

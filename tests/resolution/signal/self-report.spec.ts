@@ -29,6 +29,13 @@ describe('出处池 · 自陈材料准入', () => {
   const sheets = (entries: Array<[string, FinalizedVisualFactSheet]>) =>
     new Map(entries.map(([content, sheet]) => [content.trim(), sheet] as const));
 
+  it('城市出处只取同条消息的手打部分，不读取本人简历的工作地点', () => {
+    const content = '[图片消息] 简历：曾在顺义区工作';
+    const messages = [{ role: 'user', content: [{ type: 'text', text: content }, { type: 'text', text: '我在上海' }] }];
+    expect(extractCandidateTexts(messages, { includeVisualSelfReports: false })).toEqual(['我在上海']);
+    expect(extractCandidateTexts(messages)[0]).toContain('顺义区');
+  });
+
   it('回归：证件 sheet 在场时，本人健康证原话进出处池', () => {
     const texts = extractCandidateTexts([userMessage(CERT_DESC)], {
       visualSheetsByContent: sheets([[CERT_DESC, certSheet]]),

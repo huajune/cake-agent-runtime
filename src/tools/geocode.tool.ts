@@ -28,18 +28,18 @@ import {
   hasGenericAmbiguousSuffix,
   isRecognizedCityName,
   isUniqueDistrictMatch,
-  maskCityPrefixedBusinessNames,
-  mentionsPlaceNameStandalone,
+  resolveContactRegionHints,
+  normalizeProvinceName,
   normalizeCityName,
   normalizeDistrictForLookup,
   resolveProvinceFromAdministrativeArea,
   scanGeoSignalsFromText,
 } from '@resolution/geo';
-import { getAvailableSpongeProvinces, normalizeProvinceName } from '@sponge/sponge.enums';
 import type { ToolBuildContext, ToolBuilder } from '@shared-types/tool.types';
 import type { GeocodeLocationAnchor } from '@shared-types/turn.types';
 import { buildToolError, TOOL_ERROR_TYPES } from '@tools/shared/tool-error-types';
 import {
+  buildCityGateInput,
   collectCityGateContextInputs,
   evaluateInviteCityGate,
   type InviteCityGateVerdict,
@@ -206,7 +206,7 @@ function buildSessionCityConflictNotice(
   context: ToolBuildContext,
   c: GeocodeCandidate,
 ): string | null {
-  const sessionCityRaw = readArchiveCity(context);
+  const sessionCityRaw = context.archive.confirmedCity ?? null;
   const sessionCity = normalizeCityName(sessionCityRaw);
   const resolvedCity = normalizeCityName(c.city);
   if (!sessionCity || !resolvedCity || sessionCity === resolvedCity) return null;
@@ -238,29 +238,18 @@ interface CityProvenance {
   ignored: IgnoredCityInput | null;
 }
 
-function readArchiveCity(context: ToolBuildContext): string | null {
-  const cityFact = context.archive.sessionFacts?.preferences?.city;
-  return typeof cityFact === 'string' ? cityFact : (cityFact?.value ?? null);
-}
-
 /** 以工具上下文跑一次城市出处门（与 invite 同一套出处档）。 */
 function evaluateCityProvenance(
   context: ToolBuildContext,
   requestedCity: string,
   ignoreSessionCity = false,
 ): InviteCityGateVerdict {
-  return evaluateInviteCityGate({
-    requestedCity,
-    sessionCity: ignoreSessionCity ? null : readArchiveCity(context),
-    userTexts: extractUserTexts(context.turnInput.messages),
-    geoSignalCities: context.ledger.geo.signalCities,
-    turnResolvedCities: [
-      ...context.ledger.geo.anchors.map((anchor) => anchor.city),
-      context.turnInput.geocodeLocationAnchor?.city ?? '',
-    ].filter(Boolean),
-    turnVisualSheets: context.ledger.visual.allSheets,
-    ...collectCityGateContextInputs(context),
-  });
+  return evaluateInviteCityGate(
+    buildCityGateInput(context, {
+      requestedCity,
+      sessionCity: ignoreSessionCity ? null : (context.archive.confirmedCity ?? null),
+    }),
+  );
 }
 
 /**
@@ -323,32 +312,16 @@ function collectContextCities(context: ToolBuildContext): string[] {
   return [...cities];
 }
 
-const provinceByHint = new Map(
-  getAvailableSpongeProvinces().map((name) => [normalizeProvinceName(name), name]),
-);
-
-/** 联系人备注只做反证；不能据此确权城市或向候选人披露备注。 */
+/** 联系人备注仅作反证，不能据此确权城市或向候选人披露备注。 */
 function hasConflictingContactRegion(contactName: string | undefined, candidate: GeocodeCandidate) {
-  if (!contactName) return false;
-  const name = maskCityPrefixedBusinessNames(contactName);
-  const city = scanGeoSignalsFromText(name).city;
-  const candidateCity = normalizeCityName(candidate.city);
-  if (city?.evidence === 'explicit_city' || city?.evidence === 'municipality_compact') {
-    const hint = normalizeCityName(city.value);
-    const province = hint && provinceByHint.get(hint);
-    if ((!province || province.endsWith('市')) && hint !== candidateCity) return true;
-  }
-  const municipalProvince = candidateCity && provinceByHint.get(candidateCity);
-  const province =
-    candidate.province ||
-    (municipalProvince?.endsWith('市')
-      ? municipalProvince
-      : resolveProvinceFromAdministrativeArea(candidate.city));
-  if (!province) return false;
-  const hints = [...provinceByHint.keys()].filter((hint) =>
-    mentionsPlaceNameStandalone(name, hint),
+  const hints = resolveContactRegionHints(contactName);
+  if (hints.city && hints.city !== normalizeCityName(candidate.city)) return true;
+  const province = candidate.province || resolveProvinceFromAdministrativeArea(candidate.city);
+  return Boolean(
+    province &&
+      hints.provinces.length &&
+      !hints.provinces.includes(normalizeProvinceName(province)),
   );
-  return hints.length > 0 && !hints.includes(normalizeProvinceName(province));
 }
 
 /**
@@ -391,7 +364,7 @@ function resolveNationwideCityConfirmation(params: {
     !(isRecognizedCityName(compact) && normalizeCityName(compact) === resolvedCity) &&
     !isUniqueDistrictMatch(compact, candidate.district);
   const groupOrBookingConflict = contextCities.length > 0 && !contextCities.includes(resolvedCity);
-  const sessionCity = normalizeCityName(readArchiveCity(context));
+  const sessionCity = normalizeCityName(context.archive.confirmedCity ?? null);
   const sessionConflict = Boolean(
     sessionCity && sessionCity !== resolvedCity && isRecognizedCityName(sessionCity),
   );
@@ -450,20 +423,21 @@ function buildUniqueResult(params: {
    * （「南海桂城上海村」被纠偏成上海「海上海」）。
    */
   requireEchoOf?: string;
-  /** 本次是 city=null 的全国搜索（无锚点/无地址行政回显印证）；城市确权只记 medium。 */
-  nationwideSearch?: boolean;
+  /** 通过城市出处门的原查询范围，参考地址的纠偏范围仅用于选坐标。 */
+  requestedCity: string | null;
   ignoredCity?: IgnoredCityInput | null;
   /** 返回候选同时符合适用锚点的城市与区县。 */
   anchoredByCity?: boolean;
 }) {
-  const { context, candidate, queryAddress, extra, requireEchoOf, nationwideSearch, ignoredCity } =
-    params;
+  const { context, candidate, queryAddress, extra, requireEchoOf, ignoredCity } = params;
   const messages = geoDialogueMessages(context);
   const districtStart = candidate.district
     ? candidate.formattedAddress.indexOf(candidate.district)
     : -1;
   const districtAddress = districtStart >= 0 ? candidate.formattedAddress.slice(districtStart) : '';
   const normalizedCandidateCity = normalizeCityName(candidate.city);
+  const nationwideSearch =
+    !params.requestedCity || normalizeCityName(params.requestedCity) !== normalizedCandidateCity;
   const placeKeys = [
     candidate.poiName?.trim(),
     candidate.formattedAddress,
@@ -493,7 +467,7 @@ function buildUniqueResult(params: {
         collectContextCities(context).length > 0 &&
         !collectContextCities(context).includes(normalizedCandidateCity)) ||
       (() => {
-        const sessionCity = normalizeCityName(readArchiveCity(context));
+        const sessionCity = normalizeCityName(context.archive.confirmedCity ?? null);
         return Boolean(
           sessionCity &&
             sessionCity !== normalizedCandidateCity &&
@@ -536,7 +510,7 @@ function buildUniqueResult(params: {
       ...(extra ?? {}),
     };
   }
-  recordResolvedAnchor(context, candidate, queryAddress, nationwideSearch === true);
+  recordResolvedAnchor(context, candidate, queryAddress, nationwideSearch);
   const conflictNotice = cityConfirmed
     ? undefined
     : buildSessionCityConflictNotice(context, candidate);
@@ -795,7 +769,7 @@ export function buildGeocodeTool(geocodingService: GeocodingService): ToolBuilde
               candidate: anchor,
               queryAddress: trimmedAddress,
               ignoredCity: cityProvenance.ignored,
-              nationwideSearch: !normalizedCity,
+              requestedCity: normalizedCity,
               anchoredByCity: Boolean(applicableAnchor.city),
             });
           }
@@ -815,7 +789,7 @@ export function buildGeocodeTool(geocodingService: GeocodingService): ToolBuilde
                 candidate: pickAnchorCandidate(administrativelyEchoed),
                 queryAddress: trimmedAddress,
                 ignoredCity: cityProvenance.ignored,
-                nationwideSearch: !normalizedCity,
+                requestedCity: normalizedCity,
                 extra: {
                   contextCorrection: {
                     applied: false,
@@ -851,7 +825,7 @@ export function buildGeocodeTool(geocodingService: GeocodingService): ToolBuilde
               candidate: anchor,
               queryAddress: contextualAddress,
               ignoredCity: cityProvenance.ignored,
-              nationwideSearch: !contextualCity,
+              requestedCity: normalizedCity,
               anchoredByCity: Boolean(applicableAnchor.city),
               ...(crossCityCorrection ? { requireEchoOf: trimmedAddress } : {}),
               extra: {
@@ -920,7 +894,7 @@ export function buildGeocodeTool(geocodingService: GeocodingService): ToolBuilde
             candidate: anchor,
             queryAddress: trimmedAddress,
             ignoredCity: cityProvenance.ignored,
-            nationwideSearch: !normalizedCity,
+            requestedCity: normalizedCity,
           });
         }
 

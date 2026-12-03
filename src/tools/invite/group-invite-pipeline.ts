@@ -6,11 +6,10 @@ import type {
   GroupInviteService,
 } from '@biz/group-task/services/group-invite.service';
 import type { SessionStateService } from '@memory/short-term/session-state.service';
-import { extractUserTexts } from '@resolution/signal/dialogue';
 import type { ToolBuildContext } from '@shared-types/tool.types';
 import { canUseFactForAction } from '@tools/shared/action-confidence';
 import {
-  collectCityGateContextInputs,
+  buildCityGateInput,
   evaluateInviteCityGate,
   type InviteCityGateVerdict,
 } from './invite-city-gate';
@@ -36,6 +35,8 @@ export interface GroupInvitePipelineParams {
   industry?: string;
   groupInviteService: GroupInviteService;
   sessionService?: SessionStateService;
+  /** 自动拉群选城已读取的会话事实；null 表示读过但无可用城市。 */
+  resolvedSessionCity?: string | null;
   logger: Logger;
 }
 
@@ -127,23 +128,13 @@ export async function runGroupInvitePipeline(
 
   // 城市 provenance gate（防拉错城市群）：city 必须能追溯到会话城市事实、候选人原文城市名、
   // geo 地名白名单推断、本轮 geocode 确权或本轮地图截图，模型自报不构成依据。
-  const sessionCity = await readSessionCityForInvite(context, sessionService, logger);
-  const cityGateVerdict = evaluateInviteCityGate({
-    requestedCity: city,
-    sessionCity,
-    userTexts: extractUserTexts(context.turnInput.messages),
-    geoSignalCities: context.ledger.geo.signalCities,
-    // 同轮 geocode unique / 定位分享确权城市：补"轮末写档、下轮生效"的时序空档。
-    // cityAttestation 与 anchors 同源（amap 解析 / 定位消息），定位分享 seed 可能只有
-    // attestation 没有坐标锚点，两者都作第四档出处。
-    turnResolvedCities: [
-      ...(context.ledger.geo.anchors ?? []).map((anchor) => anchor.city),
-      context.ledger.geo.cityAttestation?.city ?? null,
-    ],
-    turnVisualSheets: context.ledger.visual.allSheets,
-    // 已在群城市 / 在途预约门店城市 / 候选人对「你在 X 对吧」的肯定应答（2026-10-19 新增三档）。
-    ...collectCityGateContextInputs(context),
-  });
+  const sessionCity =
+    params.resolvedSessionCity === undefined
+      ? await readSessionCityForInvite(context, sessionService, logger)
+      : params.resolvedSessionCity;
+  const cityGateVerdict = evaluateInviteCityGate(
+    buildCityGateInput(context, { requestedCity: city, sessionCity }),
+  );
   if (cityGateVerdict.decision === 'reject') {
     return { kind: 'city_rejected', verdict: cityGateVerdict };
   }

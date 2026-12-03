@@ -1,4 +1,5 @@
 import {
+  buildCityGateInput,
   collectCityGateContextInputs,
   evaluateInviteCityGate,
 } from '@tools/invite/invite-city-gate';
@@ -261,7 +262,7 @@ describe('evaluateInviteCityGate', () => {
         requestedCity: '佛山市',
         sessionCity: null,
         userTexts: ['高明万悦天地这边有招人吗'],
-        turnResolvedCities: ['佛山市'],
+        attestedCity: '佛山市',
       });
       expect(verdict).toEqual({ decision: 'allow', matchedBy: 'turn_geocode' });
     });
@@ -274,7 +275,7 @@ describe('evaluateInviteCityGate', () => {
         requestedCity: '上海市',
         sessionCity: null,
         userTexts: ['这附近有日结工作吗？'],
-        turnResolvedCities: ['上海'],
+        attestedCity: '上海',
       });
       expect(verdict).toEqual({ decision: 'allow', matchedBy: 'turn_geocode' });
     });
@@ -284,7 +285,7 @@ describe('evaluateInviteCityGate', () => {
         requestedCity: '佛山',
         sessionCity: '上海',
         userTexts: ['高明万悦天地这边有招人吗'],
-        turnResolvedCities: ['佛山市'],
+        attestedCity: '佛山市',
       });
       expect(verdict).toEqual({ decision: 'allow', matchedBy: 'turn_geocode' });
     });
@@ -294,17 +295,17 @@ describe('evaluateInviteCityGate', () => {
         requestedCity: '广州',
         sessionCity: null,
         userTexts: ['高明万悦天地这边有招人吗'],
-        turnResolvedCities: ['佛山市'],
+        attestedCity: '佛山市',
       });
       expect(verdict).toEqual({ decision: 'reject', reason: 'city_unverified' });
     });
 
-    it('null/empty anchors are ignored safely', () => {
+    it.each([null, undefined, ''])('缺少本轮确权城市 %s 时拒绝', (attestedCity) => {
       const verdict = evaluateGate({
         requestedCity: '杭州',
         sessionCity: null,
         userTexts: [],
-        turnResolvedCities: [null, undefined, ''],
+        attestedCity,
       });
       expect(verdict).toEqual({ decision: 'reject', reason: 'city_unverified' });
     });
@@ -527,16 +528,54 @@ describe('evaluateInviteCityGate', () => {
         },
         turnInput: { messages },
       });
-      expect(collectCityGateContextInputs(ctx)).toEqual({
+      const options = { requestedCity: '佛山', sessionCity: null };
+      expect(buildCityGateInput(ctx, options)).toMatchObject({
+        userTexts: ['你好'],
         realtimeGroupCities: ['佛山'],
         bookingStoreCities: ['佛山市'],
         dialogueMessages: messages,
       });
-      expect(collectCityGateContextInputs(createToolContext())).toEqual({
+      expect(buildCityGateInput(createToolContext(), options)).toMatchObject({
+        userTexts: [],
         realtimeGroupCities: [],
         bookingStoreCities: [],
         dialogueMessages: [],
       });
+    });
+
+    it('优先按证据分域读取手打原话和问答，同条图片描述与引用不进原话', () => {
+      const ctx = createToolContext({
+        turnInput: {
+          messages: [{ role: 'user', content: '我在北京' }],
+          corpusBlocks: [
+            { id: 'rule', domain: 'teaching', role: 'user', content: '我在北京' },
+            { id: 'result', domain: 'tool_result', role: 'user', content: '我在北京' },
+            { id: 'question', domain: 'evidence', role: 'assistant', content: '你是在南京对吧？' },
+            {
+              id: 'reply',
+              domain: 'evidence',
+              role: 'user',
+              content: [
+                { type: 'text', text: '[引用 经理：北京]' },
+                { type: 'text', text: '[图片消息] 上海招聘海报，地址在北京' },
+                { type: 'text', text: '我在苏州' },
+              ],
+            },
+          ],
+        },
+      });
+      const input = buildCityGateInput(ctx, { requestedCity: '北京', sessionCity: null });
+      expect(input.userTexts).toEqual(['我在苏州']);
+      expect(input.dialogueMessages).toHaveLength(2);
+      expect(evaluateInviteCityGate(input).decision).toBe('reject');
+      expect(evaluateInviteCityGate({ ...input, requestedCity: '苏州' })).toEqual({
+        decision: 'allow',
+        matchedBy: 'user_text',
+      });
+      ctx.turnInput.corpusBlocks = [];
+      expect(
+        buildCityGateInput(ctx, { requestedCity: '北京', sessionCity: null }).userTexts,
+      ).toEqual([]);
     });
   });
 });

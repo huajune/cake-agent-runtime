@@ -1034,7 +1034,7 @@ describe('buildInviteToGroupTool', () => {
     const executeToolWithSession = async (
       input: { city: string; industry?: string },
       sessionService: unknown,
-      overrideContext?: InviteContextOverrides,
+      context: InviteContextOverrides | ToolBuildContext = {},
     ) => {
       const service = await createGroupInviteService();
       const groupInviteService = {
@@ -1042,7 +1042,7 @@ describe('buildInviteToGroupTool', () => {
         preflightExistingMembership: jest.fn().mockResolvedValue(null),
       } as unknown as GroupInviteService;
       const builder = buildInviteToGroupTool(groupInviteService, sessionService as any);
-      const builtTool = builder(buildContext(overrideContext));
+      const builtTool = builder('ledger' in context ? context : buildContext(context));
       return builtTool.execute(input as any, {
         toolCallId: 'test',
         context: {},
@@ -1071,6 +1071,66 @@ describe('buildInviteToGroupTool', () => {
       expect(result.errorType).toBe(TOOL_ERROR_TYPES.INVITE_CITY_UNVERIFIED);
       expect(result._replyInstruction).toContain('询问候选人所在城市');
       expect(mockGroupResolver.resolveGroups).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      {
+        share: false,
+        sessionCity: null,
+        city: '北京',
+        expected: TOOL_ERROR_TYPES.INVITE_CITY_UNVERIFIED,
+      },
+      {
+        share: false,
+        sessionCity: '佛山',
+        city: '北京',
+        expected: TOOL_ERROR_TYPES.INVITE_CITY_CONFLICT,
+      },
+      { share: false, sessionCity: '佛山', city: '佛山', expected: null },
+      {
+        share: true,
+        sessionCity: null,
+        city: '北京',
+        expected: TOOL_ERROR_TYPES.INVITE_CITY_UNVERIFIED,
+      },
+      { share: true, sessionCity: null, city: '上海', expected: null },
+    ])('手动拉群核对裁决城市 $city / 定位 $share / 会话 $sessionCity', async (row) => {
+      const ctx = buildContext({ messages: [{ role: 'user', content: '王府井大街附近有兼职吗' }] });
+      if (row.share) {
+        ctx.ledger.recordGeoResolution({
+          city: '上海',
+          longitude: 121.5,
+          latitude: 31.2,
+          areaName: null,
+          areaLevelQuery: false,
+          evidence: '候选人定位分享',
+          source: 'location_share',
+        });
+      }
+      ctx.ledger.recordGeoResolution({
+        city: '北京',
+        longitude: 116.4,
+        latitude: 39.9,
+        areaName: null,
+        areaLevelQuery: false,
+        evidence: '解析参考地址',
+        source: 'geocode_unique',
+        nationwideSearch: !row.share,
+      });
+      mockGroupResolver.resolveGroups.mockResolvedValue([makeGroup({ city: row.city })]);
+      mockRoomService.addMemberEnterprise.mockResolvedValue({ errcode: 0, errmsg: 'ok' });
+      const result = await executeToolWithSession(
+        { city: row.city },
+        makeSessionService(row.sessionCity),
+        ctx,
+      );
+      if (row.expected) {
+        expect(result.errorType).toBe(row.expected);
+        expect(mockRoomService.addMemberEnterprise).not.toHaveBeenCalled();
+      } else {
+        expect(result.success).toBe(true);
+        expect(mockRoomService.addMemberEnterprise).toHaveBeenCalled();
+      }
     });
 
     it('rejects with city_conflict and expectedCity when session fact disagrees', async () => {

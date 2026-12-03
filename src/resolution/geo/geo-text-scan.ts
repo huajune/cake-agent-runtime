@@ -58,7 +58,10 @@ const TOWN_AFTER_HIT_PATTERN = /^[区县市]?[一-龥]{2,4}(?=镇|街道)/u;
  * （白名单命中 ∪ 未覆盖段 raw district，已剥前缀噪音、去重保序）与地标命中。
  * 位置分享 / "XX附近" 等消息形态相关的抽取不在本函数职责内，由 memory 侧补充。
  */
-export function scanGeoSignalsFromText(message: string): GeoTextScanResult {
+export function scanGeoSignalsFromText(
+  message: string,
+  options?: { includeAllCityHits: boolean },
+): GeoTextScanResult {
   const scannableMessage = maskCityPrefixedBusinessNames(maskSelfIntroductionValue(message));
   // 三轮串联扫描，covered 区间逐轮累积，避免后轮再去消费前轮已认领的字符
   // city / district 轮开启通名后缀拒绝："宝安公路"不再命中深圳宝安区、"上海路"不再
@@ -79,7 +82,24 @@ export function scanGeoSignalsFromText(message: string): GeoTextScanResult {
     districtScan.covered,
   );
 
-  const city = resolveCity(scannableMessage, cityScan, districtScan, locationScan);
+  const inferredCity = resolveCity(cityScan, districtScan, locationScan);
+  const nationalCityHits =
+    !inferredCity || options?.includeAllCityHits
+      ? scanWhitelistKeysByLongest(
+          scannableMessage,
+          NATIONAL_CITY_SUFFIX_TO_CITY,
+          locationScan.covered,
+        ).hits
+      : [];
+  const firstNational = nationalCityHits[0];
+  const city =
+    inferredCity ??
+    (firstNational
+      ? {
+          value: NATIONAL_CITY_SUFFIX_TO_CITY[firstNational.key],
+          evidence: 'explicit_city' as const,
+        }
+      : null);
 
   // district：白名单命中（归一化后） + 未覆盖区间全国区/县词典扫描（白名单外，不补 city）
   const whitelistDistricts = districtScan.hits.map((hit) => normalizeDistrictForLookup(hit.key));
@@ -101,7 +121,7 @@ export function scanGeoSignalsFromText(message: string): GeoTextScanResult {
 
   return {
     city,
-    cityHits: cityScan.hits,
+    cityHits: options?.includeAllCityHits ? [...cityScan.hits, ...nationalCityHits] : cityScan.hits,
     districtHits: districtScan.hits,
     locationHits: locationScan.hits,
     districts,
@@ -121,7 +141,6 @@ export function scanGeoSignalsFromText(message: string): GeoTextScanResult {
  *   - `hotspot_alias`：从 location/商圈反推
  */
 function resolveCity(
-  message: string,
   cityScan: WhitelistScanResult,
   districtScan: WhitelistScanResult,
   locationScan: WhitelistScanResult,
@@ -150,20 +169,6 @@ function resolveCity(
     return {
       value: UNIQUE_PLACE_ALIAS_TO_CITY[locationHit.key],
       evidence: 'hotspot_alias',
-    };
-  }
-
-  // 全国城市名表兜底：只接受真实"XX市"行政区划名，避免"大超市/夜市"误提取。
-  const nationalCityScan = scanWhitelistKeysByLongest(
-    message,
-    NATIONAL_CITY_SUFFIX_TO_CITY,
-    locationScan.covered,
-  );
-  const nationalCityHit = nationalCityScan.hits[0];
-  if (nationalCityHit) {
-    return {
-      value: NATIONAL_CITY_SUFFIX_TO_CITY[nationalCityHit.key],
-      evidence: 'explicit_city',
     };
   }
 

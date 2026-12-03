@@ -1,12 +1,16 @@
 // business-rules: GEO-04, GP-10
-import { normalizeCityName as normalizeCity, isConcreteCityScope } from '@resolution/geo';
 import {
+  getAttestedCandidateCity,
+  isConcreteCityScope,
   isRecognizedCityName,
   mentionsPlaceNameStandalone,
+  normalizeCityName as normalizeCity,
   scanGeoSignalsFromText,
 } from '@resolution/geo';
 import { isAssistantQuestionConfirmedInDialogue } from '@resolution/notary/dialogue-confirmation';
+import { selectEvidenceDialogueMessages } from '@resolution/signal/corpus';
 import { extractDialogueTurns } from '@resolution/signal/dialogue';
+import { extractCandidateTexts } from '@resolution/signal/self-report';
 import type { FinalizedVisualFactSheet } from '@resolution/signal/visual';
 import { mapLocationCityCandidates } from '@resolution/turn-hints/admission';
 import type { ToolBuildContext } from '@shared-types/tool.types';
@@ -21,8 +25,8 @@ import { resolveEffectiveBookingWorkOrders } from '@tools/shared/turn-job-contex
  * ② 候选人本会话原文里出现过该城市（含定位消息渲染文本），或
  * ③ 候选人原文命中 @resolution/geo 地名白名单（区名唯一映射 / 高置信地标），
  *   且推导城市与入参一致（district_inference），或
- * ④ 本轮 geocode unique 解析确权过该城市（turn_geocode），或
- * ⑤ 本轮地图截图的城市字段（turn_map_screenshot），或
+ * ④ 本轮定位分享或有城市出处的 geocode 确权（turn_geocode），或
+ * ⑤ 当前咨询段地图截图的城市字段（turn_map_screenshot），或
  * ⑥ 候选人当前已在该城市的兼职群（实时核验结果，realtime_group），或
  * ⑦ 候选人在途预约工单的门店在该城市（booking_store），或
  * ⑧ 招募经理问过「你是在 X 对吧」且候选人下一条是肯定应答（confirmed_question，
@@ -72,23 +76,14 @@ export interface InviteCityGateInput {
   userTexts: readonly string[];
   /** prep 时刻一次性扫描出的区名/地标城市集合。 */
   geoSignalCities: ReadonlySet<string>;
+  /** 地理账本裁决后的本轮候选人城市，已排除全国搜索唯一命中。 */
+  attestedCity?: string | null;
   /**
-   * 本轮 geocode unique 解析确权的城市（context.ledger.geo.anchors）。
-   *
-   * 城市确权在回合收尾才写档、下轮才进 sessionCity；geocode → job_list → invite
-   * 可能发生在同一轮，因此闸门还要直接消费本轮刚确权的
-   * 城市。这里把轮内锚点作为第四档出处直接消费——与 save_attested_city 同一
-   * 证据源（amap 解析，外生非模型自报），只是消费时机提前到轮内。
-   */
-  turnResolvedCities?: readonly (string | null | undefined)[];
-  /**
-   * 本轮视觉事实 sheet（context.ledger.visual.factSheets，visual-fact-structuring R3）。
+   * 当前咨询段的视觉事实（context.ledger.visual.allSheets）。
    * map_location 截图的城市字段是候选人位置证据，作第五档出处；job_posting 的
    * 门店城市不算，因为它不表示候选人所在地。
    */
-  turnVisualSheets?: ReadonlyArray<
-    FinalizedVisualFactSheet | { messageId: string; sheet: FinalizedVisualFactSheet }
-  >;
+  turnVisualSheets?: readonly FinalizedVisualFactSheet[];
   /**
    * 候选人当前已在的兼职群城市（与 prompt [候选人当前所在兼职群] 同源的实时核验结果，
    * 核验失败为空）。群成员关系是候选人所在城市的强外生证据。
@@ -100,16 +95,16 @@ export interface InviteCityGateInput {
    */
   bookingStoreCities?: readonly string[];
   /**
-   * 本会话对话消息（user/assistant 原始 transport messages），用于识别「招募经理问
+   * 本会话证据对话消息，用于识别「招募经理问
    * 你是在 X 对吧 → 候选人肯定应答」的确认链。
    */
   dialogueMessages?: readonly unknown[];
 }
 
-/** 工具上下文里⑥–⑧ 三档出处的统一取数，geocode 与 invite 两个消费方共用一份口径。 */
+/** 群成员和本人预约的城市也供全国搜索结果交叉核对。 */
 export function collectCityGateContextInputs(
   context: ToolBuildContext,
-): Pick<InviteCityGateInput, 'realtimeGroupCities' | 'bookingStoreCities' | 'dialogueMessages'> {
+): Pick<InviteCityGateInput, 'realtimeGroupCities' | 'bookingStoreCities'> {
   return {
     realtimeGroupCities: (context.archive.realtimeGroupCities ?? []).filter(isConcreteCityScope),
     bookingStoreCities: [
@@ -121,7 +116,23 @@ export function collectCityGateContextInputs(
         .filter(isOwnedBookingWorkOrder)
         .map((workOrder) => workOrder.storeCity),
     ].filter((city): city is string => Boolean(city && isConcreteCityScope(city))),
-    dialogueMessages: context.turnInput.messages,
+  };
+}
+
+export function buildCityGateInput(
+  context: ToolBuildContext,
+  options: Pick<InviteCityGateInput, 'requestedCity' | 'sessionCity'>,
+): InviteCityGateInput {
+  const { corpusBlocks, messages } = context.turnInput;
+  const dialogueMessages = corpusBlocks ? selectEvidenceDialogueMessages(corpusBlocks) : messages;
+  return {
+    ...options,
+    dialogueMessages,
+    userTexts: extractCandidateTexts(dialogueMessages, { includeVisualSelfReports: false }),
+    geoSignalCities: context.ledger.geo.signalCities,
+    attestedCity: getAttestedCandidateCity(context.ledger.geo.cityAttestation),
+    turnVisualSheets: context.ledger.visual.allSheets,
+    ...collectCityGateContextInputs(context),
   };
 }
 
@@ -159,10 +170,7 @@ export function evaluateInviteCityGate(input: InviteCityGateInput): InviteCityGa
   // 本轮 geocode 确权档：同样优先于 session 冲突判定——本轮解析基于候选人
   // 本轮位置线索（geocode 自身有 anchor gate 防错解析），代表当前位置；
   // 会话档案的冲突不覆盖规则仍由 saveToolAttestedCity 在收尾时把关。
-  const turnResolved = (input.turnResolvedCities ?? [])
-    .map((city) => normalizeCity(city ?? null))
-    .filter(Boolean);
-  if (turnResolved.includes(requested)) {
+  if (normalizeCity(input.attestedCity) === requested) {
     return { decision: 'allow', matchedBy: 'turn_geocode' };
   }
 
@@ -170,8 +178,8 @@ export function evaluateInviteCityGate(input: InviteCityGateInput): InviteCityGa
   // sheet 的城市字段是候选人用来指自己位置的证据，经 geo 白名单归一后作第五档
   // 出处。job_posting / 聊天截图的城市不进本档（那是门店/他人的位置）。
   const sheetCities = new Set<string>();
-  for (const entry of input.turnVisualSheets ?? []) {
-    for (const candidate of mapLocationCityCandidates('sheet' in entry ? entry.sheet : entry)) {
+  for (const sheet of input.turnVisualSheets ?? []) {
+    for (const candidate of mapLocationCityCandidates(sheet)) {
       const city = normalizeCity(
         isRecognizedCityName(candidate) ? candidate : scanGeoSignalsFromText(candidate).city?.value,
       );

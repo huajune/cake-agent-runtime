@@ -435,7 +435,7 @@ export class AgentRunnerService {
                 this.summarizeCommittedSideEffects(
                   (first.toolCalls ?? []).filter((c) => !isNoOutboundActionResult(c.result)),
                 ) || undefined,
-              repairContext: await this.buildReplyRepairContext(ctx),
+              repairContext: await this.buildReplyRepairContext(ctx, first.turnLedger),
             }),
           );
 
@@ -1010,10 +1010,12 @@ export class AgentRunnerService {
 
   private async buildReplyRepairContext(
     ctx: ReviewContext,
+    turnLedger: GeneratorRunResult['turnLedger'],
   ): Promise<ReplyRepairContext | undefined> {
     if (!this.replyRepairContextProvider || !ctx.sessionRef) return undefined;
     try {
       return await this.replyRepairContextProvider.build({
+        turnGeo: turnLedger?.geo,
         corpId: ctx.sessionRef.corpId,
         userId: ctx.sessionRef.userId,
         sessionId: ctx.sessionRef.sessionId,
