@@ -1,12 +1,11 @@
 import { normalizeDistrictForLookup, scanGeoSignalsFromText } from '@resolution/geo';
 import { normalizeCitationText, normalizedIncludes } from '@resolution/notary/text-normalization';
-import {
-  extractDialogueTurns,
-  isAffirmativeAnswer,
-  normalizeShortAnswer,
-  stripQuoteBlocks,
-} from '@resolution/signal/dialogue';
+import { extractDialogueTurns, stripQuoteBlocks } from '@resolution/signal/dialogue';
 import { stripTimeContext } from '@resolution/signal/markers';
+import {
+  hasUnreservedAffirmation,
+  readAdjacentReplies,
+} from '@resolution/notary/dialogue-confirmation';
 
 /**
  * geocode.address 的出处判定（纯函数，shadow 观测）。
@@ -179,10 +178,6 @@ function asksForThisPlace(question: string, keys: readonly string[]): boolean {
     );
 }
 
-function messageRole(message: unknown): unknown {
-  return message && typeof message === 'object' && 'role' in message ? message.role : undefined;
-}
-
 /** 「助手带求证语气提到该地点 + 候选人紧接着肯定答复」。 */
 export function isConfirmedByCandidate(
   keys: readonly string[],
@@ -196,22 +191,13 @@ export function isConfirmedByCandidate(
     keys.some((key) => key.length >= MIN_MATCH_LENGTH && normalizedIncludes(question, key));
 
   if (latestOnly) {
-    if (messageRole(messages.at(-1)) !== 'user') return false;
-    let firstAnswer = messages.length - 1;
-    while (firstAnswer > 0 && messageRole(messages[firstAnswer - 1]) === 'user') firstAnswer--;
-    if (messageRole(messages[firstAnswer - 1]) !== 'assistant') return false;
-    const [question, ...replies] = extractDialogueTurns(messages.slice(firstAnswer - 1));
-    if (question?.role !== 'assistant') return false;
-    const questionText = stripTimeContext(stripQuoteBlocks(question.text));
-    if (!confirmsPlace(questionText) || !asksForThisPlace(questionText, keys)) return false;
-    const answers = replies.map((turn) => stripQuoteBlocks(stripTimeContext(turn.text)).trim());
-    const hasReservation = (text: string) =>
-      /[不没未非无否别待错改换？?]/u.test(text.replaceAll('没错', '').replaceAll('没问题', ''));
-    if (answers.some((answer) => hasReservation(answer))) return false;
-    return answers.some((answer) => {
-      const firstClause = answer.split(/[，,。！!；;\n]/u)[0];
-      return isAffirmativeAnswer(normalizeShortAnswer(firstClause));
-    });
+    const { question, answers } = readAdjacentReplies(messages);
+    return Boolean(
+      question &&
+        confirmsPlace(question) &&
+        asksForThisPlace(question, keys) &&
+        hasUnreservedAffirmation(answers, true),
+    );
   }
   const turns = extractDialogueTurns(messages);
   for (let i = turns.length - 2; i >= 0; i -= 1) {
@@ -221,7 +207,7 @@ export function isConfirmedByCandidate(
       question.role === 'assistant' &&
       answer.role === 'user' &&
       confirmsPlace(question.text) &&
-      isAffirmativeAnswer(normalizeShortAnswer(stripQuoteBlocks(stripTimeContext(answer.text))))
+      hasUnreservedAffirmation([stripQuoteBlocks(stripTimeContext(answer.text)).trim()])
     )
       return true;
   }

@@ -122,13 +122,10 @@ export class ImageBrandBackfillService {
     // 1. Vision 补写描述 + 目录验证解析（锁外：纯读操作，不碰会话状态）。
     const resolutions = [];
     for (const item of params.missing) {
-      const description = await this.imageDescription.describeForBackfill(
-        item.messageId,
-        item.imageUrl,
-      );
-      if (!description) continue;
+      const sheet = await this.imageDescription.describeForBackfill(item.messageId, item.imageUrl);
+      if (!sheet) continue;
       try {
-        resolutions.push(...(await this.brandResolution.resolve(description, 'image_description')));
+        resolutions.push(...(await this.brandResolution.resolveImage(sheet)));
       } catch {
         // 解析失败按无品牌降级；描述本身已写回 DB，下一轮上下文可用
       }

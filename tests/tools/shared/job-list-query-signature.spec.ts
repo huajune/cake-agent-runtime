@@ -1,5 +1,6 @@
 import {
   buildJobListQuerySignature,
+  extractPositiveQueryTerms,
   REPEAT_QUERY_NOTICE,
 } from '@tools/shared/job-list-query-signature';
 
@@ -15,6 +16,31 @@ const baseInput = {
   jobIdList: [],
   salaryPeriodNameList: [],
 };
+
+describe('extractPositiveQueryTerms', () => {
+  it('只读取签名中真正参与查询的正向文本，排除名单不能借其他字段进入', () => {
+    const signature = buildJobListQuerySignature({
+      ...baseInput,
+      brandFilterMode: 'exclude',
+      brandAliasList: ['无效别名'],
+      brandIdList: [7],
+      excludeBrandNames: ['肯德基'],
+      projectNameList: ['肯德基', '春季项目'],
+      storeNameList: ['静安店'],
+      searchJobName: '后厨',
+    });
+    const lookup = jest.fn(() => '不可见');
+    expect(extractPositiveQueryTerms(signature, lookup)).toEqual(
+      ['上海', '黄浦区', '春季项目', '静安店', '后厨'].sort(),
+    );
+    expect(lookup).not.toHaveBeenCalled();
+  });
+
+  it.each(['', 'not-json', 'null', '[]', '{"brandId":["7"],"brandAlias":42}'])(
+    '无法解析的历史签名不提供查询条件 %s',
+    (signature) => expect(extractPositiveQueryTerms(signature)).toEqual([]),
+  );
+});
 
 describe('buildJobListQuerySignature', () => {
   it('相同实质过滤条件得到相同签名（badcase 6a5dc7c4ce406a6aee57bf6d 三轮同参）', () => {

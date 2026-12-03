@@ -5,7 +5,7 @@ import { MessageType } from '@enums/message-callback.enum';
 import { isHumanAgentTextMessage } from '@biz/message/utils/message-provenance.util';
 import { type GeneratorInputMessage } from '../generator.types';
 import { formatImageCountPlaceholder } from '@resolution/signal/markers';
-import { buildConversationCorpus, selectCurrentSessionMessages } from '@resolution/signal/corpus';
+import { buildConversationCorpus, selectTrailingUserMessages } from '@resolution/signal/corpus';
 import { type CorpusBlock, HUMAN_AGENT_MESSAGE_MARKER } from '@shared-types/corpus.types';
 import { StorageMessageType } from '@enums/storage-message.enum';
 import { decideLaborFormIntent, type LaborFormIntentDecision } from '@resolution/labor-form';
@@ -37,11 +37,12 @@ export function normalizeTurnInput(
   sessionWindowMaxChars: number,
 ): NormalizedTurnInput {
   const truncatedMessages = truncateToCharBudget(params.messages, sessionWindowMaxChars);
-  const currentUserMessage = trailingUserContent(truncatedMessages);
+  const currentTurnTexts = trailingUserMessages(truncatedMessages);
+  const currentUserMessage = currentTurnTexts.join('\n') || undefined;
   return {
     truncatedMessages,
     currentUserMessage,
-    currentTurnTexts: trailingUserMessages(truncatedMessages),
+    currentTurnTexts,
     laborFormIntent: decideLaborFormIntent(currentUserMessage),
   };
 }
@@ -55,26 +56,13 @@ export function normalizeTurnInput(
  *
  * 逐消息设计的判据（身份 fallback 的疑问号门、`[图片消息]` 占位的提取授权域、
  * `$` 锚定类正则）必须拿到分条消息才成立——规则轨等消费方用本函数，不要用
- * 预 join 的 trailingUserContent（PR #1000 评审 P0-1）。
+ * 拼接后的展示文本（PR #1000 评审 P0-1）。
  */
-export function trailingUserMessages(messages: GeneratorInputMessage[]): string[] {
-  const collected: string[] = [];
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const role = messages[i].role;
-    if (role === 'user') {
-      const content = messages[i].content?.trim();
-      if (content) collected.unshift(content);
-      continue;
-    }
-    if (role === 'assistant') break;
-  }
-  return collected;
-}
-
-/** 本轮用户输入以换行合并的单串形态（prompt 拼接/日志类消费方）。 */
-export function trailingUserContent(messages: GeneratorInputMessage[]): string | undefined {
-  const collected = trailingUserMessages(messages);
-  return collected.length > 0 ? collected.join('\n') : undefined;
+function trailingUserMessages(messages: GeneratorInputMessage[]): string[] {
+  const dialogue = messages.filter(({ role }) => role === 'user' || role === 'assistant');
+  return selectTrailingUserMessages(dialogue)
+    .map(({ content }) => content?.trim() ?? '')
+    .filter(Boolean);
 }
 
 /**
@@ -113,7 +101,6 @@ interface NormalizeConversationInput {
   callerKind: CallerKind;
   memoryWindow: GeneratorInputMessage[];
   passedMessages: GeneratorInputMessage[];
-  previousSessionEnd?: string;
   enableVision: boolean;
   imageUrls?: string[];
   imageMessageIds?: string[];
@@ -152,18 +139,17 @@ export function normalizeConversationWithCorpus(input: NormalizeConversationInpu
   /** 见 resolveHumanTakeoverActive；与 messages 同源同批计算，工具运行时只读。 */
   humanTakeoverActive: boolean;
 } {
-  const window = input.callerKind === CallerKind.WECOM ? input.memoryWindow : input.passedMessages;
-  let source = selectCurrentSessionMessages(window, input.previousSessionEnd);
-  if (source.length === 0) {
-    // 缓存滞后时保留本轮回调。仅有历史窗口的回放仍需把原消息传给模型。
-    source = input.passedMessages.length > 0 ? input.passedMessages : window;
-  }
+  const source =
+    input.callerKind === CallerKind.WECOM && input.memoryWindow.length
+      ? input.memoryWindow
+      : input.passedMessages;
   const normalized = toModelMessages(source, input.enableVision);
   if (input.imageUrls?.length && input.enableVision) {
     injectImageParts(normalized, input.imageUrls, input.imageMessageIds, input.visualMessageTypes);
   }
   const semanticMessages = normalized.map((message, index) => ({
     role: source[index]?.role ?? message.role,
+    messageId: source[index]?.messageId,
     content: message.content,
   }));
   return {
@@ -272,12 +258,8 @@ function injectImageParts(
 }
 
 function collectTrailingUserIndexes(messages: ModelMessage[]): number[] {
-  const indexes: number[] = [];
-  for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i].role !== 'user') break;
-    indexes.unshift(i);
-  }
-  return indexes;
+  const trailing = selectTrailingUserMessages(messages);
+  return trailing.map((_, index) => messages.length - trailing.length + index);
 }
 
 function findLastUserIndex(messages: ModelMessage[]): number | null {

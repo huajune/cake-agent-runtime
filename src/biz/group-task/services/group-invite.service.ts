@@ -19,6 +19,11 @@ import { recordToolDecision } from '@observability/context/tool-observation';
 import { toErrorMessage } from '@infra/utils/error.util';
 import { refreshMemberCountsFromEnterpriseList } from '@tools/invite/enterprise-room-count.util';
 import { GroupContext } from '../group-task.types';
+import {
+  hasGroupCapacity,
+  summarizeCityGroupInventory,
+  type CityGroupInventory,
+} from '../group-inventory.util';
 import { GroupMembershipService } from './group-membership.service';
 import { GroupResolverService } from './group-resolver.service';
 import {
@@ -64,11 +69,7 @@ export interface GroupInviteInput {
 export interface GroupInviteCitySnapshot {
   totalGroups: number;
   memberLimit: number;
-  byIndustry: Array<{
-    industry: string;
-    groupCount: number;
-    availableCount: number;
-  }>;
+  byIndustry: CityGroupInventory['industries'];
 }
 
 export type { GroupInviteFailureReason } from '@shared-types/group-invite.types';
@@ -192,16 +193,18 @@ export class GroupInviteService implements OnModuleInit {
         return { success: false, reason: GROUP_INVITE_FAILURE_REASON.MISSING_BOT_IDENTITY };
       }
 
-      const allGroups = await this.groupResolver.resolveGroups('兼职群', { forceRefresh: true });
+      const { groups: allGroups, error: directoryError } =
+        await this.groupResolver.readGroupDirectory('兼职群', { forceRefresh: true });
+      const normalizedTargetCity = normalizeCity(input.city);
+      const cityGroups = allGroups.filter(
+        (group) => normalizeCity(group.city) === normalizedTargetCity,
+      );
+      if (!cityGroups.length && directoryError) throw directoryError;
       if (allGroups.length === 0) {
         this.logger.warn(`无兼职群数据 (user=${input.userId})`);
         return { success: false, reason: GROUP_INVITE_FAILURE_REASON.NO_GROUP_AVAILABLE };
       }
 
-      const normalizedTargetCity = normalizeCity(input.city);
-      const cityGroups = allGroups.filter(
-        (group) => normalizeCity(group.city) === normalizedTargetCity,
-      );
       if (cityGroups.length === 0) {
         this.logger.log(`城市无匹配，静默跳过: ${input.city} (user=${input.userId})`);
         return { success: false, reason: GROUP_INVITE_FAILURE_REASON.NO_GROUP_IN_CITY };
@@ -217,12 +220,23 @@ export class GroupInviteService implements OnModuleInit {
         roomService: this.roomService,
         enterpriseToken: this.enterpriseToken,
       });
-      const citySnapshot = this.buildCitySnapshot(groupsWithFreshCounts);
-      const { candidates, fallbackUsed } = this.resolveCandidates(
+      const citySnapshot = directoryError
+        ? undefined
+        : this.buildCitySnapshot(input.city, groupsWithFreshCounts);
+      const { candidates: matchedGroups, fallbackUsed } = this.resolveCandidates(
         groupsWithFreshCounts,
         input.industry,
       );
+      const candidates = matchedGroups.filter((group) => Boolean(group.imRoomId));
       const availableCandidates = this.pickAvailableGroups(candidates);
+      if (!availableCandidates.length && directoryError) throw directoryError;
+      if (candidates.length === 0) {
+        return {
+          success: false,
+          reason: GROUP_INVITE_FAILURE_REASON.NO_GROUP_AVAILABLE,
+          citySnapshot,
+        };
+      }
 
       if (availableCandidates.length === 0) {
         this.logger.warn(
@@ -236,7 +250,7 @@ export class GroupInviteService implements OnModuleInit {
         candidates.length === 1
           ? GROUP_INVITE_SELECTION.ONLY_OPTION
           : GROUP_INVITE_SELECTION.LOWEST_MEMBER_COUNT;
-      const fullGroupsDuringInvite: GroupContext[] = [];
+      const fullGroupsDuringInvite = new Map<string, GroupContext>();
       const rejectedGroupsDuringInvite: Array<{
         group: GroupContext;
         error?: string;
@@ -303,7 +317,7 @@ export class GroupInviteService implements OnModuleInit {
             this.logger.warn(
               `接口返回群已满，尝试下一个候选群: ${targetGroup.groupName} (user=${input.userId})`,
             );
-            fullGroupsDuringInvite.push({
+            fullGroupsDuringInvite.set(targetGroup.imRoomId, {
               ...targetGroup,
               memberCount: Math.max(targetGroup.memberCount ?? 0, this.memberLimit),
             });
@@ -362,15 +376,9 @@ export class GroupInviteService implements OnModuleInit {
         };
       }
 
-      const fullGroupNames = new Set(fullGroupsDuringInvite.map((group) => group.imRoomId));
-      const alertGroups = candidates.map((group) =>
-        fullGroupNames.has(group.imRoomId)
-          ? { ...group, memberCount: Math.max(group.memberCount ?? 0, this.memberLimit) }
-          : group,
-      );
       const allRejectionsNotFriend =
         rejectedGroupsDuringInvite.length > 0 &&
-        fullGroupsDuringInvite.length === 0 &&
+        fullGroupsDuringInvite.size === 0 &&
         rejectedGroupsDuringInvite.every((entry) => entry.code === -8);
       if (allRejectionsNotFriend) {
         this.logger.log(
@@ -381,7 +389,7 @@ export class GroupInviteService implements OnModuleInit {
 
       if (rejectedGroupsDuringInvite.length > 0) {
         this.logger.warn(
-          `所有候选群均被拒绝: ${input.city}/${input.industry ?? '全行业'} (user=${input.userId}, rejected=${rejectedGroupsDuringInvite.length}, full=${fullGroupsDuringInvite.length})`,
+          `所有候选群均被拒绝: ${input.city}/${input.industry ?? '全行业'} (user=${input.userId}, rejected=${rejectedGroupsDuringInvite.length}, full=${fullGroupsDuringInvite.size})`,
         );
         this.sendInviteRejectedAlert(input, rejectedGroupsDuringInvite);
         return {
@@ -394,15 +402,22 @@ export class GroupInviteService implements OnModuleInit {
         };
       }
 
+      if (directoryError) throw directoryError;
       this.logger.warn(
         `所有候选群均已满: ${input.city}/${input.industry ?? '全行业'} (user=${input.userId})`,
       );
+      const withReportedCount = (group: GroupContext) =>
+        fullGroupsDuringInvite.get(group.imRoomId) ?? group;
+      const alertGroups = candidates.map(withReportedCount);
       this.sendGroupFullAlert(input, alertGroups);
       return {
         success: false,
         reason: GROUP_INVITE_FAILURE_REASON.GROUP_FULL,
         groupName: alertGroups.length === 1 ? alertGroups[0]?.groupName : undefined,
-        citySnapshot: this.buildCitySnapshot(alertGroups),
+        citySnapshot: this.buildCitySnapshot(
+          input.city,
+          groupsWithFreshCounts.map(withReportedCount),
+        ),
       };
     } catch (error: unknown) {
       const message = toErrorMessage(error);
@@ -498,26 +513,14 @@ export class GroupInviteService implements OnModuleInit {
         const rightCount = right.memberCount ?? Number.POSITIVE_INFINITY;
         return leftCount - rightCount;
       })
-      .filter((group) => group.memberCount === undefined || group.memberCount < this.memberLimit);
+      .filter((group) => hasGroupCapacity(group, this.memberLimit));
   }
 
-  private buildCitySnapshot(cityGroups: GroupContext[]): GroupInviteCitySnapshot {
-    const byIndustry = new Map<string, { groupCount: number; availableCount: number }>();
-    for (const group of cityGroups) {
-      const industry = group.industry ?? '未分类';
-      const entry = byIndustry.get(industry) ?? { groupCount: 0, availableCount: 0 };
-      entry.groupCount += 1;
-      if (group.memberCount === undefined || group.memberCount < this.memberLimit) {
-        entry.availableCount += 1;
-      }
-      byIndustry.set(industry, entry);
-    }
+  private buildCitySnapshot(city: string, cityGroups: GroupContext[]): GroupInviteCitySnapshot {
     return {
       totalGroups: cityGroups.length,
       memberLimit: this.memberLimit,
-      byIndustry: Array.from(byIndustry.entries())
-        .map(([industry, stats]) => ({ industry, ...stats }))
-        .sort((left, right) => right.groupCount - left.groupCount),
+      byIndustry: summarizeCityGroupInventory(city, cityGroups, this.memberLimit).industries,
     };
   }
 

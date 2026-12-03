@@ -114,6 +114,31 @@ describe('resolveReengagementBookingContext', () => {
     expect(sponge.fetchJobs).not.toHaveBeenCalled();
   });
 
+  it.each(['AI面试', '线上面试', '视频面试', '电话面试', '其他', undefined])(
+    '首面方式 %s 不向复聊填入岗位上的面试地址',
+    async (firstInterviewWay) => {
+      const sponge = {
+        getWorkOrderById: jest.fn().mockResolvedValue({ workOrderId: 222, jobId: 123 }),
+        fetchJobs: jest.fn().mockResolvedValue({
+          jobs: [
+            {
+              interviewProcess: {
+                firstInterview: {
+                  firstInterviewWay,
+                  interviewAddress: '门店地址',
+                  interviewDemand: '按本次通知参加',
+                },
+              },
+            },
+          ],
+        }),
+      };
+      const booking = await resolveReengagementBookingContext({} as never, sponge as never, input);
+      expect(booking?.interviewRequirement).toBe('按本次通知参加');
+      expect(booking).not.toHaveProperty('interviewAddress');
+    },
+  );
+
   it('keeps a neutral work-order context when current job details are unavailable', async () => {
     const longTerm = { getActiveBookings: jest.fn().mockResolvedValue([]) };
     const sponge = {

@@ -1958,14 +1958,19 @@ describe('AgentRunnerService.runInboundTurn', () => {
   });
 
   it('output guard repair triggers one rewrite with feedback, then adopts revised reply', async () => {
-    generator.invoke.mockResolvedValueOnce(makeResult({ text: '原始回复（语气僵硬）' }));
+    const turnLedger = createTurnLedger();
+    turnLedger.recordGeoResolution({
+      longitude: 121.47, latitude: 31.23, areaLevelQuery: false, areaName: '上海',
+      city: '上海', district: null, evidence: '用户本轮分享位置', source: 'location_share',
+    });
+    generator.invoke.mockResolvedValueOnce(makeResult({ text: '原始回复（语气僵硬）', turnLedger }));
     replyRepairContextProvider.build.mockResolvedValueOnce({
       recentMessages: [{ role: 'user', content: '你好' }],
       factLines: ['城市：上海'],
       invitedGroups: [
         { groupName: '上海餐饮兼职群', city: '上海', industry: '餐饮', invitedAt: 't' },
       ],
-      groupInventory: { city: '上海', hasAnyGroup: true, lines: ['- 餐饮：1 个群（均有空位）'] },
+      groupInventory: { city: '上海', industries: [{industry: '餐饮', groupCount: 1, availableCount: 1}] },
       presentedJobs: [],
       candidatePool: [],
       sessionFacts: null,
@@ -1984,11 +1989,17 @@ describe('AgentRunnerService.runInboundTurn', () => {
       })
       .mockResolvedValueOnce(passDecision);
 
+    const cutoff = Date.parse('2026-11-20T09:00:00+08:00');
     const outcome = await service.runInboundTurn({
       sessionRef,
+      context: { shortTermEndTimeInclusive: cutoff },
       input: { text: '你好' },
     });
 
+    expect(outputGuard.check.mock.calls.map(([input]) => input.shortTermEndTimeInclusive)).toEqual([
+      cutoff,
+      cutoff,
+    ]);
     expect(outcome.kind).toBe('reply');
     expect(outcome.reply?.text).toBe('重写后的自然回复');
     expect(generator.invoke).toHaveBeenCalledTimes(1);
@@ -2003,11 +2014,12 @@ describe('AgentRunnerService.runInboundTurn', () => {
       }),
     );
     expect(replyRepairContextProvider.build).toHaveBeenCalledWith({
+      turnGeo: turnLedger.geo,
       corpId: 'c1',
       userId: 'u1',
       sessionId: 's1',
       currentUserMessage: '你好',
-      shortTermEndTimeInclusive: undefined,
+      shortTermEndTimeInclusive: cutoff,
     });
     expect(replyRepairAgent.repair.mock.calls[0][0]).toMatchObject({
       originalReply: '原始回复（语气僵硬）',

@@ -1,3 +1,10 @@
+import { isOwnedBookingWorkOrder } from '@tools/booking/booking-ownership.util';
+import { selectCandidateBookingPointers } from '@biz/candidate-progress/policies/legacy-progress.policies';
+import {
+  resolveEffectiveFocusJob,
+  resolveEffectiveActiveBookingJobIds,
+  resolveEffectiveBookingWorkOrders,
+} from '@tools/shared/turn-job-context';
 // business-rules: HO-01, HO-02, HO-03, HO-04, IB-09, SW-03, SW-06
 import { Logger } from '@nestjs/common';
 import { tool } from 'ai';
@@ -129,10 +136,16 @@ export function buildRequestHandoffTool(
           });
         }
 
-        // getActiveBookings 按 linked_at 倒序；最近一笔由调用方显式取 `[0]`。
-        const [activeBooking] = await longTermService
-          .getActiveBookings(context.session.corpId, context.session.userId)
-          .catch(() => []);
+        const isOnboarding = reasonCode === 'onboarding_paperwork';
+        // 面后归属和在途状态已在开轮快照裁决过。旧调用方没有该快照时，仍可读取本人的指针。
+        const readLegacyPointers =
+          context.archive.bookingWorkOrders === undefined &&
+          context.archive.recentPostInterviewEntries === undefined;
+        const pointers = readLegacyPointers
+          ? await longTermService
+              .getActiveBookings(context.session.corpId, context.session.userId)
+              .catch(() => [])
+          : [];
         // 带外工单：真人后台手工建单或另一个微信联系人报的名，不在本联系人的 active_booking
         // 里，但 [当前预约信息] 已按手机号查到并展示给了模型。候选人据此要求改期时，
         // 不能退回"首次约面"流程自助报可约时段、重发收资单（生产 chat 6aa215c8ce406a6aeed2ce3d），
@@ -141,18 +154,39 @@ export function buildRequestHandoffTool(
         // 优先，其次任一可见工单；快照为空再退回指针 / 本轮改约核验到的工单号。
         // 改约例外：本轮工具已核验到具体工单（改约工具 / precheck 命中在途预约）时以它为准——
         // 快照有多张工单时首张未必是候选人要改的那张。
-        const snapshotRefs = context.archive.bookingWorkOrders ?? [];
-        const snapshotWorkOrder =
-          snapshotRefs.find((ref) => ref.ownedByCandidate !== false) ?? snapshotRefs[0] ?? null;
-        const outOfBandWorkOrder = snapshotRefs.find((ref) => ref.source === 'out_of_band') ?? null;
+        const snapshotRefs = resolveEffectiveBookingWorkOrders(context);
+        const postInterview = context.archive.recentPostInterviewEntries ?? [];
+        const postIds = new Set(postInterview.map((entry) => entry.workOrderId));
+        const activeBooking = selectCandidateBookingPointers(pointers, snapshotRefs).find(
+          (pointer) => !postIds.has(pointer.work_order_id),
+        );
         const isModifyAppointment = reasonCode === 'modify_appointment';
-        const turnResolvedWorkOrderId = context.ledger.jobs.resolvedWorkOrderId;
-        const workOrderId =
+        const verifyOwnership =
+          isModifyAppointment ||
+          reasonCode === 'out_of_band_booking_inquiry' ||
+          reasonCode === 'duplicate_signup';
+        const reviewRef =
+          verifyOwnership &&
+          snapshotRefs.length === 1 &&
+          context.archive.bookingWorkOrders?.some(
+            (ref) => ref.workOrderId === snapshotRefs[0].workOrderId,
+          )
+            ? snapshotRefs[0]
+            : null;
+        const snapshotWorkOrder = snapshotRefs.find(isOwnedBookingWorkOrder) ?? reviewRef;
+        const outOfBandWorkOrder = snapshotRefs.find((ref) => ref.source === 'out_of_band') ?? null;
+        const resolvedId = context.ledger.jobs.resolvedWorkOrderId;
+        const turnResolvedWorkOrderId =
+          verifyOwnership && resolvedId != null && !postIds.has(resolvedId)
+            ? resolvedId
+            : undefined;
+        let workOrderId =
           (isModifyAppointment ? turnResolvedWorkOrderId : undefined) ??
           snapshotWorkOrder?.workOrderId ??
           activeBooking?.work_order_id ??
           turnResolvedWorkOrderId ??
           null;
+        const activeJobIds = resolveEffectiveActiveBookingJobIds(context);
         if (
           isModifyAppointment &&
           activeBooking?.work_order_id == null &&
@@ -168,11 +202,44 @@ export function buildRequestHandoffTool(
         // 改约优先本轮 precheck 命中在途预约的岗位（与上方工单号成对）；其余优先本轮焦点岗位，
         // 没有焦点岗位（如只有进行中工单）时退回在约岗位。
         // 纯闲聊/开场即转人工时为 null，属正常缺失，不做兜底猜测。
-        const jobId =
-          (isModifyAppointment ? context.ledger.jobs.resolvedJobId : undefined) ??
-          context.archive.currentFocusJob?.jobId ??
-          context.archive.activeBookingJobIds?.[0] ??
-          null;
+        let jobId: number | null;
+        if (isOnboarding && workOrderId == null && !activeJobIds.length && postInterview.length) {
+          // 入职卡片只附同一张工单的岗位号。多张面后工单须由本轮已核验的岗位唯一确定。
+          const verifiedJobId = context.ledger.jobs.attestedFocusJob?.jobId;
+          const matching =
+            postInterview.length === 1
+              ? postInterview
+              : postInterview.filter(
+                  (entry) => verifiedJobId != null && entry.jobId === verifiedJobId,
+                );
+          const record = matching.length === 1 ? matching[0] : undefined;
+          workOrderId = record?.workOrderId ?? null;
+          jobId = record?.jobId ?? null;
+        } else if (isOnboarding) {
+          jobId = snapshotWorkOrder
+            ? snapshotWorkOrder.jobId
+            : activeBooking
+              ? (activeBooking.job_id ?? null)
+              : (activeJobIds[0] ?? null);
+        } else if (verifyOwnership && workOrderId != null) {
+          jobId =
+            snapshotRefs.find((ref) => ref.workOrderId === workOrderId)?.jobId ??
+            (turnResolvedWorkOrderId === workOrderId ? context.ledger.jobs.resolvedJobId : null) ??
+            pointers.find((pointer) => pointer.work_order_id === workOrderId)?.job_id ??
+            null;
+        } else {
+          jobId =
+            context.ledger.jobs.confirmedBookings.find(
+              (booking) =>
+                booking.ownedByCandidate &&
+                booking.workOrderId != null &&
+                booking.workOrderId === workOrderId,
+            )?.jobId ??
+            resolveEffectiveFocusJob(context)?.jobId ??
+            snapshotWorkOrder?.jobId ??
+            activeJobIds[0] ??
+            null;
+        }
 
         // 没查到系统工单不能证明没有真人带外预约。这里只提交人工核实意图，
         // 不执行取消/改期，也不把模型选中的原因码当成预约已确权的证据。

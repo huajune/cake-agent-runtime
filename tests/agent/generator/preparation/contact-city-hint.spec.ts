@@ -1,6 +1,16 @@
 import { resolveContactCityHint } from '@agent/generator/preparation/contact-city-hint';
+import { resolveContactRegionHints } from '@resolution/geo';
 
 describe('resolveContactCityHint', () => {
+  it('备注里的独立城市字段优先于商号前缀，两个独立城市保持歧义', () => {
+    expect(resolveContactRegionHints('上海小笼包\t广东\n广州')).toEqual({
+      city: '广州',
+      provinces: ['广东'],
+    });
+    expect(resolveContactCityHint('上海小笼包 广州', null)).toBe('广州');
+    expect(resolveContactCityHint('上海 广州', null)).toBeNull();
+    expect(resolveContactCityHint('上海小笼包 广州', '杭州')).toBeNull();
+  });
   it.each(['江西KFC', '成都你六姐'])('省名或品牌“%s”不作为城市提示渲染', (contactName) => {
     expect(resolveContactCityHint(contactName, null)).toBeNull();
   });

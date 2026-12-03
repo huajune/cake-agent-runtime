@@ -22,6 +22,11 @@ interface SimpleRoomItem {
   memberCount?: number;
 }
 
+interface GroupDirectoryRead {
+  groups: GroupContext[];
+  error?: Error;
+}
+
 const GROUP_TYPE_LABELS = ['抢单群', '兼职群', '店长群'] as const;
 // 同时标记两个行业的群沿用餐饮分组。
 const PART_TIME_INDUSTRY_LABELS = ['餐饮', '零售'];
@@ -46,7 +51,7 @@ export class GroupResolverService implements OnModuleInit {
   private cacheExpiry = 0;
   private readonly cacheTtlMs = 10 * 60 * 1000; // 10 分钟
   /** 防止并发 fetch 导致缓存 stampede */
-  private fetchPromise: Promise<GroupContext[]> | null = null;
+  private fetchPromise: Promise<GroupDirectoryRead> | null = null;
 
   constructor(
     private readonly configService: ConfigService,
@@ -110,10 +115,20 @@ export class GroupResolverService implements OnModuleInit {
    */
   async resolveGroups(
     tagPrefix: string,
-    options: { forceRefresh?: boolean } = {},
+    options: { forceRefresh?: boolean; requireComplete?: boolean } = {},
   ): Promise<GroupContext[]> {
-    const allGroups = await this.fetchAllGroups(options.forceRefresh === true);
-    return allGroups.filter((g) => g.tag === tagPrefix);
+    const { groups, error } = await this.readGroupDirectory(tagPrefix, options);
+    if (error && options.requireComplete) throw error;
+    return groups;
+  }
+
+  /** 已取到的群可用于实际邀群；要断言全城没有可用群，还须各小组目录完整。 */
+  async readGroupDirectory(
+    tagPrefix: string,
+    options: { forceRefresh?: boolean } = {},
+  ): Promise<GroupDirectoryRead> {
+    const snapshot = await this.fetchAllGroups(options.forceRefresh === true);
+    return { ...snapshot, groups: snapshot.groups.filter((group) => group.tag === tagPrefix) };
   }
 
   /** 按群 ID 读取最新标签，供已排队的抢单任务在实际发送前核对。 */
@@ -135,9 +150,9 @@ export class GroupResolverService implements OnModuleInit {
    *
    * 遍历所有小组 token，合并去重（按 imRoomId）。
    */
-  private async fetchAllGroups(forceRefresh = false): Promise<GroupContext[]> {
+  private async fetchAllGroups(forceRefresh = false): Promise<GroupDirectoryRead> {
     if (!forceRefresh && this.cachedGroups.length > 0 && Date.now() < this.cacheExpiry) {
-      return this.cachedGroups;
+      return { groups: this.cachedGroups };
     }
 
     // 防止并发请求同时触发 fetch
@@ -150,30 +165,38 @@ export class GroupResolverService implements OnModuleInit {
     }
   }
 
-  private async doFetchAllGroups(): Promise<GroupContext[]> {
+  private async doFetchAllGroups(): Promise<GroupDirectoryRead> {
     const tokens = Object.values(this.groupTokenMap);
     if (tokens.length === 0) {
-      this.logger.error('GROUP_TASK_TOKENS 为空，无法获取群列表');
-      return [];
+      const error = new Error('GROUP_TASK_TOKENS 为空，无法获取群列表');
+      this.logger.error(error.message);
+      return { groups: [], error };
     }
 
     const seen = new Map<string, GroupContext>();
     const names = Object.keys(this.groupTokenMap);
+    let readError: Error | undefined;
 
     for (let i = 0; i < tokens.length; i++) {
       try {
         await this.fetchGroupsFromToken(tokens[i], seen);
       } catch (error: unknown) {
         const message = toErrorMessage(error);
-        this.logger.error(`小组 [${names[i]}] 获取群列表失败: ${message}`);
+        readError = new Error(`小组 [${names[i]}] 获取群列表失败: ${message}`);
+        this.logger.error(readError.message);
       }
     }
 
-    this.cachedGroups = [...seen.values()];
+    const groups = [...seen.values()];
+    if (readError) {
+      this.cacheExpiry = 0;
+      return { groups, error: readError };
+    }
+    this.cachedGroups = groups;
     this.cacheExpiry = Date.now() + this.cacheTtlMs;
 
     this.logger.log(`群列表已刷新: ${this.cachedGroups.length} 个已标记群`);
-    return this.cachedGroups;
+    return { groups };
   }
 
   /**
@@ -191,9 +214,13 @@ export class GroupResolverService implements OnModuleInit {
       const result = await this.roomService.getRoomSimpleList(token, current, pageSize);
 
       // RoomService 返回 { code, data: [...], page: {...} }
-      const responseData = result?.data || result;
-      const rooms: SimpleRoomItem[] = responseData?.data || responseData || [];
-      if (!Array.isArray(rooms) || rooms.length === 0) break;
+      const responseData = result?.data ?? result;
+      const rooms: SimpleRoomItem[] = responseData?.data ?? responseData;
+      const code = [result?.code, responseData?.code].find((value) => value != null && value !== 0);
+      if (code !== undefined || !Array.isArray(rooms)) {
+        throw new Error(`托管平台未返回有效的群目录 (code=${code ?? 'unknown'})`);
+      }
+      if (rooms.length === 0) break;
 
       for (const room of rooms) {
         // 跳过已删除的群

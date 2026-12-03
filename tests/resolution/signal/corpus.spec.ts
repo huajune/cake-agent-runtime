@@ -1,11 +1,30 @@
 import {
   buildConversationCorpus,
-  resolveCurrentSessionDialogue,
+  hasPriorCandidateTurn,
+  sliceLatestEpisode,
   selectCorpusMessages,
   selectEvidenceDialogueMessages,
+  selectTrailingUserMessages,
 } from '@resolution/signal/corpus';
 
 describe('conversation corpus（语料域分轨）', () => {
+  it('读取输入的真实尾部，证据对话可忽略工具消息，任何路径均不会跨过经理', () => {
+    const messages = [
+      { role: 'user', content: '上轮回答' },
+      { role: 'assistant', content: '现在呢？' },
+      { role: 'user', content: '第一条' },
+      { role: 'tool', content: '内部回执' },
+      { role: 'system', content: '内部指令' },
+      { role: 'user', content: '第二条' },
+    ];
+    expect(selectTrailingUserMessages(messages)).toEqual([messages[5]]);
+    expect(
+      selectTrailingUserMessages(selectEvidenceDialogueMessages(buildConversationCorpus(messages))),
+    ).toEqual([messages[2], messages[5]]);
+    expect(selectTrailingUserMessages([...messages, { role: 'tool', content: '回执' }])).toEqual(
+      [],
+    );
+  });
   // 语料域是出处判定的地基：teaching（revise 指令的 user transport）和 tool_result
   // 一旦漏进 evidence 域，模型自己写的示例值就会被当成候选人自陈入档。
   it('classifies user / assistant into the evidence domain', () => {
@@ -20,19 +39,18 @@ describe('conversation corpus（语料域分轨）', () => {
     ]);
   });
 
-  it.each([undefined, 'invalid', '2026-09-01T10:00:00+08:00'])(
-    '旧输入没有时间标记时按对话顺序判断，结束时间 %s',
-    (end) => {
-      const turns = [
-        { role: 'user', content: '想找工作' },
-        { role: 'assistant', content: '哪个城市？' },
-      ];
-      expect(resolveCurrentSessionDialogue(turns, end)).toEqual({
-        dialogue: turns,
-        hasPriorCandidateTurn: true,
-      });
-    },
-  );
+  it('末尾连续 user 尚未得到回应，不构成此前咨询轮次', () => {
+    const u = { role: 'user', content: '想找工作' };
+    expect(hasPriorCandidateTurn([u, u])).toBe(false);
+    expect(hasPriorCandidateTurn([u, { role: 'assistant', content: '在哪？' }, u])).toBe(true);
+  });
+  it.each([
+    [99, [0, null, 99]],
+    [100, [null, 100]],
+    [101, [null, 101]],
+  ] as const)('按相邻有效时间差 %s 切段，缺时间的行保留顺序', (latest, expected) => {
+    expect(sliceLatestEpisode([0, null, latest], 100, (t) => t)).toEqual(expected);
+  });
 
   it('routes tool messages to tool_result', () => {
     const [block] = buildConversationCorpus([{ role: 'tool', content: '{"jobs":[]}' }]);

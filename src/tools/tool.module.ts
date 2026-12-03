@@ -3,7 +3,6 @@ import { Module } from '@nestjs/common';
 import { ToolActionService } from './actions/tool-action.service';
 import { MemoryModule } from '@memory/memory.module';
 import { SpongeModule } from '@sponge/sponge.module';
-import { BrandResolutionModule } from '@resolution/brand/brand-resolution.module';
 import { BizMessageModule } from '@biz/message/message.module';
 import { GroupTaskModule } from '@biz/group-task/group-task.module';
 import { RoomModule } from '@channels/wecom/room/room.module';
@@ -22,7 +21,6 @@ import { BookingSnapshotService } from './booking/booking-snapshot.service';
     ActionPermitModule,
     MemoryModule,
     SpongeModule,
-    BrandResolutionModule,
     BizMessageModule,
     GroupTaskModule,
     RoomModule,

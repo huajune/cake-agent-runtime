@@ -9,9 +9,9 @@ import { createToolContext } from '../../helpers/tool-context.fixture';
 describe('tool-failure-handoff.util', () => {
   const context = createToolContext({
     session: { sessionId: 'chat-1', botImId: 'bot-im-1' },
+    ledger: { jobs: { currentFocusJob: { jobId: 528546 } as never } },
     archive: {
       currentStage: 'interview_booking',
-      currentFocusJob: { jobId: 528546 } as never,
       activeBookingJobIds: [999],
     },
     turnInput: { currentUserMessage: '帮我改到明天下午两点' },
@@ -34,6 +34,7 @@ describe('tool-failure-handoff.util', () => {
       context,
       action: '改约',
       workOrderId: 123,
+      jobId: null,
       errorType: 'modify.rejected',
       failureReason: '海绵返回 code=500',
       requestedInterviewTime: '2026-06-20 14:00',
@@ -46,7 +47,7 @@ describe('tool-failure-handoff.util', () => {
         reasonCode: 'modify_appointment',
         alertLabel: '改约/取消自助失败',
         workOrderId: 123,
-        jobId: 528546,
+        jobId: null,
         stage: 'interview_booking',
         botImId: 'bot-im-1',
         recordHandoff: true,

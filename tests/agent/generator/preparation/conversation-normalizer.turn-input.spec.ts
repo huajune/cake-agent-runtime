@@ -36,3 +36,20 @@ describe('normalizeTurnInput', () => {
     expect(result.currentUserMessage).toBe('当前消息');
   });
 });
+it('本轮文本只保留经理发言后的候选人原话，跳过夹在连发中的工具和系统消息', () => {
+  const view = normalizeTurnInput(
+    {
+      messages: [
+        { role: 'user', content: '旧答复' },
+        { role: 'assistant', content: '这次呢？' },
+        { role: 'user', content: '想做兼职' },
+        { role: 'tool', content: '旧岗位' },
+        { role: 'system', content: '系统示例' },
+        { role: 'user', content: '周日可以' },
+      ],
+    },
+    2000,
+  );
+  expect(view.currentTurnTexts).toEqual(['想做兼职', '周日可以']);
+  expect(view.currentUserMessage).toBe('想做兼职\n周日可以');
+});

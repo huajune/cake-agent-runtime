@@ -1,3 +1,8 @@
+import { createTurnLedger } from '@agent/generator/preparation/turn-ledger';
+import { BookingContextLoaderService } from '@agent/generator/preparation/booking-context-loader.service';
+import { buildToolContext } from '@agent/generator/preparation/tool-context.builder';
+import { resolveEffectiveActiveBookingJobIds, resolveEffectiveFocusJob } from '@tools/shared/turn-job-context';
+import { buildRequestHandoffTool } from '@tools/request-handoff.tool';
 import type { TurnSourceSnapshot } from '@agent/generator/preparation/turn-data-loader.service';
 import type { BrandItem } from '@sponge/sponge.types';
 import type { CorpusBlock } from '@shared-types/corpus.types';
@@ -5,8 +10,10 @@ import type { RecommendedJobSummary } from '@resolution/job/types';
 import { bookingBrandMismatch } from '@tools/booking/booking-guards.util';
 import { finalizeVisualFactSheet } from '@resolution/signal/visual';
 import { cityFixture, sessionFactsOf } from '../../../helpers/session-facts.fixture';
+import { readEpisodeWindow } from '../../../helpers/episode-window.fixture';
 import { testTurnHint, testTurnHints } from '../../../helpers/turn-hints.fixture';
 import { CallerKind } from '@/enums/agent.enum';
+import { MessageType } from '@enums/message-callback.enum';
 import { StorageMessageSource, StorageMessageType } from '@enums/storage-message.enum';
 import {
   HUMAN_AGENT_MESSAGE_MARKER,
@@ -48,7 +55,7 @@ function buildResolverInput(paramsOverride: Record<string, unknown> = {}) {
         stage_goals: { stages: [{ stage: 'trust_building' }] },
         red_lines: { thresholds: [] },
       },
-      visualSheetsByContent: undefined,
+      visualFacts: undefined,
       turnBrandContext: {
         state: { currentBrand: null, excludedBrands: [] },
         nicknameBrands: [],
@@ -58,6 +65,7 @@ function buildResolverInput(paramsOverride: Record<string, unknown> = {}) {
       warnings: [],
     } as never,
     normalizedMessages: [{ role: 'user' as const, content: '你好' }],
+
     conversationCorpusBlocks: [],
     injectionAssessment: { safe: true, detected: false },
     nowMs: Date.parse('2026-09-02T00:00:00.000Z'),
@@ -65,28 +73,79 @@ function buildResolverInput(paramsOverride: Record<string, unknown> = {}) {
 }
 
 describe('resolveTurnContext', () => {
+  it('城市推断只使用手打位置，简历曾工作和教学提到的区不能为邀群作证', () => {
+    const resolved = resolveTurnContext({
+      ...buildResolverInput(),
+      conversationCorpusBlocks: [
+        { id: 'cv', domain: 'evidence', role: 'user', content: '[图片消息] 简历：曾在顺义区工作' },
+        { id: 'place', domain: 'evidence', role: 'user', content: '我在陆家嘴' },
+        { id: 'sample', domain: 'teaching', role: 'user', content: '顺义区' },
+      ],
+    });
+    expect(new Set(resolved.ledgerSeed.geoSignalCities)).toEqual(new Set(['上海']));
+  });
+
   it.each([
     ['我要报奥乐齐', '奥乐齐'],
+    ['麦当劳还有吗？我想报这个', '麦当劳'],
     ['不要KFC，要奥乐齐', '奥乐齐'],
     ['我不做奥乐齐', undefined],
     ['不干奥乐齐', undefined],
     ['不报奥乐齐', undefined],
     ['我不是学生，要奥乐齐', '奥乐齐'],
-    ['姓名：王丽，另外肯德基薪资多少？', undefined],
+    ['姓名：王丽，另外肯德基薪资多少？', '肯德基'],
     ['奥乐齐和肯德基都想看看', undefined],
     ['[引用 小陈：奥乐齐] 帮我登记', undefined],
     ['换成肯德基', '肯德基'],
     ['我以前在肯德基工作过', undefined],
+    ['[图片消息] 简历：任职单位肯德基', undefined],
   ])('只投影候选人本轮唯一的意向品牌 %s', (text, expected) => {
     const input = buildResolverInput();
     (input.sources as TurnSourceSnapshot).brandCatalog = [
+      { name: '麦当劳', aliases: [] },
       { name: '奥乐齐', aliases: [] },
       { name: '肯德基', aliases: ['KFC'] },
     ];
     input.normalizedInput.currentTurnTexts = [text!];
-    expect(resolveTurnContext(input).toolModel.turnInput.currentCandidateBrand).toEqual(
-      expected ? { canonicalName: expected, brandId: null } : undefined,
+    expect(createTurnLedger(resolveTurnContext(input).ledgerSeed).currentCandidateBrand).toEqual(
+      expected ? { canonicalName: expected, brandId: null } : null,
     );
+  });
+  it.each([
+    ['麦当劳还有吗？我想报这个', '星巴克', '麦当劳'],
+    ['麦当劳还有吗？我想报这个', '小龙', '麦当劳'],
+    ['小龙', '星巴克', '星巴克'],
+    ['小龙和麦当劳还有吗？', '星巴克', '麦当劳'],
+    ['不要星巴克', '星巴克', null],
+    ['以前在麦当劳工作过', '星巴克', '星巴克'],
+    ['你好', '小龙', null],
+  ])('用户说「%s」，另发「%s」的图，报名守卫采用 %s', (text, image, expected) => {
+    const input = buildResolverInput();
+    const catalog = [
+      { name: '麦当劳', aliases: [] },
+      { name: '星巴克', aliases: [] },
+      { name: '小龙坎', aliases: ['小龙'] },
+      { name: '小龙翻大江', aliases: ['小龙'] },
+    ];
+    (input.sources as TurnSourceSnapshot).brandCatalog = catalog;
+    input.normalizedInput.currentTurnTexts = [text!];
+    const ledger = createTurnLedger(resolveTurnContext(input).ledgerSeed);
+    ledger.recordVisualFacts(
+      finalizeVisualFactSheet(
+        { kind: 'job_posting', fields: [{ key: 'brand', value: image }] },
+        image!,
+      ),
+      {
+        messageId: 'posting',
+      },
+    );
+    expect(ledger.currentCandidateBrand?.canonicalName ?? null).toBe(expected);
+    for (const target of ['麦当劳', '星巴克']) {
+      const job = { basicInfo: { jobId: 1, brandName: target } };
+      expect(Boolean(bookingBrandMismatch(job, ledger.currentCandidateBrand))).toBe(
+        expected !== null && target !== expected,
+      );
+    }
   });
   it.each([
     ['得闲饮茶佛山', undefined],
@@ -100,10 +159,56 @@ describe('resolveTurnContext', () => {
       { id: 22, name: '肯德基', aliases: [] },
     ];
     input.normalizedInput.currentTurnTexts = [String(text)];
-    const brand = resolveTurnContext(input).toolModel.turnInput.currentCandidateBrand;
-    expect(typeof brand === 'object' ? brand.brandId : undefined).toBe(expected);
+    const brand = createTurnLedger(resolveTurnContext(input).ledgerSeed).currentCandidateBrand;
+    expect(brand?.brandId).toBe(expected);
   });
-  it('keeps earlier-session preferences and summary out of an opening, and shows them as history on return', () => {
+  it.each([
+    [[], null],
+    [['尚未识别的图'], null],
+    [['表情'], null],
+    [['本轮图'], '星巴克'],
+  ] as const)('开轮只从本批次真实图片 ID %j 取岗位品牌', (imageMessageIds, expected) => {
+    const input = buildResolverInput({
+      imageMessageIds,
+      visualMessageTypes: { 表情: MessageType.EMOTION },
+    });
+    const catalog = [
+      { name: '星巴克', aliases: [] },
+      { name: '麦当劳', aliases: [] },
+    ];
+    const sources = input.sources as TurnSourceSnapshot;
+    sources.brandCatalog = catalog;
+    const content = '[图片消息] 招聘页面';
+    sources.visualFacts = [
+      { messageId: '本轮图', name: '星巴克' },
+      { messageId: '旧图', name: '麦当劳' },
+      { messageId: '表情', name: '麦当劳' },
+    ].map(({ messageId, name }) => ({
+      messageId,
+      content,
+      sheet: finalizeVisualFactSheet(
+        { kind: 'job_posting', fields: [{ key: 'brand', value: name }] },
+        content,
+      ),
+    }));
+    input.normalizedInput.currentTurnTexts = [content];
+    const ledger = createTurnLedger(resolveTurnContext(input).ledgerSeed);
+    expect(ledger.currentCandidateBrand?.canonicalName ?? null).toBe(expected);
+    if (expected) {
+      ledger.recordVisualFacts(
+        finalizeVisualFactSheet(
+          { kind: 'job_posting', fields: [{ key: 'brand', value: '麦当劳' }] },
+          '麦当劳新岗位',
+        ),
+        {
+          messageId: '本轮图',
+        },
+      );
+      expect(ledger.currentCandidateBrand?.canonicalName).toBe('麦当劳');
+      expect(ledger.visual.brandResolutions).toHaveLength(1);
+    }
+  });
+  it('exposes archived intent only after a candidate has received a reply in this episode', () => {
     const input = buildResolverInput();
     const memory = (input.sources as TurnSourceSnapshot).memory;
     memory.longTerm.semantic.jobIntent = {
@@ -115,10 +220,6 @@ describe('resolveTurnContext', () => {
         updatedAt: '2026-09-01',
       },
     };
-    memory.longTerm.recentSessionSummary = {
-      summary: '曾在南京问肯德基文员和配送',
-      endTime: '2026-09-01',
-    } as typeof memory.longTerm.recentSessionSummary;
     const opener = resolveTurnContext({
       ...input,
       conversationCorpusBlocks: [
@@ -129,7 +230,6 @@ describe('resolveTurnContext', () => {
     }).promptModel.memory!;
     expect(opener.isOpening).toBe(true);
     expect(opener.adjudication.jobIntent).toBeNull();
-    expect(opener.recentSessionSummary).toBeNull();
     expect(opener.booking).toEqual({ state: 'none' });
     const followup = resolveTurnContext({
       ...input,
@@ -141,16 +241,14 @@ describe('resolveTurnContext', () => {
     }).promptModel.memory!;
     expect(followup.isOpening).toBe(false);
     expect(followup.adjudication.jobIntent?.brands?.value).toEqual(['肯德基']);
-    expect(followup.recentSessionSummary?.summary).toContain('曾在南京');
   });
-
 
   it.each([
     ['得闲饮茶佛山', 82, '其他品牌', false],
     ['我是得闲饮茶佛山', 82, '其他品牌', false],
     ['我就想应聘得闲饮茶', 82, '得闲饮茶', true],
     ['我就想应聘得闲饮茶', 21, '更新后的展示名', false],
-    ['姓名：王丽，得闲饮茶还招人吗？', 82, '其他品牌', false],
+    ['姓名：王丽，得闲饮茶还招人吗？', 82, '其他品牌', true],
   ] as const)(
     '报名品牌从候选人原话经 resolver 到预检守卫：%s / %s',
     (text, jobBrandId, jobBrandName, blocked) => {
@@ -159,13 +257,45 @@ describe('resolveTurnContext', () => {
         { id: 21, name: '得闲饮茶', aliases: [] },
       ];
       input.normalizedInput.currentTurnTexts = [text];
-      const selected = resolveTurnContext(input).toolModel.turnInput.currentCandidateBrand;
+      const selected = createTurnLedger(resolveTurnContext(input).ledgerSeed).currentCandidateBrand;
       const job = { basicInfo: { jobId: 1, brandId: jobBrandId, brandName: jobBrandName } };
       expect(Boolean(bookingBrandMismatch(job, selected))).toBe(blocked);
     },
   );
 
-  it('按上次会话结束时间隔离滚动窗口，直到本次真实发言得到回应', () => {
+  it.each([
+    ['2026-09-01 09:59', undefined],
+    ['2026-09-20 09:00', '上海'],
+  ])('附近查岗只引用当前会话的人工位置 %s', async (stamp, expected) => {
+    const input = buildResolverInput();
+    const current = { role: 'user', content: '附近有什么兼职' };
+    const history = await readEpisodeWindow([
+      {
+        role: 'assistant',
+        content: '上海浦东有门店\n[消息发送时间：' + stamp + ']',
+        source: StorageMessageSource.MOBILE_PUSH,
+        messageType: StorageMessageType.TEXT,
+        isSelf: true,
+      },
+      { ...current, timestamp: Date.parse('2026-09-20T11:00:00+08:00') },
+    ]);
+    (input.sources as TurnSourceSnapshot).memory.shortTerm.messageWindow = history;
+    const normalized = normalizeConversationWithCorpus({
+      callerKind: CallerKind.WECOM,
+      memoryWindow: history,
+      passedMessages: [current],
+      enableVision: false,
+    });
+    const resolved = resolveTurnContext({
+      ...input,
+      normalizedInput: { ...input.normalizedInput, currentUserMessage: current.content },
+      normalizedMessages: normalized.messages,
+      conversationCorpusBlocks: normalized.corpusBlocks,
+    });
+    expect(resolved.toolModel.turnInput.geocodeLocationAnchor?.city).toBe(expected);
+  });
+
+  it('回访得到本段首次回应后才参考归档意向', async () => {
     const input = buildResolverInput({ sessionId: 'session' });
     const memory = (input.sources as TurnSourceSnapshot).memory;
     const archived = {
@@ -176,11 +306,6 @@ describe('resolveTurnContext', () => {
       updatedAt: '2026-09-01',
     };
     memory.longTerm.semantic.jobIntent = { city: archived };
-    memory.longTerm.recentSessionSummary = {
-      sessionId: 'session',
-      endTime: '2026-09-01T10:00:00+08:00',
-      summary: '天津旧岗位',
-    } as typeof memory.longTerm.recentSessionSummary;
     memory.shortTerm.sessionState = {
       facts: sessionFactsOf({ preferences: { city: cityFixture('南京') } }),
     } as typeof memory.shortTerm.sessionState;
@@ -188,22 +313,36 @@ describe('resolveTurnContext', () => {
       message('想在天津上班\n[消息发送时间：2026-09-01 09:58]'),
       message('帮你看看\n[消息发送时间：2026-09-01 10:00]', 'assistant'),
     ];
-    const greeting = message('你好\n[消息发送时间：2026-09-02 09:00]');
-    const view = (messages: CorpusBlock[]) =>
-      resolveTurnContext({ ...input, conversationCorpusBlocks: messages }).promptModel.memory!;
-    const first = view([...oldWindow, greeting, message('麻烦了')]);
-    expect(first.isOpening).toBe(true);
-    expect(first.recentSessionSummary).toBeNull();
-    expect(first.adjudication.jobIntent).toBeNull();
-    expect(first.adjudication.conflicts).toEqual([]);
-    const second = view([
+    const greeting = message('你好\n[消息发送时间：2026-09-20 09:00]');
+    const view = async (messages: CorpusBlock[]) => {
+      const normalized = normalizeConversationWithCorpus({
+        callerKind: CallerKind.WECOM,
+        memoryWindow: await readEpisodeWindow(
+          messages.map((m) => ({ role: m.role, content: String(m.content) })),
+        ),
+        passedMessages: [],
+        enableVision: false,
+      });
+      return resolveTurnContext({
+        ...input,
+        conversationCorpusBlocks: normalized.corpusBlocks,
+      }).promptModel.memory!;
+    };
+    const first = await view([
       ...oldWindow,
       greeting,
-      message('想找哪类工作？', 'assistant'),
-      message('餐饮\n[消息发送时间：2026-09-02 09:02]'),
+      message('麻烦了\n[消息发送时间：2026-09-20 09:01]'),
+    ]);
+    expect(first.isOpening).toBe(true);
+    expect(first.adjudication.jobIntent).toBeNull();
+    expect(first.adjudication.conflicts).toEqual([]);
+    const second = await view([
+      ...oldWindow,
+      greeting,
+      message('想找哪类工作？\n[消息发送时间：2026-09-20 09:01]', 'assistant'),
+      message('餐饮\n[消息发送时间：2026-09-20 09:02]'),
     ]);
     expect(second.isOpening).toBe(false);
-    expect(second.recentSessionSummary?.summary).toBe('天津旧岗位');
     expect(second.adjudication.conflicts).toEqual([
       expect.objectContaining({ archivedValue: '天津', sessionValue: '南京' }),
     ]);
@@ -336,6 +475,7 @@ describe('resolveTurnContext', () => {
           turnHints: null,
         },
         booking: { state: 'none' },
+        availableGroupCities: new Set(['佛山']),
         realtimeGroups: [
           { groupName: '佛山兼职群', city: '佛山' },
           { groupName: '全国兼职群', city: '全国' },
@@ -348,7 +488,7 @@ describe('resolveTurnContext', () => {
           },
           red_lines: { thresholds: [] },
         },
-        visualSheetsByContent: undefined,
+        visualFacts: undefined,
         turnBrandContext: {
           state: { currentBrand: null, excludedBrands: [] },
           nicknameBrands: [],
@@ -358,6 +498,7 @@ describe('resolveTurnContext', () => {
         warnings: [],
       } as never,
       normalizedMessages: [{ role: 'user', content: '还有岗位吗' }],
+
       conversationCorpusBlocks: [],
       injectionAssessment: { safe: true, detected: false },
       nowMs: Date.parse('2026-09-02T00:00:00.000Z'),
@@ -373,6 +514,8 @@ describe('resolveTurnContext', () => {
     });
     // 实时群城市穿线进工具上下文：geocode/invite 城市出处门的「已在群」档据此取数。
     expect(result.toolModel.archive.realtimeGroupCities).toEqual(['佛山']);
+    expect(result.toolModel.runtime.availableGroupCities).toEqual(new Set(['佛山']));
+    expect(result.toolModel.turnInput).not.toHaveProperty('availableGroupCities');
     expect(result.ledgerSeed).toEqual(
       expect.objectContaining({
         laborFormIntent: { kind: 'ignore' },
@@ -543,7 +686,7 @@ function sources(): TurnSourceSnapshot {
     },
     booking: { state: 'none' },
     warnings: [],
-    visualSheetsByContent: new Map(),
+    visualFacts: [],
   } as unknown as TurnSourceSnapshot;
 }
 
@@ -557,16 +700,142 @@ function collect(
   contactName?: string,
 ): ReadonlySet<string> | null {
   const input = buildResolverInput({ contactName });
-  return resolveTurnContext({
-    ...input,
-    sources: { ...(input.sources as TurnSourceSnapshot), ...snapshot },
-    conversationCorpusBlocks: blocks,
-  }).ledgerSeed.mentionedBrands as ReadonlySet<string> | null;
+  return createTurnLedger(
+    resolveTurnContext({
+      ...input,
+      sources: { ...(input.sources as TurnSourceSnapshot), ...snapshot },
+      conversationCorpusBlocks: blocks,
+    }).ledgerSeed,
+  ).mentionedBrands;
 }
 
 function message(content: string, role: 'user' | 'assistant' = 'user'): CorpusBlock {
   return { id: 'message', domain: 'evidence', role, content };
 }
+
+it.each(['none', 'active'] as const)('面后岗位在 %s 中只作品牌提及和入职对接证据', (state) => {
+  const recent = [{ workOrderId: 501, jobId: 61, brandName: '麦当劳', jobName: 'KFC 服务员' }];
+  const input = buildResolverInput();
+  const snapshot = sources();
+  snapshot.booking =
+    state === 'none'
+      ? { state, recentPostInterviewEntries: recent }
+      : {
+          state,
+          source: 'snapshot',
+          entries: [],
+          syncing: false,
+          recentPostInterviewEntries: recent,
+        };
+  const resolved = resolveTurnContext({
+    ...input,
+    sources: { ...(input.sources as TurnSourceSnapshot), ...snapshot },
+  });
+  expect(resolved.ledgerSeed.mentionedBrands).toEqual(new Set(['麦当劳', '肯德基']));
+  expect(resolved.ledgerSeed.candidateBrandSignals).toEqual([]);
+  expect(resolved.toolModel.archive.recentPostInterviewEntries).toBe(recent);
+  expect(resolved.toolModel.archive.activeBookingJobIds).toEqual([]);
+  expect(resolved.toolModel.archive.bookingWorkOrders).toEqual([]);
+  expect(resolved.ledgerSeed.currentFocusJob).toBeNull();
+});
+
+it('开轮预约被核实为他人后，撤回该工单提供的岗位出处和兜底焦点', () => {
+  const input = buildResolverInput();
+  const resolved = resolveTurnContext({
+    ...input,
+    sources: {
+      ...(input.sources as TurnSourceSnapshot),
+      booking: {
+        state: 'active',
+        source: 'active_booking',
+        syncing: false,
+        entries: [
+          {
+            workOrder: {
+              workOrderId: 701,
+              jobId: 71,
+              jobName: '门店店员',
+              currentStatus: '约面待确认',
+            } as never,
+          },
+        ],
+      },
+    },
+  });
+  const ledger = createTurnLedger(resolved.ledgerSeed, resolved.toolModel.archive);
+  const context = buildToolContext(resolved.toolModel, ledger);
+  expect(context.archive.recalledJobIds).toEqual([71]);
+  expect(resolveEffectiveFocusJob(context)?.jobId).toBe(71);
+
+  ledger.recordConfirmedBooking({ jobId: 71, workOrderId: 701, ownedByCandidate: false });
+  expect(context.archive.recalledJobIds).toEqual([]);
+  expect(context.archive.isRecalledJobId(71)).toBe(false);
+  expect(resolveEffectiveActiveBookingJobIds(context)).toEqual([]);
+  expect(resolveEffectiveFocusJob(context)).toBeNull();
+  ledger.recordFetchedJobs([{ jobId: 71 } as RecommendedJobSummary]);
+  expect(context.archive.isRecalledJobId(71)).toBe(true);
+  expect(resolveEffectiveActiveBookingJobIds(context)).toEqual([]);
+});
+
+it.each([
+  { scene: '只有本人面后单', pointers: [701], order: 701, job: 71 },
+  { scene: '本人在途指针与面后单共存', pointers: [701, 702], order: 702, job: 72 },
+  { scene: '他人面后单的旧指针', pointers: [703], order: null, job: null },
+  { scene: '另有工单暂未同步', pointers: [701, 704], order: null, job: null },
+])('开轮工单装配到入职卡片：$scene', async ({ pointers, order, job }) => {
+  const input = buildResolverInput({ corpId: 'c', userId: 'u', sessionId: 's', botImId: 'b' });
+  const longTerm = {
+    getActiveBookings: jest.fn().mockResolvedValue(pointers.map((id) => ({ work_order_id: id }))),
+  };
+  const sponge = {
+    getWorkOrderById: async (id: number) => {
+      if (id === 704) throw new Error('工单暂未同步');
+      if (id === 702)
+        return { workOrderId: id, jobId: 72, jobName: '当班店员', currentStatus: '约面待确认' };
+      return {
+        workOrderId: id,
+        jobId: 71,
+        jobName: '服务员',
+        candidateName: id === 703 ? '同行人' : '张三',
+        currentStatus: '面试成功',
+        interviewPassTime: '2026-09-01 11:00',
+      };
+    },
+    fetchJobs: jest.fn().mockResolvedValue({ jobs: [] }),
+  };
+  const loader = new BookingContextLoaderService(longTerm as never, sponge as never);
+  const booking = await loader.loadPointer(input.params, '入职手续', {
+    nowMs: input.nowMs,
+    knownNames: ['张三'],
+  });
+  const resolved = resolveTurnContext({
+    ...input,
+    sources: { ...(input.sources as TurnSourceSnapshot), booking },
+  });
+  const context = buildToolContext(resolved.toolModel, createTurnLedger(resolved.ledgerSeed));
+  // 改约工具登记过的输入编号不能把被排除的面后单交给入职卡片。
+  context.ledger.recordResolvedWorkOrder({ workOrderId: 703, jobId: 71 });
+  const handoff = buildRequestHandoffTool(
+    {} as never,
+    { getChatHistory: async () => [] } as never,
+    { getSessionState: async () => null } as never,
+    longTerm as never,
+    {} as never,
+  )(context);
+  const receipt = await handoff.execute!(
+    { reasonCode: 'onboarding_paperwork', reason: '入职材料' },
+    {} as never,
+  );
+  expect(receipt).toMatchObject({ sideEffect: { workOrderId: order, jobId: job } });
+  if (pointers.includes(703)) {
+    const inquiry = await handoff.execute!(
+      { reasonCode: 'salary_admin_inquiry', reason: '工资规则' },
+      {} as never,
+    );
+    expect(inquiry).toMatchObject({ sideEffect: { workOrderId: null, jobId: null } });
+  }
+  expect(longTerm.getActiveBookings).toHaveBeenCalledTimes(1);
+});
 
 describe('mentioned brands at turn start', () => {
   it('has a reliable empty set for the first-contact incident, excluding teaching/tool echoes', () => {
@@ -711,15 +980,16 @@ describe('mentioned brands at turn start', () => {
 
   it('includes valid visual fields even when the description omitted the brand', () => {
     const snapshot = sources();
-    snapshot.visualSheetsByContent = new Map([
-      [
-        '截图',
-        finalizeVisualFactSheet(
+    snapshot.visualFacts = [
+      {
+        messageId: 'image',
+        content: '截图',
+        sheet: finalizeVisualFactSheet(
           { kind: 'job_posting', fields: [{ key: 'brand', value: 'KFC' }] },
           '招聘岗位',
         ),
-      ],
-    ]);
+      },
+    ];
     expect(collect(snapshot)).toEqual(new Set(['肯德基']));
   });
 

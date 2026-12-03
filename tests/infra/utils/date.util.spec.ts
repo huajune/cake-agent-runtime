@@ -10,9 +10,39 @@ import {
   getTomorrowDate,
   parseLocalDateStart,
   parseLocalDateTime,
+  parseShanghaiTimestamp,
 } from '@infra/utils/date.util';
 
 describe('date.util (Asia/Shanghai)', () => {
+  describe('parseShanghaiTimestamp', () => {
+    const instant = Date.UTC(2024, 1, 28, 16, 1, 2, 250);
+
+    it.each([
+      '2024-02-29 00:01:02.250',
+      '2024-02-29T00:01:02.250',
+      '2024-02-29 00:01:02.250+08:00',
+      '2024-02-28T16:01:02.250Z',
+      '2024-02-28T12:01:02.250-0400',
+      instant,
+    ])('将 %s 还原到同一毫秒', (value) => {
+      expect(parseShanghaiTimestamp(value)).toBe(instant);
+    });
+
+    it.each([
+      '2026-02-29 12:00',
+      '2024-02-30T12:00:00Z',
+      '2026-06-24T24:00:00+08:00',
+      '2026-06-24T12:60:00',
+      '2026-06-24T12:00:00+25:00',
+      '2026-06-24T12:00:00 发信',
+      Number.MAX_VALUE,
+      NaN,
+      undefined,
+    ])('无法核实 %s 时返回空值', (value) => {
+      expect(parseShanghaiTimestamp(value)).toBeUndefined();
+    });
+  });
+
   describe('formatLocalDate', () => {
     it('should return YYYY-MM-DD format', () => {
       const date = new Date('2026-03-27T10:00:00+08:00');

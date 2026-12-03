@@ -1,9 +1,10 @@
+import { resolveEffectiveOwnedBookings } from '@tools/shared/turn-job-context';
+import { getAttestedCandidateCity, isConcreteCityScope } from '@resolution/geo';
 import { toErrorMessage } from '@infra/utils/error.util';
-import { isConcreteCityScope } from '@resolution/geo';
 import type { Logger } from '@nestjs/common';
 import type { GroupInviteService } from '@biz/group-task/services/group-invite.service';
 import type { SessionStateService } from '@memory/short-term/session-state.service';
-import type { ToolBuildContext } from '@shared-types/tool.types';
+import type { ToolBookingWorkOrderRef, ToolBuildContext } from '@shared-types/tool.types';
 import { readSessionCityForInvite, runGroupInvitePipeline } from './group-invite-pipeline';
 import type {
   ActionExecutionStatus,
@@ -53,34 +54,15 @@ export interface PostBookingGroupInviteOutcome {
 
 export interface PostBookingGroupInviteParams {
   context: ToolBuildContext;
+  booking: Pick<ToolBookingWorkOrderRef, 'jobId'> &
+    Partial<Pick<ToolBookingWorkOrderRef, 'workOrderId'>>;
   groupInviteService?: GroupInviteService;
   sessionService?: SessionStateService;
   logger: Logger;
-  /** 海绵回执对应岗位的门店城市，仅由报名工具提供。 */
-  bookedJobCity?: string | null;
   /** 代报同行人的报名：群邀请对象是当前联系人，不为他人的报名拉群。 */
   isAdditionalCandidate: boolean;
   /** 报名前候选人名下已有其他在途工单：不是本会话首次报名。 */
   hasOtherActiveBookings: boolean;
-}
-
-/** 门店与本轮确权优先，旧岗位缺城市时仍可按会话事实或定位锚点邀群。 */
-async function resolveCandidateCity(
-  context: ToolBuildContext,
-  sessionService: SessionStateService | undefined,
-  logger: Logger,
-  bookedJobCity?: string | null,
-): Promise<string | null> {
-  if (bookedJobCity && isConcreteCityScope(bookedJobCity)) return bookedJobCity.trim();
-  const attested = context.ledger.geo.cityAttestation?.city?.trim();
-  if (attested) return attested;
-  const sessionCity = await readSessionCityForInvite(context, sessionService, logger);
-  if (sessionCity) return sessionCity;
-  for (const anchor of [...(context.ledger.geo.anchors ?? [])].reverse()) {
-    const city = anchor.city?.trim();
-    if (city) return city;
-  }
-  return null;
 }
 
 function skipped(
@@ -95,7 +77,7 @@ export async function runPostBookingGroupInvite(
 ): Promise<PostBookingGroupInviteOutcome> {
   const { context, groupInviteService, sessionService, logger } = params;
   const outcome = await evaluate(params);
-  context.ledger.jobs.postBookingGroupInvite = outcome;
+  context.ledger.recordPostBookingGroupInvite(outcome);
   logger.log(
     `[booking] 报名后拉群结果: attempted=${outcome.attempted} success=${outcome.success}` +
       ` city=${outcome.city ?? '-'} group=${outcome.groupName ?? '-'}` +
@@ -112,11 +94,24 @@ export async function runPostBookingGroupInvite(
     if (input.isAdditionalCandidate) return skipped('additional_candidate');
     if (input.hasOtherActiveBookings) return skipped('not_first_booking');
 
-    let city: string | null = null;
+    let city: string | null;
+    let sessionCity: string | null;
     try {
-      city = await resolveCandidateCity(context, sessionService, logger, input.bookedJobCity);
+      sessionCity = await readSessionCityForInvite(context, sessionService, logger);
+      const { jobId, workOrderId } = input.booking;
+      const confirmed = resolveEffectiveOwnedBookings(context).find((entry) =>
+        workOrderId != null
+          ? entry.workOrderId === workOrderId
+          : entry.workOrderId == null && jobId != null && entry.jobId === jobId,
+      );
+      const storeCity = confirmed?.storeCity;
+      city =
+        (storeCity && isConcreteCityScope(storeCity) ? storeCity.trim() : null) ||
+        getAttestedCandidateCity(context.ledger.geo.cityAttestation) ||
+        sessionCity;
     } catch (error: unknown) {
       logger.warn(`[booking] 报名后拉群读取城市异常，按城市未知跳过: ${toErrorMessage(error)}`);
+      return skipped('city_unknown');
     }
     if (!city) return skipped('city_unknown');
 
@@ -124,9 +119,9 @@ export async function runPostBookingGroupInvite(
       const pipeline = await runGroupInvitePipeline({
         context,
         city,
-        bookedJobCity: input.bookedJobCity,
         groupInviteService,
         sessionService,
+        resolvedSessionCity: sessionCity,
         logger,
       });
       switch (pipeline.kind) {
@@ -261,8 +256,7 @@ export function describePostBookingGroupInviteForEvent(
 export function buildPostBookingUnknownInviteHandoff(
   context: ToolBuildContext,
   outcome: PostBookingGroupInviteOutcome,
-  jobId: number,
-  workOrderId?: number | null,
+  booking: PostBookingGroupInviteParams['booking'],
 ): Record<string, unknown> | undefined {
   if (outcome.failureReason !== GROUP_INVITE_FAILURE_REASON.RESULT_UNKNOWN) return undefined;
   return {
@@ -273,8 +267,8 @@ export function buildPostBookingUnknownInviteHandoff(
     alertLabel: '报名成功、群邀请结果待核实',
     reason: '报名已确认成功，群邀请请求结果未知，禁止未经核实再次邀请。',
     actionAdvice: '核实原邀请请求是否完成；保持报名成功，不重做报名或直接补发邀请。',
-    workOrderId: workOrderId ?? null,
-    jobId,
+    workOrderId: booking.workOrderId ?? null,
+    jobId: booking.jobId,
     botImId: context.session.botImId,
     recordHandoff: true,
   };

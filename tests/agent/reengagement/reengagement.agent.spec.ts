@@ -41,6 +41,7 @@ describe('ReengagementAgent', () => {
     recentMessages: Array<{
       role: string;
       content: string;
+      timestamp?: number;
       source?: StorageMessageSource;
       messageType?: StorageMessageType;
       isSelf?: boolean;
@@ -469,6 +470,46 @@ describe('ReengagementAgent', () => {
   });
 
   it.each([
+    ['早于报名一毫秒，虽带较晚后缀', -1, undefined, false],
+    ['报名后原始时间', 1, undefined, true],
+    ['无时间聊天', undefined, undefined, false],
+    ['无时间聊天且工单公开流程可证', undefined, 'aiProcessRemark', true],
+    ['旧聊天且工单面试要求可证', -1, 'interviewRequirement', true],
+  ] as const)('复聊以本次报名筛选截止通知：%s', async (_label, offset, field, expected) => {
+    const signUpTime = '2026-06-24 08:00:40';
+    const signupAt = Date.parse('2026-06-24T08:00:40+08:00');
+    const quote = '请在6月24日15:30前完成';
+    memoryRecall.recentMessages = [
+      {
+        role: 'user',
+        content: offset === -1 ? quote + '\n[消息发送时间：2026-06-24 08:01 星期三]' : quote,
+        timestamp: offset === undefined ? undefined : signupAt + offset,
+      },
+    ];
+    const message = '按通知今天15:30前在线完成面试就行。';
+    llm.generateStructured.mockResolvedValueOnce({
+      output: {
+        decision: 'send',
+        blockReason: 'none',
+        message,
+        reason: '核对通知',
+        aiDeadlineQuote: quote,
+      },
+    });
+    const result = await reengagementAgent.compose({
+      sessionRef,
+      scenario: getScenario('interview_reminder')!,
+      jobData: job('interview_reminder'),
+      state: baseState({ terminal: 'booked' }),
+      bookingContext: liveBookingContext({ signUpTime, ...(field ? { [field]: quote } : {}) }),
+    });
+    expect(result.outcome.reply?.text).toBe(
+      expected ? message : '记得按本次面试通知里的入口和要求在线完成 AI 面试。',
+    );
+    expect(llm.generateStructured).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
     ['按通知今天１５：３０前在线完成。', true],
     ['按通知6月24日15:30前在线完成。', true],
     ['按通知明天15:30前在线完成。', false],
@@ -481,7 +522,7 @@ describe('ReengagementAgent', () => {
         source: StorageMessageSource.MOBILE_PUSH,
         messageType: StorageMessageType.TEXT,
         isSelf: true,
-        content: '李四，通知明天下午三点半前完成AI面试。\n[消息发送时间：2026-06-23 23:58 星期二]',
+        content: '李四，手机号13800138000，通知明天下午三点半前完成AI面试。\n[消息发送时间：2026-06-23 23:58 星期二]',
       },
     ];
     llm.generateStructured.mockResolvedValueOnce({
@@ -490,7 +531,7 @@ describe('ReengagementAgent', () => {
         blockReason: 'none',
         message,
         reason: '岗位真人通知',
-        aiDeadlineQuote: '（姓名已省略），通知明天１５：３０前完成AI面试。',
+        aiDeadlineQuote: '（姓名已省略），手机号（手机号已省略），通知明天１５：３０前完成AI面试。',
       },
     });
     const result = await reengagementAgent.compose({

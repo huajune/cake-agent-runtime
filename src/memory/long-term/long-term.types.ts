@@ -27,7 +27,7 @@ export interface SemanticMemory {
   jobIntent?: JobIntentFacts | null;
 }
 
-/** 情景记忆：按时间排列的咨询段摘要；回访首轮注入最近一段，更多历史由 recall_history 按需拉取。 */
+/** 情景记忆：按时间排列的咨询段摘要；历史由 recall_history 按需读取。 */
 export interface EpisodicMemory {
   sessionSummaries: SummaryEntry[] | null;
 }

@@ -1,14 +1,18 @@
 // 知识归类：working —— 平台资源数据非候选人事实，按本轮城市选取，属于轮作用域工作台资源。
 import { buildTextPromptBlock, type PromptSection } from '../section';
 import type { PromptModel } from '../../context.types';
+import type { CityGroupInventory } from '@biz/group-task/group-inventory.util';
 
-export interface GroupInventoryPromptView {
-  city: string;
-  industries: Array<{
-    industry: string;
-    groupCount: number;
-    availableCount: number;
-  }>;
+export function formatGroupInventoryLines(
+  { industries }: CityGroupInventory,
+  unavailable = '- 该城市暂无可用兼职群',
+): string[] {
+  if (!industries.some(({ availableCount }) => availableCount > 0)) return [unavailable];
+  return industries.map(({ industry, groupCount, availableCount }) => {
+    const capacity =
+      availableCount === groupCount ? '均有空位' : `可用 ${availableCount}/${groupCount}`;
+    return `- ${industry}：${groupCount} 个群（${capacity}）`;
+  });
 }
 
 /**
@@ -27,17 +31,9 @@ export class GroupInventorySection implements PromptSection {
   build(model: PromptModel) {
     const view = model.groupInventory;
     if (!view) return [];
-    if (view.industries.length === 0) {
-      return buildTextPromptBlock(
-        this,
-        [`## 兼职群资源（${view.city}）`, '- 该城市暂无可用兼职群'].join('\n'),
-      );
-    }
-    const lines = view.industries.map(({ industry, groupCount, availableCount }) => {
-      const capacity =
-        availableCount === groupCount ? '均有空位' : `可用 ${availableCount}/${groupCount}`;
-      return `- ${industry}：${groupCount} 个群（${capacity}）`;
-    });
-    return buildTextPromptBlock(this, [`## 兼职群资源（${view.city}）`, ...lines].join('\n'));
+    return buildTextPromptBlock(
+      this,
+      [`## 兼职群资源（${view.city}）`, ...formatGroupInventoryLines(view)].join('\n'),
+    );
   }
 }

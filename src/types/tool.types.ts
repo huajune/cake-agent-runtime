@@ -1,3 +1,4 @@
+import type { JobListQueryRecord } from '@memory/short-term/short-term.types';
 import { Tool, ToolSet } from 'ai';
 import { StageGoalConfig, Threshold } from '@biz/strategy/types/strategy.types';
 import type { CandidatePrefillHints } from '@resolution/candidate/types';
@@ -9,10 +10,11 @@ import type { RecommendedJobSummary } from '@resolution/job/types';
 import type { UserProfile } from '@memory/long-term/long-term.types';
 import type { MessageType } from '@enums/message-callback.enum';
 import type { LaborFormIntentDecision } from '@resolution/labor-form';
-import type { SessionBrandRef, SessionBrandState } from '@resolution/brand/brand-resolution.types';
-import type { GeocodeLocationAnchor, TurnLedger } from './turn.types';
+import type { SessionBrandState } from '@resolution/brand/brand-resolution.types';
+import type { GeocodeLocationAnchor, ToolBookingWorkOrderRef, TurnLedger } from './turn.types';
+import type { RecentPostInterviewEntry } from '@tools/booking/booking-snapshot.types';
+export type { ToolBookingWorkOrderRef } from './turn.types';
 import type { CorpusBlock } from './corpus.types';
-import type { FinalizedVisualFactSheet } from '@resolution/signal/visual';
 import type { ToolActionContract } from './tool-action.contract';
 import type { ToolSource } from '@shared-types/tool-action.contract';
 import type { WecomApiType } from '@shared-types/wecom-api.types';
@@ -38,33 +40,6 @@ export interface ToolSessionContext {
   contactName?: string;
 }
 
-export interface ToolBookingWorkOrderRef {
-  workOrderId: number;
-  jobId: number | null;
-  /**
-   * active_booking：蛋糕自建（AI 建单或指针路径）；out_of_band：供应商后台建单（signupSource=SUPPLIER）
-   * 或旧带外查询路径。工具只据此决定措辞，归属判定看 ownedByCandidate。
-   */
-  source: 'active_booking' | 'out_of_band';
-  /** 海绵 signupSource；快照路径必有，指针路径为 undefined。 */
-  signupSource?: 'AI' | 'SUPPLIER' | null;
-  /**
-   * 本人校验：海绵登记姓名与会话/档案姓名一致。true 视同自有工单（取消/改约放行、排提醒）；
-   * false 只渲染；undefined 表示该引用来自指针路径（归属由 active_booking 保证）。
-   */
-  ownedByCandidate?: boolean;
-  brandName?: string | null;
-  jobName?: string | null;
-  /** 海绵 `yyyy-MM-dd HH:mm`；等通知单为 null。 */
-  interviewTime?: string | null;
-  signUpTime?: string | null;
-  /**
-   * 门店所在城市（岗位详情 storeInfo.storeCityName）；只在本轮加载了预约地址详情时有值。
-   * 城市出处门（invite/geocode）据此把在途预约门店城市当作候选人所在城市的一档证据。
-   */
-  storeCity?: string | null;
-}
-
 export interface ToolArchiveContext {
   profile?: UserProfile | null;
   sessionFacts?: EntityExtractionResult | null;
@@ -78,11 +53,13 @@ export interface ToolArchiveContext {
   stageGoals?: Record<string, StageGoalConfig>;
   recalledJobIds?: number[];
   isRecalledJobId?: (jobId: number) => boolean;
-  lastJobListQuery?: { signature: string; turnId: string | null } | null;
+  lastJobListQuery?: JobListQueryRecord | null;
+  /** 兼容只有岗位号的旧预约来源；有号工单的岗位由有效工单视图派生。 */
   activeBookingJobIds?: number[];
   /** 与 [当前预约信息] 同门可见的工单引用（含来源）；带外工单只在这里可见，不进 active_booking。 */
   bookingWorkOrders?: ToolBookingWorkOrderRef[];
-  currentFocusJob?: RecommendedJobSummary | null;
+  /** 本人近期面后只读工单，供入职对接卡片核对，不并入在途工单。 */
+  recentPostInterviewEntries?: readonly RecentPostInterviewEntry[];
   /** 最近候选池与已展示岗位；定位发送前核对候选人本轮点名的品牌/门店。 */
   candidatePool?: readonly RecommendedJobSummary[];
   recentBrandPool?: string[];
@@ -98,8 +75,6 @@ export interface ToolArchiveContext {
 
 export interface ToolTurnInputContext {
   messages: unknown[];
-  /** 本轮兼职群资源快照。空集合表示确实无可用群，undefined 表示未核实。 */
-  availableGroupCities?: ReadonlySet<string>;
   /**
    * 候选人当前消息块之前最近一条经理侧消息是否为真人手动发送（见
    * conversation-normalizer.resolveHumanTakeoverActive）。skip_reply(scene=human_takeover)
@@ -109,23 +84,17 @@ export interface ToolTurnInputContext {
   /** 事实相关消费方优先用此结构化旁路；messages 仅保留给对话语义判定与模型 transport。 */
   corpusBlocks?: CorpusBlock[];
   currentUserMessage?: string;
-  /** 本轮候选人本人唯一、无歧义且逐字命中目录的正向品牌。 */
-  currentCandidateBrand?: SessionBrandRef | string;
   currentLaborFormIntent?: LaborFormIntentDecision;
   imageMessageIds?: string[];
   imageUrls?: string[];
   visualMessageTypes?: Record<string, MessageType.IMAGE | MessageType.EMOTION>;
   contactBrandAliases?: string[];
   geocodeLocationAnchor?: GeocodeLocationAnchor;
-  /**
-   * 剥时间后缀内容 → 视觉事实 sheet（visual-fact-structuring 消费侧读路径）。
-   * 出处公证按 sheet kind 认候选人自陈材料（简历/证件），缺此映射则回落文本兜底、
-   * 证件类自陈原话会被排除出出处池。prep 每轮装配一次，工具只读。
-   */
-  visualSheetsByContent?: ReadonlyMap<string, FinalizedVisualFactSheet>;
 }
 
 export interface ToolRuntimeContext {
+  /** 本轮兼职群资源快照。空集合表示确实无可用群，undefined 表示未核实。 */
+  availableGroupCities?: ReadonlySet<string>;
   hasNewerUserInput?: () => Promise<boolean>;
   strategySource?: 'released' | 'testing';
   thresholds?: Threshold[];

@@ -3,7 +3,8 @@ import type { RecommendedJobSummary } from '@resolution/job/types';
 import { buildJobPolicyAnalysis } from '@tools/job-list/job-policy-parser';
 import { formatSalarySummary } from '@tools/job-list/brand-stores.util';
 import { formatSettlementSummary } from '@tools/job-list/salary-settlement.util';
-import { formatJobShiftTime } from '@tools/job-list/format-shift-time.util';
+import { getJobSchedule } from './schedule-normalizer.util';
+import { formatSchedule } from '@tools/job-list/format-shift-time.util';
 import { extractWelfareFacts } from '@tools/job-list/welfare-facts.util';
 import { describeStudentRequirement } from '@tools/job-list/render.util';
 import { extractHardRequirements } from '@tools/job-list/hard-requirements.util';
@@ -36,6 +37,7 @@ export type JobWithDistance = JobDetail & { _distanceKm?: number };
  */
 export function mapJobsToRecommendedSummaries(jobs: JobDetail[]): RecommendedJobSummary[] {
   return jobs.map((job) => {
+    const schedule = getJobSchedule(job);
     const policy = buildJobPolicyAnalysis(job);
     // 学生档位与查岗侧学生硬过滤、岗位卡同源；记忆只存结论，不再从备注自由文本另判一遍。
     const studentTier = extractHardRequirements(job, policy).student;
@@ -62,7 +64,11 @@ export function mapJobsToRecommendedSummaries(jobs: JobDetail[]): RecommendedJob
       partTimeJobType: job.basicInfo.partTimeJobType ?? null,
       salaryDesc: formatSalarySummary(job),
       settlementSummary: formatSettlementSummary(job),
-      shiftSummary: formatJobShiftTime(job),
+      shiftSummary: formatSchedule(schedule),
+      flexibleShiftWindow:
+        schedule?.arrangementType === '灵活排班'
+          ? { ...schedule.window, minimumMinutes: schedule.minimumMinutes }
+          : null,
       jobCategoryName: job.basicInfo.jobCategoryName ?? null,
       ageRequirement: ageRequirement && ageRequirement !== '不限' ? ageRequirement : null,
       educationRequirement:

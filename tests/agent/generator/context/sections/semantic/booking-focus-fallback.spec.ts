@@ -1,4 +1,9 @@
-import { bookingFocusJobFallback } from '@agent/generator/context/sections/semantic/memory.section';
+import { createTurnLedger } from '@agent/generator/preparation/turn-ledger';
+import type { ToolBookingWorkOrderRef } from '@shared-types/tool.types';
+
+function bookingFocusJobFallback(bookingWorkOrders: ToolBookingWorkOrderRef[]) {
+  return createTurnLedger({}, { bookingWorkOrders }).jobs.currentFocusJob;
+}
 
 describe('bookingFocusJobFallback（J5/J6 已约岗位视为合法焦点）', () => {
   it('快照里恰有一张带岗位 ID 的工单 → 合成焦点岗位（只带工单能给的字段）', () => {

@@ -1,3 +1,4 @@
+import { finalizeVisualFactSheet } from '@resolution/signal/visual';
 import { ActionPermitService } from '@biz/action-permit/services/action-permit.service';
 import { ActionExecutorService } from '@biz/action-execution/action-executor.service';
 import { ActionRecoveryRegistry } from '@biz/action-execution/action-recovery.registry';
@@ -85,6 +86,36 @@ describe('runGroupInvitePipeline', () => {
       logger,
       ...overrides,
     });
+
+  it.each(['booking', 'map', 'additional', 'posting'] as const)(
+    '拉群按本人预约与会话内地图出处鉴权 %s',
+    async (source) => {
+      sessionService.getFacts.mockResolvedValue(null);
+      const sheet = finalizeVisualFactSheet(
+        {
+          kind: source === 'map' ? 'map_location' : 'job_posting',
+          fields: [{ key: 'city', value: '杭州' }],
+        },
+        '杭州图片',
+      );
+      const ctx = buildContext({
+        ledger: {
+          initialVisualFacts: ['map', 'posting'].includes(source)
+            ? [{ messageId: 'image', content: '图片', sheet }]
+            : [],
+        },
+      });
+      if (source === 'booking' || source === 'additional')
+        ctx.ledger.recordConfirmedBooking({
+          jobId: 100,
+          storeCity: '杭州',
+          ownedByCandidate: source === 'booking',
+        });
+      const outcome = await run({ context: ctx, city: '杭州' });
+      expect(outcome.kind).toBe(['map', 'booking'].includes(source) ? 'invited' : 'city_rejected');
+      expect(ctx.ledger.geo.cityAttestation).toBeUndefined();
+    },
+  );
 
   describe('重复邀请 gate（第一道）', () => {
     it('本会话已给同城市拉过群：短路 already_invited 并带出群名，不触达任何服务', async () => {
@@ -188,6 +219,83 @@ describe('runGroupInvitePipeline', () => {
   });
 
   describe('城市 provenance gate（第三道）', () => {
+    it('上海定位分享后连续查同城和北京坐标，实际邀群只认上海', async () => {
+      sessionService.getFacts.mockResolvedValue(null);
+      const context = buildContext({ turnInput: { messages: [] } });
+      const shanghai = {
+        city: '上海市',
+        longitude: 121.5,
+        latitude: 31.2,
+        areaLevelQuery: false,
+        areaName: null,
+      };
+      const beijing = { ...shanghai, city: '北京市', longitude: 116.4, latitude: 39.9 };
+      context.ledger.recordGeoResolution({ ...shanghai, source: 'location_share' });
+      context.ledger.recordGeoResolution({ ...shanghai, source: 'geocode_unique' });
+      context.ledger.recordGeoResolution({ ...beijing, source: 'geocode_unique' });
+
+      expect((await run({ context, city: '北京' })).kind).toBe('city_rejected');
+      expect(groupInviteService.invite).not.toHaveBeenCalled();
+      expect((await run({ context, city: '上海' })).kind).toBe('invited');
+      expect(context.ledger.geo.anchors.at(-1)).toMatchObject(beijing);
+    });
+
+    it.each(['job_posting', 'map_location'] as const)(
+      '群门禁区分历史 %s 与手打城市',
+      async (kind) => {
+        sessionService.getFacts.mockResolvedValue(null);
+        const raw = '[图片消息] 北京地址';
+        const sheet = finalizeVisualFactSheet(
+          { kind, fields: [{ key: 'city', value: '北京' }] },
+          raw,
+        );
+        const context = buildContext({
+          ledger: { initialVisualFacts: [{ messageId: 'history-image', content: raw, sheet }] },
+          turnInput: {
+            messages: [{ role: 'user', content: '北京' }],
+            corpusBlocks: [
+              {
+                id: 'human',
+                domain: 'evidence',
+                role: 'assistant',
+                content: '同事提到的门店在北京。',
+              },
+              {
+                id: 'image',
+                domain: 'evidence',
+                role: 'user',
+                content: [
+                  { type: 'text', text: raw },
+                  { type: 'text', text: '[引用 经理：北京] 我想看看兼职' },
+                ],
+              },
+            ],
+          },
+        });
+        context.ledger.recordGeoResolution({
+          city: '上海',
+          longitude: 121.5,
+          latitude: 31.2,
+          areaName: null,
+          areaLevelQuery: false,
+          evidence: '候选人定位分享',
+          source: 'location_share',
+        });
+        expect((await run({ context, city: '北京' })).kind).toBe(
+          kind === 'map_location' ? 'invited' : 'city_rejected',
+        );
+        expect((await run({ context, city: '上海' })).kind).toBe('invited');
+      },
+    );
+    it.each([
+      { resolvedSessionCity: null, kind: 'city_rejected' },
+      { resolvedSessionCity: '南京', kind: 'invited' },
+    ])('复用调用方读过的会话城市 $resolvedSessionCity', async ({ resolvedSessionCity, kind }) => {
+      sessionService.getFacts.mockResolvedValue(cityFact('南京'));
+      const result = await run({ city: '南京', resolvedSessionCity });
+      expect(result.kind).toBe(kind);
+      expect(sessionService.getFacts).not.toHaveBeenCalled();
+    });
     it('city 无任何出处（无会话事实、原文未提、无地名推断）：city_rejected/city_unverified', async () => {
       sessionService.getFacts.mockResolvedValue(null);
 
@@ -398,7 +506,15 @@ describe('runGroupInvitePipeline', () => {
           },
           { provide: ActionExecutorService, useValue: createActionExecutorFixture() },
           { provide: ActionRecoveryRegistry, useValue: new ActionRecoveryRegistry() },
-          { provide: GroupResolverService, useValue: mockGroupResolver },
+          {
+            provide: GroupResolverService,
+            useValue: {
+              ...mockGroupResolver,
+              readGroupDirectory: async (...args: unknown[]) => ({
+                groups: await mockGroupResolver.resolveGroups(...args),
+              }),
+            },
+          },
           {
             provide: GroupMembershipService,
             useValue: { listUserRooms: jest.fn().mockResolvedValue([]) },

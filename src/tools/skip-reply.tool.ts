@@ -1,3 +1,4 @@
+import { selectTrailingUserMessages } from '@resolution/signal/corpus';
 import { Logger } from '@nestjs/common';
 import { tool } from 'ai';
 import { z } from 'zod';
@@ -79,13 +80,7 @@ function resolveCurrentUserText(turnInput: {
 }): string {
   const current = turnInput.currentUserMessage?.trim();
   if (current) return current;
-  const trailing: string[] = [];
-  for (let i = turnInput.messages.length - 1; i >= 0; i -= 1) {
-    const message = turnInput.messages[i];
-    if ((message as { role?: unknown })?.role !== 'user') break;
-    trailing.unshift(extractMessageText(message));
-  }
-  return trailing.join('\n').trim();
+  return selectTrailingUserMessages(turnInput.messages).map(extractMessageText).join('\n').trim();
 }
 
 /** 工具和空回复信封共用确认收尾准入；这里只裁决历史与消息形状。 */

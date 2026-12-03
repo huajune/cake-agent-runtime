@@ -64,11 +64,15 @@ function parseSpongeTime(value: string | null | undefined): number | null {
   return parsed ? parsed.getTime() : null;
 }
 
+export function isPostInterviewOrder(order: SignupWorkOrderItem): boolean {
+  return POST_INTERVIEW_WORK_ORDER_STATUSES.has(order.currentStatus?.trim() ?? '');
+}
+
 export function recentPostInterviewEntry(
   order: SignupWorkOrderItem,
   now: number,
 ): RecentPostInterviewEntry | null {
-  if (!POST_INTERVIEW_WORK_ORDER_STATUSES.has(order.currentStatus?.trim() ?? '')) return null;
+  if (!isPostInterviewOrder(order)) return null;
   const occurredAt = parseSpongeTime(order.interviewPassTime) ?? parseSpongeTime(order.signUpTime);
   if (
     occurredAt === null ||
@@ -77,7 +81,8 @@ export function recentPostInterviewEntry(
   )
     return null;
   const { workOrderId, brandName, projectName, jobName } = order;
-  return { workOrderId, brandName, projectName, jobName };
+  const jobId = normalizeJobId(order.jobId);
+  return { workOrderId, ...(jobId !== null ? { jobId } : {}), brandName, projectName, jobName };
 }
 
 export function selectRecentPostInterviewEntries(

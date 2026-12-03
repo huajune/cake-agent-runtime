@@ -280,11 +280,11 @@ function buildCityGateError(params: {
   const { context, verdict, city, industry } = params;
   // 顺序恢复提示（visual-fact §二A ⑩）：本轮有图片但尚未 save_image_description
   // 时，地图截图的城市线索还没进 ledger——拒绝理由里给模型一条确定性恢复路径。
-  const hasUnsavedImages =
-    (context.turnInput.imageMessageIds?.length ?? 0) > 0 &&
-    (context.ledger.visual.factSheets?.length ?? 0) === 0;
+  const hasUnsavedImages = context.turnInput.imageMessageIds?.some(
+    (id) => !context.ledger.visual.byMessageId.has(id),
+  );
   const unsavedImageHint = hasUnsavedImages
-    ? '本轮候选人发了图片但你还没调用 save_image_description；若图片是位置/地图截图，先保存描述再重试本工具，城市核验会采信图中位置。'
+    ? '本轮仍有图片缺少描述；若是位置或地图截图，先对该图调用 save_image_description，再重试本工具。'
     : '';
   if (verdict.reason === 'city_conflict') {
     logger.warn(

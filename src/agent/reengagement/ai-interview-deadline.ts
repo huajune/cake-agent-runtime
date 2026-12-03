@@ -1,5 +1,14 @@
-import { formatLocalDate } from '@infra/utils/date.util';
+import { formatLocalDate, parseShanghaiTimestamp } from '@infra/utils/date.util';
 import { parseChineseNumberUnder100 } from '@resolution/candidate/value-shape';
+import { isHumanAgentTextMessage } from '@biz/message/utils/message-provenance.util';
+import {
+  isVisualDescriptionText,
+  parseTimeContextAt,
+  stripMessageDecorations,
+  stripTimeContext,
+} from '@resolution/signal/markers';
+import type { ProactiveMemoryRecall } from '@memory/memory.service';
+import type { ReengagementBookingContext } from './booking-context';
 
 const DAY_MS = 86_400_000;
 const CLOCK =
@@ -88,19 +97,46 @@ function deadlineFacts(text: string, at: number | null, now: number, signupAt?: 
   return facts;
 }
 
-/** 引文选取由现有复聊模型负责；只核实引文及其中可换算的日历日、钟点。 */
+/** 老窗口没有原始毫秒时仅解析末尾的时间标记，正文引用的日期不能为消息定时。 */
+function messageSentAt({
+  timestamp,
+  content,
+}: ProactiveMemoryRecall['recentMessages'][number]): number | null {
+  if (timestamp != null) {
+    return typeof timestamp === 'number' && Number.isFinite(new Date(timestamp).getTime())
+      ? timestamp
+      : null;
+  }
+  const markerAt = Math.max(content.lastIndexOf('['), content.lastIndexOf('【'));
+  if (markerAt < 0) return null;
+  const suffix = content.slice(markerAt).trimEnd();
+  if (!(suffix.endsWith(']') || suffix.endsWith('】')) || stripTimeContext(suffix)) return null;
+  return parseTimeContextAt(suffix);
+}
+
+/** 引文选取由现有复聊模型负责；只核实本次报名后的通知及该工单公开说明。 */
 export function hasAttestedAiDeadline(
   message: string,
   quote: string,
-  sources: ReadonlyArray<{ text: string; sentAt: number | null }>,
-  now: number,
-  signupAt?: number,
+  {
+    messages,
+    booking,
+    now,
+  }: {
+    messages: Readonly<ProactiveMemoryRecall['recentMessages']>;
+    booking?: Pick<
+      ReengagementBookingContext,
+      'signUpTime' | 'aiProcessRemark' | 'interviewRequirement'
+    >;
+    now: number;
+  },
 ): boolean {
+  const signupAt = parseShanghaiTimestamp(booking?.signUpTime);
   const facts = deadlineFacts(normalizeNotice(message), now, now, signupAt);
   if (!facts.length) return true;
   const cited = normalizeNotice(quote);
   if (!cited) return false;
-  return sources.some(({ text, sentAt }) => {
+  const supportsQuote = (text: string, sentAt: number | null): boolean => {
     if (!normalizeNotice(text).includes(cited)) return false;
     const evidence = deadlineFacts(cited, sentAt, now, signupAt);
     return facts.every((fact) =>
@@ -111,5 +147,19 @@ export function hasAttestedAiDeadline(
         return !fact.clock || fact.clock === source.clock;
       }),
     );
-  });
+  };
+  if (
+    messages.some((entry) => {
+      if (entry.role !== 'user' && !isHumanAgentTextMessage(entry)) return false;
+      if (isVisualDescriptionText(entry.content)) return false;
+      const sentAt = messageSentAt(entry);
+      if (signupAt !== undefined && (sentAt === null || sentAt < signupAt)) return false;
+      return supportsQuote(stripMessageDecorations(entry.content), sentAt);
+    })
+  )
+    return true;
+
+  return [booking?.aiProcessRemark, booking?.interviewRequirement].some((text) =>
+    Boolean(text && supportsQuote(text, null)),
+  );
 }

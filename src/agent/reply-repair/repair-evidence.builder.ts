@@ -1,3 +1,7 @@
+import {
+  isUnverifiedDuplicate,
+  UNVERIFIED_DUPLICATE_OUTCOME,
+} from '@tools/booking/duplicate-booking-receipt.util';
 import { Injectable } from '@nestjs/common';
 import type { AgentToolCall } from '@agent/generator/generator.types';
 import type { TurnLedger } from '@shared-types/turn.types';
@@ -200,6 +204,9 @@ export class RepairEvidenceBuilder {
 
     const errorType = readString(result.errorType);
     const alreadyBooked = errorType === 'booking.already_booked';
+    if (alreadyBooked && isUnverifiedDuplicate(result)) {
+      return { success: false, alreadyBooked, errorType, outcome: UNVERIFIED_DUPLICATE_OUTCOME };
+    }
     return {
       success: result.success === true || result.workOrderId != null,
       status: readString(result.status),

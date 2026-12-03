@@ -8,7 +8,7 @@
 | ---------------- | ----------------------------------------------------------------------------------------------------------- |
 | 回合装配         | `isSnapshotEligibleWorkOrder`：约面两态，报名 ≤15 天或面试在未来；补读指针仍用 30 分钟窗口                  |
 | 报名/预检        | `findSnapshotDuplicate` 同岗位或同品牌；`isRecentSameJobBooking` 严格小于 30 分钟；跨账号查重仍复用原有查询 |
-| 出站守卫         | `mergeLegacyGuardBookings`：快照本人条目加全部指针；任一路未知且没有正证据时返回未知                        |
+| 出站守卫         | `mergeLegacyGuardBookings` 合并快照与指针，排除快照明确标为非本人的同号工单。任一路未知且没有正证据时返回未知 |
 | 复聊带外核验     | `evaluateOutOfBandWorkOrders`：约面超过面试时间 3 天放行、面试通过 30 天内停发、上岗停发                    |
 | 报名后提醒到点   | `isLegacyPostBookingActive`：仅约面两态，无时间窗，不额外 trim                                              |
 | 清 booked 前复核 | `hasLegacyOpenWorkOrders`：约面两态及面试成功，无时间窗                                                     |

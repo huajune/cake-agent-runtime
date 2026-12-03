@@ -1,3 +1,10 @@
+import {
+  resolveEffectiveActiveBookingJobIds,
+  resolveEffectiveBookingWorkOrders,
+} from '@tools/shared/turn-job-context';
+import { isOwnedBookingWorkOrder } from '@tools/booking/booking-ownership.util';
+import { selectCandidateBookingPointers } from '@biz/candidate-progress/policies/legacy-progress.policies';
+import { CROSS_ACCOUNT_DUPLICATE_INSTRUCTION } from '@tools/booking/duplicate-booking-receipt.util';
 // business-rules: IB-01, IB-07, IB-08, IB-10, IB-11, ID-06, SH-03, SH-05
 import { toErrorMessage } from '@infra/utils/error.util';
 import type { CollectionFormService } from '@tools/collection/collection-form.service';
@@ -34,7 +41,7 @@ import { normalizedIncludes } from '@resolution/notary/text-normalization';
 import { isStorableCandidatePhone } from '@resolution/candidate/phone';
 import { normalizeNumericText } from '@resolution/candidate/numeric-text';
 import { selectEvidenceDialogueMessages } from '@resolution/signal/corpus';
-import { extractCandidateTexts } from '@resolution/signal/self-report';
+import { extractCandidateTexts, projectSavedVisualMessages } from '@resolution/signal/self-report';
 import { EMPTY_CONTRACT_ESCALATION_REASON } from '@sponge/collection-contract.types';
 import type { SpongeService } from '@sponge/sponge.service';
 import type { OpsEventsRecorderService } from '@biz/ops-events/services/ops-events-recorder.service';
@@ -152,12 +159,12 @@ export const PRECHECK_DESCRIPTION = `面试前置校验。实时读取岗位收�
 - confirm_collection：返回 recap.candidateMessage 时必须照发；未返回表示当前 KV 已真实送达，只需简短请候选人确认。如尚未选时间，仅可展示 bookingAllowed=true 的时段；全部时段需人工确认时，只确认资料，不能让候选人选时间。
 - select_interview_time：资料已授权但尚未选择具体时段；interview.bookableSlots 是按 availabilityAuthority.evaluatedAt 和完整日期时间过滤后的唯一可约事实。只展示 bookingAllowed=true 的时段，不得根据 scheduleRule/processRemark 中“当天、前一天”等相对词二次计算或删减，不再复述资料。
 - screening_rejected：按 rejection.candidateMessage 承接，保守内部原因。只有候选人本轮主动明确更正本人办理健康证或接受工作条件的意愿时，带 operation=correct 和本轮原话重调预检。客观条件继续锁定，禁止引导改答。
-- handoff：停止收资并转人工。
+- handoff：停止收资并转人工。跨账号同手机号的报名记录由同事核实归属与面试安排。
 - age_boundary_handoff：候选人年龄在岗位要求的弹性带内，报名接口必拒；资料不重问、禁止 booking，调用 request_handoff（identity_age_exception）交人工裁量。
 - interview_time_manual_handoff：到店面试未配置近期可自助提交的时段、只标日期或场次已过；资料不重问、禁止 booking、不让候选人挑时间、不承诺"截止前帮你提交/留意来电"，直接调用 request_handoff（interview_slot_coordination）协调。
 - ready_to_book：才允许调用 duliday_interview_booking；booking 成功前禁止声称已报名。
 - already_submitted：停止重复提交。
-- already_booked：候选人在该岗位已有在途工单（见 duplicateBookingGuard，可能刚由同事/另一账号提交），预约已经存在；禁止 booking、不再收资或征询日期，如实告知已约上并按工单登记的面试时间播报。改时间用 duliday_modify_interview_time（传 duplicateBookingGuard.workOrderId），取消用 duliday_cancel_work_order。`;
+- already_booked：候选人在该岗位已有在途工单（见已核实归属的 duplicateBookingGuard），预约已经存在；禁止 booking、不再收资或征询日期，如实告知已约上并按工单登记的面试时间播报。改时间用 duliday_modify_interview_time（传 duplicateBookingGuard.workOrderId），取消用 duliday_cancel_work_order。`;
 
 export const PRECHECK_INPUT_SCHEMA = z
   .object({
@@ -233,7 +240,7 @@ export interface PrecheckAdjudicationDeps {
  * 读取的字段名成对：`workOrderId`、`interviewTime`（`YYYY-MM-DD HH:mm:ss`，守卫按钟点对账）。
  */
 interface DuplicateBookingGuard {
-  workOrderId: number;
+  workOrderId?: number;
   interviewTime?: string;
   interviewTimeHuman?: string;
   /**
@@ -576,9 +583,12 @@ export function buildInterviewPrecheckTool(
           });
         }
 
-        const evidenceMessages = context.turnInput.corpusBlocks
-          ? selectEvidenceDialogueMessages(context.turnInput.corpusBlocks)
-          : (context.turnInput.messages ?? []);
+        const evidenceMessages = projectSavedVisualMessages(
+          context.turnInput.corpusBlocks
+            ? selectEvidenceDialogueMessages(context.turnInput.corpusBlocks)
+            : (context.turnInput.messages ?? []),
+          context.ledger.visual.byMessageId,
+        );
 
         try {
           const { jobs } = await spongeService.fetchJobs(
@@ -607,8 +617,7 @@ export function buildInterviewPrecheckTool(
               );
               // 命中的在途工单交给同轮 request_handoff(modify_appointment)：快照里有多张工单时，
               // 改约卡片要带这张，而不是快照首张。
-              context.ledger.jobs.resolvedWorkOrderId = bookedJob.workOrderId;
-              context.ledger.jobs.resolvedJobId = jobId;
+              context.ledger.recordResolvedWorkOrder({ workOrderId: bookedJob.workOrderId, jobId });
               return buildToolError({
                 errorType: TOOL_ERROR_TYPES.PRECHECK_BOOKED_JOB_UNVERIFIABLE,
                 outcome: '岗位详情暂时查不到，候选人在该岗位的预约仍有效',
@@ -631,12 +640,9 @@ export function buildInterviewPrecheckTool(
             });
           }
 
-          const brandInstruction = bookingBrandMismatch(
-            job,
-            context.turnInput.currentCandidateBrand,
-          );
-          if (brandInstruction && !context.archive.activeBookingJobIds?.includes(jobId)) {
-            context.ledger.jobs.collectionReadyJobId = undefined;
+          const brandInstruction = bookingBrandMismatch(job, context.ledger.currentCandidateBrand);
+          if (brandInstruction && !resolveEffectiveActiveBookingJobIds(context).includes(jobId)) {
+            context.ledger.markCollectionReady(undefined);
             return buildToolError({
               errorType: TOOL_ERROR_TYPES.PRECHECK_FAILED,
               outcome: '报名目标品牌待核实',
@@ -684,7 +690,8 @@ export function buildInterviewPrecheckTool(
                 now: availabilityEvaluatedAt,
               });
           const candidateTexts = extractCandidateTexts(evidenceMessages, {
-            visualSheetsByContent: context.turnInput.visualSheetsByContent,
+            visualSheetsByContent: context.ledger.visual.sheetsByContent,
+            visualFactsById: context.ledger.visual.byMessageId,
           });
           const selectedInterviewTime = selectRequestedInterviewTime(
             rawScheduleRequest,
@@ -753,7 +760,7 @@ export function buildInterviewPrecheckTool(
             duplicateBookingGuard,
             allSlotsRequireManualConfirmation,
           );
-          context.ledger.jobs.collectionReadyJobId = undefined;
+          context.ledger.markCollectionReady(undefined);
 
           const requestedDateCheck =
             !interviewTimeWaitNotice && effectiveRequestedDate
@@ -801,7 +808,7 @@ export function buildInterviewPrecheckTool(
             : buildUpcomingTimeOptions(windows, 7, 10, availabilityEvaluatedAt);
 
           if (nextAction === 'ready_to_book') {
-            context.ledger.jobs.collectionReadyJobId = jobId;
+            context.ledger.markCollectionReady(jobId);
             const turnId = context.session.turnId ?? Date.now().toString();
             void opsEventsRecorder.recordEvent({
               corpId: context.session.corpId,
@@ -993,7 +1000,8 @@ async function runForm(params: {
     jobId: params.jobId,
   };
   const candidateTexts = extractCandidateTexts(params.messages, {
-    visualSheetsByContent: params.context.turnInput.visualSheetsByContent,
+    visualSheetsByContent: params.context.ledger.visual.sheetsByContent,
+    visualFactsById: params.context.ledger.visual.byMessageId,
   });
   const groundedCandidatePhone =
     params.candidatePhone &&
@@ -1103,6 +1111,8 @@ async function runForm(params: {
     // 档案事实仍可安全预填，并由 recap 让候选人确认，避免跨岗位重复询问。
     candidateTexts: isValidation ? candidateTexts : [],
     messages: isValidation ? params.messages : [],
+    visualSheetsByContent: params.context.ledger.visual.sheetsByContent,
+    visualFactsById: params.context.ledger.visual.byMessageId,
     fieldValueProposals: isValidation ? proposals : [],
     archiveFacts: selectArchiveFacts(
       params.context.archive.sessionFacts?.interview_info as Record<string, unknown> | null,
@@ -1210,7 +1220,9 @@ function actionForForm(
   // 本表单自己已提交的工单优先（它知道自己的 workOrderId）；其余任何状态下，候选人名下
   // 查重窗口内的同岗位在途工单都是既成事实——继续收资/筛退/ready_to_book 都会引向一次
   // 注定被查重打回的 booking，或让候选人被重复索要资料。
-  if (run.verdict !== 'submitted' && duplicateBookingGuard) return 'already_booked';
+  if (run.verdict !== 'submitted' && duplicateBookingGuard) {
+    return duplicateBookingGuard.crossAccount ? 'handoff' : 'already_booked';
+  }
   switch (run.verdict) {
     case 'collecting':
       return 'collect_fields';
@@ -1309,6 +1321,7 @@ function replyInstruction(
       return `停止收资与 booking，只按 rejection.candidateMessage 承接；不得披露内部受限原因。${droppedNote}`;
     }
     case 'handoff':
+      if (duplicateBookingGuard?.crossAccount) return CROSS_ACCOUNT_DUPLICATE_INSTRUCTION;
       return `表单已转人工：${run.form.escalatedReason ?? 'unknown'}。停止发问并调用 request_handoff。`;
     case 'interview_time_manual_handoff':
       return (
@@ -1333,15 +1346,6 @@ function replyInstruction(
         duplicateBookingGuard?.matchedBy === 'brand'
           ? `该品牌${duplicateBookingGuard.brandName ? `（${duplicateBookingGuard.brandName}）` : ''}`
           : '该岗位';
-      if (duplicateBookingGuard?.crossAccount) {
-        return (
-          `候选人在${scope}已有在途预约工单（工单 ${workOrderId}${timeHuman ? `，面试时间 ${timeHuman}` : ''}），由其它托管账号或渠道提交：预约已经存在，` +
-          '禁止调用 duliday_interview_booking，也不要再收资或征询日期。如实告诉候选人「你之前已经报过这个岗位/品牌」、不用再提交；' +
-          (timeHuman ? '面试时间按上述工单登记时间播报；' : '工单未记录面试时间，不要编造时间；') +
-          '本账号无法操作该工单，随后调用 request_handoff(reasonCode="duplicate_signup") 转人工核实。' +
-          '禁止把已有预约描述为系统故障、提交失败或尚待再次提交。'
-        );
-      }
       const windowText = duplicateBookingGuard?.interviewWindow
         ? `（所在面试时段 ${duplicateBookingGuard.interviewWindow}）`
         : '';
@@ -1377,13 +1381,15 @@ async function resolveDuplicateBookingGuard(params: {
   if (params.form.candidateScope === 'additional') return undefined;
 
   // 1) 本轮预约快照（按手机号查得，含自建与带外）：同岗位或同品牌在途即命中。
-  const snapshotHit = findSnapshotDuplicate(params.context.archive.bookingWorkOrders ?? [], {
+  const visibleOrders = resolveEffectiveBookingWorkOrders(params.context);
+  const snapshotHit = findSnapshotDuplicate(visibleOrders.filter(isOwnedBookingWorkOrder), {
     jobId: params.jobId,
     brandName: params.brandName,
   });
   if (snapshotHit) {
     return buildDuplicateGuard(
       {
+        jobId: snapshotHit.jobId,
         workOrderId: snapshotHit.workOrderId,
         interviewTime: snapshotHit.interviewTime ?? null,
         matchedBy: snapshotHit.matchedBy,
@@ -1401,10 +1407,14 @@ async function resolveDuplicateBookingGuard(params: {
       params.context.session.corpId,
       params.context.session.userId,
     );
-    const duplicate = findRecentSameJobBooking(activeBookings, params.jobId);
+    const duplicate = findRecentSameJobBooking(
+      selectCandidateBookingPointers(activeBookings, visibleOrders),
+      params.jobId,
+    );
     if (duplicate) {
       return buildDuplicateGuard(
         {
+          jobId: params.jobId,
           workOrderId: duplicate.work_order_id,
           interviewTime: duplicate.interview_time ?? null,
           matchedBy: 'job',
@@ -1470,8 +1480,9 @@ async function findCandidateBookingForJob(params: {
   jobId: number;
 }): Promise<CandidateJobBooking | undefined> {
   const today = formatShanghaiDate(new Date());
+  const visibleOrders = resolveEffectiveBookingWorkOrders(params.context);
   const snapshotHit = findSnapshotBookingForJob(
-    params.context.archive.bookingWorkOrders ?? [],
+    visibleOrders.filter(isOwnedBookingWorkOrder),
     params.jobId,
     today,
   );
@@ -1483,7 +1494,11 @@ async function findCandidateBookingForJob(params: {
     params.context.session.corpId,
     params.context.session.userId,
   );
-  const pointerHit = findActiveBookingForJob(activeBookings, params.jobId, today);
+  const pointerHit = findActiveBookingForJob(
+    selectCandidateBookingPointers(activeBookings, visibleOrders),
+    params.jobId,
+    today,
+  );
   return pointerHit
     ? toCandidateJobBooking(pointerHit.work_order_id, pointerHit.interview_time, 'pointer')
     : undefined;
@@ -1519,10 +1534,17 @@ function buildDuplicateGuard(
   match: SnapshotDuplicateMatch & { crossAccount: boolean },
   jobId: number,
 ): DuplicateBookingGuard {
-  const interviewTime = match.interviewTime ?? undefined;
   logger.log(
-    `[precheck] 命中候选人名下在途工单: jobId=${jobId} workOrderId=${match.workOrderId} matchedBy=${match.matchedBy} crossAccount=${match.crossAccount}`,
+    `[precheck] 命中在途工单: jobId=${jobId} workOrderId=${match.workOrderId} matchedBy=${match.matchedBy} crossAccount=${match.crossAccount}`,
   );
+  if (match.crossAccount) {
+    return {
+      matchedBy: match.matchedBy,
+      crossAccount: true,
+      note: CROSS_ACCOUNT_DUPLICATE_INSTRUCTION,
+    };
+  }
+  const interviewTime = match.interviewTime ?? undefined;
   const scope =
     match.matchedBy === 'brand' ? `同品牌（${match.brandName ?? '同一品牌'}）` : '当前岗位';
   return {
@@ -1532,9 +1554,7 @@ function buildDuplicateGuard(
     matchedBy: match.matchedBy,
     brandName: match.brandName ?? null,
     crossAccount: match.crossAccount,
-    note: match.crossAccount
-      ? `候选人在${scope}已有在途工单（由其它托管账号/渠道提交），预约已经存在；严禁再次 booking 重复报名，如实告知后按 request_handoff(reasonCode="duplicate_signup") 转人工核实。`
-      : `候选人在${scope}已有在途工单，预约已经存在；严禁再次 booking 重复报名，改时间用 duliday_modify_interview_time，取消用 duliday_cancel_work_order。`,
+    note: `候选人在${scope}已有在途工单，预约已经存在；严禁再次 booking 重复报名，改时间用 duliday_modify_interview_time，取消用 duliday_cancel_work_order。`,
   };
 }
 

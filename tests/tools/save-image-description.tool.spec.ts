@@ -2,7 +2,6 @@ import { buildSaveImageDescriptionTool } from '@tools/save-image-description.too
 import { MessageType } from '@enums/message-callback.enum';
 import { TOOL_ERROR_TYPES } from '@tools/shared/tool-error-types';
 import { createToolContext } from '../helpers/tool-context.fixture';
-import { resolveBrands } from '@resolution/brand/brand-matcher';
 
 describe('buildSaveImageDescriptionTool', () => {
   const mockChatSession = {
@@ -21,16 +20,7 @@ describe('buildSaveImageDescriptionTool', () => {
     const context = createToolContext({
       ledger: { brandCatalog: catalog, mentionedBrands: new Set() },
     });
-    const resolve = jest.fn((text: string) =>
-      Promise.resolve(resolveBrands(text, 'image_description', catalog)),
-    );
-    const tool = buildSaveImageDescriptionTool(
-      mockChatSession as never,
-      imageMessageIds,
-      undefined,
-      undefined,
-      { resolve } as never,
-    )(context);
+    const tool = buildSaveImageDescriptionTool(mockChatSession as never, imageMessageIds)(context);
     await tool.execute!(
       {
         messageId: 'msg-img-1',
@@ -45,11 +35,9 @@ describe('buildSaveImageDescriptionTool', () => {
       } as never,
       { toolCallId: 'image-1', messages: [] } as never,
     );
-    expect(resolve.mock.calls.map(([value]) => value)).toEqual([
-      'M Stand',
-      '必胜客兼职',
-      '品牌 ID：10239',
-    ]);
+    expect(
+      context.ledger.visual.brandResolutions[0].resolutions.map((signal) => signal.canonicalName),
+    ).toEqual(['M Stand', '必胜客', 'M Stand']);
     expect(context.ledger.mentionedBrands).toEqual(new Set(['mstand', '必胜客']));
   });
 
@@ -58,15 +46,91 @@ describe('buildSaveImageDescriptionTool', () => {
     expect(typeof builder).toBe('function');
   });
 
+  it('重新描述同一条图时替换品牌，无品牌和履历图片都不能锁定报名品牌', async () => {
+    const catalog = [{ id: 1, name: '星巴克', aliases: [] }];
+    const context = createToolContext({
+      ledger: { brandCatalog: catalog, mentionedBrands: new Set() },
+    });
+    const tool = buildSaveImageDescriptionTool(mockChatSession as never, imageMessageIds)(context);
+    const messageId = imageMessageIds[0];
+    await tool.execute!(
+      {
+        messageId,
+        description: '星巴克岗位图',
+        kind: 'job_posting',
+        fields: [{ key: 'brand', value: '星巴克' }],
+      },
+      {} as never,
+    );
+    expect(context.ledger.currentCandidateBrand?.canonicalName).toBe('星巴克');
+    await tool.execute!(
+      {
+        messageId,
+        description: '发布方名为星巴克，岗位没有标示品牌',
+        kind: 'job_posting',
+        fields: [{ key: 'publisher', value: '星巴克' }],
+      },
+      {} as never,
+    );
+    expect(context.ledger.currentCandidateBrand).toBeNull();
+    expect(context.ledger.visual.brandResolutions).toHaveLength(0);
+    expect(context.ledger.mentionedBrands).toEqual(new Set());
+    await tool.execute!(
+      {
+        messageId,
+        description: '公司名称：星巴克',
+        kind: 'resume',
+        fields: [{ key: 'other', value: '星巴克' }],
+      },
+      {} as never,
+    );
+    expect(context.ledger.currentCandidateBrand).toBeNull();
+    expect(context.ledger.visual.brandResolutions[0].resolutions[0]).toMatchObject({
+      canonicalName: '星巴克',
+      historyContext: true,
+    });
+  });
+
+  it('同 ID 重述降级后撤回旧结构并保留同正文的另一张证件', async () => {
+    const context = createToolContext();
+    const tool = buildSaveImageDescriptionTool(mockChatSession as never, imageMessageIds)(context);
+    const phone = '18271421690';
+    for (const messageId of imageMessageIds) {
+      await tool.execute!(
+        {
+          messageId,
+          description: phone,
+          kind: 'certificate',
+          fields: [{ key: 'phone', value: phone }],
+        },
+        {} as never,
+      );
+    }
+    const [changed, other] = imageMessageIds;
+    await tool.execute!({ messageId: changed, description: '风景照片' }, {} as never);
+    expect(mockChatSession.updateMessageContent).toHaveBeenLastCalledWith(
+      changed,
+      '[图片消息] 风景照片',
+      null,
+    );
+    expect(context.ledger.visual.byMessageId.get(other)?.sheet.kind).toBe('certificate');
+    expect(context.ledger.visual.sheetsByContent.get('[图片消息] ' + phone)?.kind).toBe(
+      'certificate',
+    );
+    expect(
+      context.ledger.drain().visual.factSheets.find((entry) => entry.messageId === changed)?.sheet,
+    ).toMatchObject({ kind: 'other', degraded: true, rawDescription: '风景照片', fields: [] });
+  });
+
   it('should build a tool that returns a valid tool object', () => {
     const builder = buildSaveImageDescriptionTool(mockChatSession as never, imageMessageIds);
-    const builtTool = builder({} as never);
+    const builtTool = builder(createToolContext());
     expect(builtTool).toBeDefined();
   });
 
   it('should update message content via chatSession when messageId is valid', async () => {
     const builder = buildSaveImageDescriptionTool(mockChatSession as never, imageMessageIds);
-    const builtTool = builder({} as never);
+    const builtTool = builder(createToolContext());
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const result = await (builtTool as any).execute({
@@ -78,13 +142,13 @@ describe('buildSaveImageDescriptionTool', () => {
     expect(mockChatSession.updateMessageContent).toHaveBeenCalledWith(
       'msg-img-1',
       '[图片消息] 一张招聘海报，包含门店地址和薪资信息',
-      undefined,
+      null,
     );
   });
 
   it('should return success: false when messageId is not in imageMessageIds', async () => {
     const builder = buildSaveImageDescriptionTool(mockChatSession as never, imageMessageIds);
-    const builtTool = builder({} as never);
+    const builtTool = builder(createToolContext());
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const result = await (builtTool as any).execute({
@@ -102,7 +166,7 @@ describe('buildSaveImageDescriptionTool', () => {
 
   it('should include imageMessageIds in tool description', () => {
     const builder = buildSaveImageDescriptionTool(mockChatSession as never, ['id-a', 'id-b']);
-    const builtTool = builder({} as never);
+    const builtTool = builder(createToolContext());
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     expect((builtTool as any).description).toContain('id-a, id-b');
@@ -115,7 +179,7 @@ describe('buildSaveImageDescriptionTool', () => {
 
   it('should handle multiple images independently', async () => {
     const builder = buildSaveImageDescriptionTool(mockChatSession as never, imageMessageIds);
-    const builtTool = builder({} as never);
+    const builtTool = builder(createToolContext());
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const exec = (builtTool as any).execute;
@@ -127,12 +191,12 @@ describe('buildSaveImageDescriptionTool', () => {
     expect(mockChatSession.updateMessageContent).toHaveBeenCalledWith(
       'msg-img-1',
       '[图片消息] 第一张图片描述',
-      undefined,
+      null,
     );
     expect(mockChatSession.updateMessageContent).toHaveBeenCalledWith(
       'msg-img-2',
       '[图片消息] 第二张图片描述',
-      undefined,
+      null,
     );
   });
 
@@ -142,7 +206,7 @@ describe('buildSaveImageDescriptionTool', () => {
       ['msg-emoji-1', 'msg-img-1'],
       { 'msg-emoji-1': MessageType.EMOTION, 'msg-img-1': MessageType.IMAGE },
     );
-    const builtTool = builder({} as never);
+    const builtTool = builder(createToolContext());
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const exec = (builtTool as any).execute;
@@ -153,12 +217,12 @@ describe('buildSaveImageDescriptionTool', () => {
     expect(mockChatSession.updateMessageContent).toHaveBeenCalledWith(
       'msg-emoji-1',
       '[表情消息] 微笑表情',
-      undefined,
+      null,
     );
     expect(mockChatSession.updateMessageContent).toHaveBeenCalledWith(
       'msg-img-1',
       '[图片消息] 一张招聘海报',
-      undefined,
+      null,
     );
   });
 
@@ -169,7 +233,7 @@ describe('buildSaveImageDescriptionTool', () => {
       { 'msg-img-1': MessageType.IMAGE },
       { 'msg-img-1': 'https://example.com/artwork/abc123.jpg' },
     );
-    const builtTool = builder({} as never);
+    const builtTool = builder(createToolContext());
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const result = await (builtTool as any).execute({
@@ -184,7 +248,7 @@ describe('buildSaveImageDescriptionTool', () => {
     expect(mockChatSession.updateMessageContent).toHaveBeenCalledWith(
       'msg-img-1',
       '[图片消息] 简历图片：姓名兮兮，手机号18271421690，籍贯启东，身高163cm。\n简历附件：https://example.com/artwork/abc123.jpg',
-      undefined,
+      null,
     );
   });
 
@@ -198,7 +262,7 @@ describe('buildSaveImageDescriptionTool', () => {
         'msg-emoji-1': 'https://example.com/artwork/emoji.gif',
       },
     );
-    const builtTool = builder({} as never);
+    const builtTool = builder(createToolContext());
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const exec = (builtTool as any).execute;
@@ -209,12 +273,12 @@ describe('buildSaveImageDescriptionTool', () => {
     expect(mockChatSession.updateMessageContent).toHaveBeenCalledWith(
       'msg-img-1',
       '[图片消息] Boss直聘简历列表截图，展示多个候选岗位',
-      undefined,
+      null,
     );
     expect(mockChatSession.updateMessageContent).toHaveBeenCalledWith(
       'msg-emoji-1',
       '[表情消息] 微笑',
-      undefined,
+      null,
     );
   });
 
@@ -222,7 +286,7 @@ describe('buildSaveImageDescriptionTool', () => {
     const builder = buildSaveImageDescriptionTool(mockChatSession as never, imageMessageIds, {
       'msg-img-1': MessageType.IMAGE,
     });
-    const builtTool = builder({} as never);
+    const builtTool = builder(createToolContext());
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const result = await (builtTool as any).execute({
@@ -234,7 +298,7 @@ describe('buildSaveImageDescriptionTool', () => {
     expect(mockChatSession.updateMessageContent).toHaveBeenCalledWith(
       'msg-img-1',
       '[图片消息] 手写简历，包含姓名与电话',
-      undefined,
+      null,
     );
   });
 
@@ -244,7 +308,7 @@ describe('buildSaveImageDescriptionTool', () => {
       ['msg-unknown-kind'],
       {},
     );
-    const builtTool = builder({} as never);
+    const builtTool = builder(createToolContext());
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const result = await (builtTool as any).execute({
@@ -256,7 +320,7 @@ describe('buildSaveImageDescriptionTool', () => {
     expect(mockChatSession.updateMessageContent).toHaveBeenCalledWith(
       'msg-unknown-kind',
       '[图片消息] 未标注类型的描述',
-      undefined,
+      null,
     );
   });
 });

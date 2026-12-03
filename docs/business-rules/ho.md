@@ -35,6 +35,10 @@
 
 2026-12-01 WP7（`fkmzp9pn`、`cwpprakx`、`ha2m6lyd`）：本人近 30 天面试或上岗成功的岗位单列只读块，关联的结果咨询、试工和报到改期交 `onboarding_paperwork`。文本入站已命中结果追问时沿用前置人工接管。
 
+已确认没有本人在途工单时，入职对接卡片可附本人面后记录的工单号和岗位号。多张记录须由本轮核验的岗位唯一确定。待同步的在途状态和已排除的同行人工单均不能补作面后凭据。旧记录缺少岗位号时保留空值。
+
+共享手机号下未验名的单据仅在核实预约归属时供人工定位。普通业务转人工和入职对接不会关联该单。改约工具拒绝的编号留在本次人工核实回执中。
+
 - 落点：`src/tools/booking/booking-snapshot.util.ts#selectRecentPostInterviewEntries`
 - 验证：`tests/tools/booking/booking-snapshot.service.spec.ts`
 - 验证：`tests/agent/generator/preparation/booking-context-loader.service.spec.ts`

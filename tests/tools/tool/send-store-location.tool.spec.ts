@@ -16,7 +16,8 @@ interface LocationContextOverrides {
   candidatePool?: RecommendedJobSummary[];
   fetchedJobs?: RecommendedJobSummary[];
   confirmedBookingJobIds?: number[];
-  currentFocusJob?: ToolBuildContext['archive']['currentFocusJob'];
+  attestedFocusJob?: RecommendedJobSummary;
+  currentFocusJob?: RecommendedJobSummary;
   currentUserMessage?: string;
   messages?: unknown[];
 }
@@ -45,18 +46,20 @@ describe('buildSendStoreLocationTool', () => {
       chatId: 'chat-1',
       apiType: 'enterprise',
     },
-    archive: {
-      currentFocusJob: {
-        jobId: 100,
-        brandName: '必胜客',
-        jobName: '青塔店-兼职',
-        storeName: '青塔店',
-        storeAddress: '北京市丰台区青塔西路 1 号',
-        cityName: '北京市',
-        regionName: '丰台区',
-        laborForm: '兼职',
-        salaryDesc: '20元/时',
-        jobCategoryName: '服务员',
+    ledger: {
+      jobs: {
+        currentFocusJob: {
+          jobId: 100,
+          brandName: '必胜客',
+          jobName: '青塔店-兼职',
+          storeName: '青塔店',
+          storeAddress: '北京市丰台区青塔西路 1 号',
+          cityName: '北京市',
+          regionName: '丰台区',
+          laborForm: '兼职',
+          salaryDesc: '20元/时',
+          jobCategoryName: '服务员',
+        },
       },
     },
   });
@@ -76,6 +79,8 @@ describe('buildSendStoreLocationTool', () => {
         jobs: {
           fetchedJobs: overrides.fetchedJobs ?? [],
           confirmedBookingJobIds: overrides.confirmedBookingJobIds,
+          attestedFocusJob: overrides.attestedFocusJob,
+          currentFocusJob: overrides.currentFocusJob,
         },
       },
       archive: {
@@ -83,9 +88,6 @@ describe('buildSendStoreLocationTool', () => {
         ...(overrides.activeBookingJobIds === undefined
           ? {}
           : { activeBookingJobIds: overrides.activeBookingJobIds }),
-        ...(overrides.currentFocusJob === undefined
-          ? {}
-          : { currentFocusJob: overrides.currentFocusJob }),
       },
       turnInput: {
         ...(overrides.currentUserMessage === undefined
@@ -259,7 +261,7 @@ describe('buildSendStoreLocationTool', () => {
 
   it('allows multiple jobs at the same confirmed physical store', async () => {
     mockSpongeService.fetchJobs.mockResolvedValue({ jobs: [makeJob()] });
-    const target = mockContext.archive.currentFocusJob!;
+    const target = mockContext.ledger.jobs.currentFocusJob!;
     const result = await executeTool(
       { jobId: 100 },
       {
@@ -372,6 +374,23 @@ describe('buildSendStoreLocationTool', () => {
       }
     },
   );
+
+  it.each([false, true])('本轮预检换店后发定位，核对唯一预约冲突 %s', async (conflict) => {
+    const previous = { ...mockContext.ledger.jobs.currentFocusJob!, jobId: 200, storeName: '原门店' };
+    mockSpongeService.fetchJobs.mockResolvedValue({ jobs: [makeJob()] });
+    const result = await executeTool(
+      { jobId: 100 },
+      {
+        currentFocusJob: previous,
+        attestedFocusJob: mockContext.ledger.jobs.currentFocusJob!,
+        activeBookingJobIds: conflict ? [200] : [],
+        currentUserMessage: '发下定位',
+      },
+    );
+    if (conflict)
+      expect(result.errorType).toBe(TOOL_ERROR_TYPES.STORE_LOCATION_JOB_REFERENCE_MISMATCH);
+    else expect(result).toMatchObject({ success: true, jobId: 100 });
+  });
 
   it('未点名时绑定唯一预约，明确点名其他门店时核验该店而非预约门店', async () => {
     mockSpongeService.fetchJobs.mockResolvedValue({ jobs: [makeJob()] });

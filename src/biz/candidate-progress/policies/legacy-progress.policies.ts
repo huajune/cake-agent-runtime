@@ -4,7 +4,9 @@ import {
   type SignupWorkOrderItem,
 } from '@sponge/sponge.types';
 import type { ActiveBookingEntry } from '@memory/long-term/long-term.types';
-import { parseLocalDateTime } from '@infra/utils/date.util';
+import type { ToolBookingWorkOrderRef } from '@shared-types/tool.types';
+import type { BookingSnapshotCacheRecord } from '@tools/booking/booking-snapshot.types';
+import { parseLocalDateTime, parseShanghaiTimestamp } from '@infra/utils/date.util';
 import type { BookingDuplicateMatch } from '@shared-types/candidate-progress.types';
 import { BOOKING_DUPLICATE_MATCH } from '@shared-types/candidate-progress.types';
 
@@ -14,13 +16,6 @@ function parseProgressSpongeTime(value: string | null | undefined): number | nul
   const trimmed = value?.trim();
   if (!trimmed) return null;
   return parseLocalDateTime(trimmed)?.getTime() ?? null;
-}
-export function parseProgressInterviewTimestamp(raw: unknown): number | undefined {
-  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
-  if (typeof raw !== 'string' || raw.trim().length === 0) return undefined;
-  const normalized = raw.includes('T') ? raw : raw.replace(' ', 'T') + '+08:00';
-  const ts = Date.parse(normalized);
-  return Number.isFinite(ts) ? ts : undefined;
 }
 /** 状态在途，且（报名近 15 天 或 面试时间在未来）。 */
 export function isSnapshotEligibleWorkOrder(order: SignupWorkOrderItem, now: number): boolean {
@@ -72,6 +67,17 @@ export function findRecentSameJobBooking(
   return entries.find((entry) => isRecentSameJobBooking(entry, jobId, now));
 }
 
+/** 只排除快照明确标为非本人的工单号。同岗的其他指针以及快照未覆盖的旧指针仍有效。 */
+export function selectCandidateBookingPointers(
+  pointers: readonly ActiveBookingEntry[],
+  refs: readonly Pick<ToolBookingWorkOrderRef, 'workOrderId' | 'ownedByCandidate'>[] | undefined,
+): ActiveBookingEntry[] {
+  const otherWorkOrderIds = new Set(
+    refs?.filter((ref) => ref.ownedByCandidate === false).map((ref) => ref.workOrderId),
+  );
+  return pointers.filter((pointer) => !otherWorkOrderIds.has(pointer.work_order_id));
+}
+
 /**
  * pre_booking 带外工单核验（候选人资料证据化 P1「human_oob」确定性切片）。
  *
@@ -119,7 +125,7 @@ export function evaluateOutOfBandWorkOrders(
     if (!status) continue;
 
     if (ACTIVE_STATUSES.has(status)) {
-      const interviewAt = parseProgressInterviewTimestamp(order.interviewTime);
+      const interviewAt = parseShanghaiTimestamp(order.interviewTime);
       const stale = interviewAt !== undefined && now - interviewAt > STALE_ACTIVE_ORDER_MS;
       if (!stale) {
         return {
@@ -132,7 +138,7 @@ export function evaluateOutOfBandWorkOrders(
     }
 
     if (status === '面试成功') {
-      const passAt = parseProgressInterviewTimestamp(order.interviewPassTime);
+      const passAt = parseShanghaiTimestamp(order.interviewPassTime);
       const recentOrUnknown = passAt === undefined || now - passAt <= RECENT_PASS_WINDOW_MS;
       if (recentOrUnknown) {
         return {
@@ -174,14 +180,26 @@ export function legacyTerminalStops(terminal: string | null | undefined, phase: 
 }
 /** 守卫：任一来源未知且无正证据时，不能把空列表升级为确证没有。 */
 export function mergeLegacyGuardBookings(
-  snapshot: readonly ActiveBookingEntry[] | undefined,
-  pointer: readonly ActiveBookingEntry[] | undefined,
+  snapshot: BookingSnapshotCacheRecord | null | undefined,
+  pointers: readonly ActiveBookingEntry[] | null | undefined,
 ): ActiveBookingEntry[] | undefined {
   const merged = new Map<number, ActiveBookingEntry>();
-  for (const entry of [...(snapshot ?? []), ...(pointer ?? [])]) {
+  if (snapshot) {
+    for (const entry of snapshot.entries) {
+      // 按手机号读到的旧快照可能没有归属；它自己不能确权，独立本人指针仍可在下面补入。
+      if (entry.ownedByCandidate !== true || merged.has(entry.workOrderId)) continue;
+      merged.set(entry.workOrderId, {
+        work_order_id: entry.workOrderId,
+        linked_at: new Date(snapshot.fetchedAt).toISOString(),
+        job_id: entry.jobId,
+        interview_time: entry.interviewTime ? `${entry.interviewTime}:00` : null,
+      });
+    }
+  }
+  for (const entry of selectCandidateBookingPointers(pointers ?? [], snapshot?.entries)) {
     if (!merged.has(entry.work_order_id)) merged.set(entry.work_order_id, entry);
   }
-  if (merged.size === 0 && (snapshot === undefined || pointer === undefined)) return undefined;
+  if (merged.size === 0 && (snapshot == null || pointers == null)) return undefined;
   return [...merged.values()];
 }
 
@@ -190,6 +208,7 @@ function normalizeProgressLabel(value: unknown): string {
 }
 
 export interface SnapshotDuplicateMatch {
+  jobId: number | null;
   workOrderId: number;
   interviewTime: string | null;
   matchedBy: BookingDuplicateMatch;
@@ -212,6 +231,7 @@ export function findSnapshotDuplicate<
   for (const entry of entries) {
     if (entry.jobId != null && entry.jobId === target.jobId) {
       return {
+        jobId: entry.jobId,
         workOrderId: entry.workOrderId,
         interviewTime: entry.interviewTime ?? null,
         matchedBy: BOOKING_DUPLICATE_MATCH.JOB,
@@ -223,6 +243,7 @@ export function findSnapshotDuplicate<
   for (const entry of entries) {
     if (normalizeProgressLabel(entry.brandName).toLowerCase() === targetBrand) {
       return {
+        jobId: entry.jobId,
         workOrderId: entry.workOrderId,
         interviewTime: entry.interviewTime ?? null,
         matchedBy: BOOKING_DUPLICATE_MATCH.BRAND,

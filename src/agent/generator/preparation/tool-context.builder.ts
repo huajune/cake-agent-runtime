@@ -1,3 +1,5 @@
+import { resolveEffectiveActiveBookingJobIds } from '@tools/shared/turn-job-context';
+import { selectTrailingUserMessages } from '@resolution/signal/corpus';
 import {
   observeToolExecution,
   type ToolExecutionObservation,
@@ -19,7 +21,7 @@ import type {
   ToolBookingWorkOrderRef,
 } from '@shared-types/tool.types';
 import type { GeocodeLocationAnchor, TurnLedger } from '@shared-types/turn.types';
-import type { SessionBrandRef, SessionBrandState } from '@resolution/brand/brand-resolution.types';
+import type { SessionBrandState } from '@resolution/brand/brand-resolution.types';
 import { type LaborFormIntentDecision } from '@resolution/labor-form';
 import type { CandidatePrefillField, CandidatePrefillHints } from '@resolution/candidate/types';
 import { unwrapUserProfileFacts } from '@memory/long-term/long-term.types';
@@ -32,9 +34,7 @@ import {
 import { type GeneratorInvokeParams, type GeneratorToolMode } from '../generator.types';
 import { type TurnStartMemory } from './prompt-memory-adjudicator';
 import { createTurnLedger } from './turn-ledger';
-import { bookingFocusJobFallback } from '../context/sections/semantic/memory.section';
 import type { CorpusBlock } from '@shared-types/corpus.types';
-import type { FinalizedVisualFactSheet } from '@resolution/signal/visual';
 import type { StageGoalConfig, Threshold } from '@biz/strategy/types/strategy.types';
 import { isHumanAgentTextMessage } from '@biz/message/utils/message-provenance.util';
 import { produceTurnHints } from '@resolution/turn-hints/producers/rule-track';
@@ -79,7 +79,7 @@ const LOCATION_CONTINUATION_PATTERN =
 
 interface ResolveGeocodeLocationAnchorInput {
   currentUserMessage?: string;
-  shortTermMessages: ShortTermMessage[];
+  shortTermMessages: readonly ShortTermMessage[];
   currentFacts?: TurnHints | null;
   sessionFacts?: GeocodeEntityExtractionResult | null;
 }
@@ -99,8 +99,8 @@ export function resolveGeocodeLocationAnchor(
   const current = input.currentUserMessage?.trim() ?? '';
   if (!LOCATION_CONTINUATION_PATTERN.test(current)) return undefined;
 
-  let index = input.shortTermMessages.length - 1;
-  while (index >= 0 && input.shortTermMessages[index].role === 'user') index -= 1;
+  let index =
+    input.shortTermMessages.length - selectTrailingUserMessages(input.shortTermMessages).length - 1;
   while (index >= 0 && input.shortTermMessages[index].role === 'assistant') {
     const message = input.shortTermMessages[index];
     if (!isHumanAgentTextMessage(message)) break;
@@ -183,13 +183,11 @@ export function resolveToolContextModel(input: {
   sessionBrandState: SessionBrandState | null;
   currentUserMessage?: string;
   currentLaborFormIntent: LaborFormIntentDecision;
-  /** 当前进行中预约工单的 jobId（改约场景 system prompt 暴露给模型的「岗位ID」），并入 provenance 集。 */
-  bookingWorkOrderJobIds: number[];
+  /** 兼容只提供岗位号的可见本人预约。常规工单的岗位从 bookingWorkOrders 派生。 */
+  activeBookingJobIds: number[];
   /** 与 [当前预约信息] 同门可见的工单引用（含来源），供改期转人工回落带外工单号。 */
   bookingWorkOrders?: ToolBookingWorkOrderRef[];
-  /** 剥时间后缀内容 → 视觉事实 sheet；出处公证据此认简历/证件类自陈材料。 */
-  visualSheetsByContent?: ReadonlyMap<string, FinalizedVisualFactSheet>;
-  currentCandidateBrand?: SessionBrandRef | string;
+  recentPostInterviewEntries?: ToolArchiveContext['recentPostInterviewEntries'];
   /** 与 normalizedMessages 同批计算的「真人正在沟通」态；缺省 false（见 ToolTurnInputContext）。 */
   humanTakeoverActive?: boolean;
   /** 候选人当前已在的兼职群城市（实时核验结果；见 ToolArchiveContext.realtimeGroupCities）。 */
@@ -208,17 +206,15 @@ export function resolveToolContextModel(input: {
     sessionBrandState,
     currentUserMessage,
     currentLaborFormIntent,
-    bookingWorkOrderJobIds,
+    activeBookingJobIds,
     bookingWorkOrders,
+    recentPostInterviewEntries,
   } = input;
   const recentBrandPool = collectRecentBrandPool(memory.shortTerm.sessionState);
   // jobId provenance 闸门数据源：turn-start 已召回岗位集 + 进行中预约工单 jobId（改约路径）
   // + 本轮 job_list 抓取的候选池（由工具实时写入 ledger），
   // 供 precheck/booking 判定 jobId 是否有出处。
   const turnStartRecalledJobIds = collectRecentJobIds(memory.shortTerm.sessionState);
-  for (const bookingWorkOrderJobId of bookingWorkOrderJobIds) {
-    turnStartRecalledJobIds.add(bookingWorkOrderJobId);
-  }
   const trustedSessionFacts = unwrapSessionFacts(memory.shortTerm.sessionState?.facts ?? null, {
     minConfidence: 'high',
   });
@@ -266,11 +262,9 @@ export function resolveToolContextModel(input: {
       availableStages: Object.keys(stageGoals),
       stageGoals,
       lastJobListQuery: memory.shortTerm.sessionState?.lastJobListQuery ?? null,
-      activeBookingJobIds: bookingWorkOrderJobIds,
+      activeBookingJobIds,
       bookingWorkOrders: bookingWorkOrders ?? [],
-      currentFocusJob:
-        memory.shortTerm.sessionState?.currentFocusJob ??
-        bookingFocusJobFallback(bookingWorkOrders ?? []),
+      recentPostInterviewEntries,
       candidatePool: [
         ...(memory.shortTerm.sessionState?.presentedJobs ?? []),
         ...(memory.shortTerm.sessionState?.lastCandidatePool ?? []),
@@ -282,8 +276,6 @@ export function resolveToolContextModel(input: {
     },
     turnInput: {
       messages: normalizedMessages,
-      availableGroupCities: input.availableGroupCities,
-      currentCandidateBrand: input.currentCandidateBrand,
       humanTakeoverActive: input.humanTakeoverActive ?? false,
       corpusBlocks: conversationCorpusBlocks,
       currentUserMessage,
@@ -293,9 +285,9 @@ export function resolveToolContextModel(input: {
       visualMessageTypes: params.visualMessageTypes,
       contactBrandAliases,
       geocodeLocationAnchor,
-      visualSheetsByContent: input.visualSheetsByContent,
     },
     runtime: {
+      availableGroupCities: input.availableGroupCities,
       hasNewerUserInput: params.hasNewerUserInput,
       strategySource: params.strategySource,
       thresholds,
@@ -310,11 +302,17 @@ export function buildToolContext(model: ToolContextModel, ledger: TurnLedger): T
   const archive: ToolArchiveContext = {
     ...model.archive,
     isRecalledJobId: (jobId: number) =>
-      turnStartIds.has(jobId) || ledger.jobs.fetchedJobs.some((job) => job.jobId === jobId),
+      turnStartIds.has(jobId) ||
+      resolveEffectiveActiveBookingJobIds({ archive: model.archive, ledger }).includes(jobId) ||
+      ledger.jobs.fetchedJobs.some((job) => job.jobId === jobId),
     get recalledJobIds() {
-      return [...ledger.jobs.fetchedJobs.map((job) => job.jobId), ...turnStartIds].filter(
-        (id, index, all) => all.indexOf(id) === index,
-      );
+      return [
+        ...new Set([
+          ...ledger.jobs.fetchedJobs.map((job) => job.jobId),
+          ...turnStartIds,
+          ...resolveEffectiveActiveBookingJobIds({ archive: model.archive, ledger }),
+        ]),
+      ];
     },
   };
   return {
@@ -542,7 +540,7 @@ export class ToolRuntimeBuilderService {
     toolCallCounts?: Map<string, number>;
   }): ToolRuntime {
     const { resolved } = input;
-    const ledger = createTurnLedger(resolved.ledgerSeed);
+    const ledger = createTurnLedger(resolved.ledgerSeed, resolved.toolModel.archive);
     if (resolved.initialGeoResolution) {
       const anchor = resolved.initialGeoResolution;
       ledger.recordGeoResolution({

@@ -74,9 +74,10 @@ describe('MemoryService', () => {
         StorageMessageSource.AGGREGATED_CHAT_MANUAL,
         StorageMessageSource.AI_REPLY,
         undefined,
-      ].map((source) => ({
+      ].map((source, index) => ({
         role: 'assistant',
         content: '这次改推另一个岗位',
+        timestamp: Date.parse('2026-07-12T16:30:29.170+08:00') + index,
         source,
         messageType: StorageMessageType.TEXT,
         isSelf: true,
@@ -121,6 +122,7 @@ describe('MemoryService', () => {
             {
               role: 'user',
               content: '明天可以面试\n[消息发送时间：2026-07-12 16:30 星期日]',
+              timestamp: Date.parse('2026-07-12T16:30:59.721+08:00'),
             },
             {
               role: 'assistant',
@@ -140,6 +142,7 @@ describe('MemoryService', () => {
         {
           role: 'user',
           content: '明天可以面试\n[消息发送时间：2026-07-12 16:30 星期日]',
+          timestamp: Date.parse('2026-07-12T16:30:59.721+08:00'),
         },
         {
           role: 'assistant',

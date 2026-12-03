@@ -189,7 +189,13 @@ describe('BookingSnapshotService', () => {
       candidateName: '张三',
       workOrders: [
         supplierOrder,
-        { workOrderId: 1, currentStatus: '面试成功', interviewPassTime: edge, signUpTime: old },
+        {
+          workOrderId: 1,
+          jobId: '787',
+          currentStatus: '面试成功',
+          interviewPassTime: edge,
+          signUpTime: old,
+        },
         { workOrderId: 2, currentStatus: '上岗成功', signUpTime: fresh },
         { workOrderId: 3, currentStatus: '面试成功', signUpTime: old },
         { workOrderId: 4, currentStatus: '面试成功', interviewPassTime: '2026-09-25 12:00' },
@@ -203,12 +209,14 @@ describe('BookingSnapshotService', () => {
     if (initial.status !== 'ok') throw Error('expected snapshot');
     expect(initial.entries.map((entry) => entry.workOrderId)).toEqual([supplierOrder.workOrderId]);
     expect(initial.recentPostInterviewEntries?.map((entry) => entry.workOrderId)).toEqual([1, 2]);
+    expect(initial.recentPostInterviewEntries?.[0].jobId).toBe(787);
     redis.get.mockResolvedValue(initial);
     const next = await svc.load({ ...baseInput, now: NOW + 60000 });
     expect(next).toMatchObject({
       fromCache: true,
       recentPostInterviewEntries: [{ workOrderId: 2 }],
     });
+    if (next.status === 'ok') expect(next.recentPostInterviewEntries?.[0].jobId).toBeUndefined();
     const other = await svc.load({ ...baseInput, knownCandidateNames: ['李四'] });
     expect(other).toMatchObject({ recentPostInterviewEntries: [{ workOrderId: 6 }] });
     const unknown = await svc.load({ ...baseInput, knownCandidateNames: [] });

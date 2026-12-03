@@ -1,3 +1,5 @@
+import type { ToolBookingWorkOrderRef } from '@shared-types/tool.types';
+import { isOwnedBookingWorkOrder } from '@tools/booking/booking-ownership.util';
 // business-rules: IB-06, IB-09, IB-10, IB-12, HO-03
 import { formatStoredScheduleConstraint } from '@resolution/schedule/format';
 // 知识归类：semantic —— 本段渲染候选人档案、会话事实、岗位与预约上下文。
@@ -12,7 +14,6 @@ import {
   type JobIntentFacts,
   type JobIntentFieldKey,
   type UserProfileFacts,
-  type SummaryEntry,
 } from '@memory/long-term/long-term.types';
 import {
   type EntityExtractionResult,
@@ -65,19 +66,18 @@ export interface BookingPromptEntry {
  */
 export type BookingPromptSnapshot =
   | { state: 'hidden' }
-  | { state: 'none'; recentPostInterviewEntries?: RecentPostInterviewEntry[] }
+  | { state: 'none'; recentPostInterviewEntries?: readonly RecentPostInterviewEntry[] }
   | {
       state: 'active';
       source: 'active_booking' | 'out_of_band' | 'snapshot';
       entries: BookingPromptEntry[];
       syncing: boolean;
-      recentPostInterviewEntries?: RecentPostInterviewEntry[];
+      recentPostInterviewEntries?: readonly RecentPostInterviewEntry[];
     };
 
 /** MemorySection 消费的类型化视图；所有事实已经在 preparation/resolution 层裁决。 */
 export interface MemoryPromptView {
   isOpening?: boolean;
-  recentSessionSummary?: SummaryEntry | null;
   adjudication: PromptMemoryAdjudication;
   booking: BookingPromptSnapshot;
   realtimeGroups: RealtimeGroupStatus[];
@@ -124,9 +124,6 @@ function buildMemoryCoreBlock(memory: MemoryPromptView): string {
     formatContactCityHint(memory.contactCityHint) +
     formatProfile(adjudication.profile) +
     formatLongTermJobIntent(adjudication.jobIntent) +
-    (memory.recentSessionSummary
-      ? `\n\n[最近一次咨询摘要]\n上一段会话的记录。只有候选人本次确认后，才可据此描述其当前意向或安排。\n[${memory.recentSessionSummary.endTime?.slice(0, 10) ?? '历史'}] ${memory.recentSessionSummary.summary}\n`
-      : '') +
     formatConflictAnnotations(adjudication.conflicts) +
     (adjudication.sessionState
       ? formatSessionFacts(
@@ -279,7 +276,7 @@ function formatBookingEntryNotes(entry: BookingPromptEntry): string {
 export function renderBookingPrompt(snapshot: BookingPromptSnapshot): string {
   if (snapshot.state === 'hidden') return '';
   const postInterview = formatPostInterviewEntries(snapshot.recentPostInterviewEntries ?? []);
-  if (snapshot.state === 'none') return postInterview || NO_BOOKING_STATUS_BLOCK;
+  if (snapshot.state === 'none') return NO_BOOKING_STATUS_BLOCK + postInterview;
 
   const visible = visibleBookingEntries(snapshot);
   const parts = [
@@ -316,91 +313,48 @@ export function hasCurrentBookingInformation(snapshot: BookingPromptSnapshot): b
   );
 }
 
-export interface VisibleBookingWorkOrderRef {
-  workOrderId: number;
-  jobId: number | null;
-  /**
-   * active_booking：蛋糕自建（AI 建单或指针路径）；out_of_band：供应商后台建单
-   * （快照 signupSource=SUPPLIER）或旧带外查询路径。
-   */
-  source: 'active_booking' | 'out_of_band';
-  signupSource?: 'AI' | 'SUPPLIER' | null;
-  ownedByCandidate?: boolean;
-  brandName?: string | null;
-  jobName?: string | null;
-  interviewTime?: string | null;
-  signUpTime?: string | null;
-  /** 门店所在城市；只在本轮加载了预约地址详情时存在。 */
-  storeCity?: string | null;
-}
-
 /**
  * 与 Prompt 可见性同门的工单引用：模型在 [当前预约信息] 里看得到的每一张工单，
  * 工具侧也能拿到同一份工单号、来源与归属（取消/改约放行、查重、转人工卡片都读这一份）。
  */
-export function visibleBookingWorkOrders(
-  snapshot: BookingPromptSnapshot,
-): VisibleBookingWorkOrderRef[] {
-  if (snapshot.state !== 'active') return [];
-  return visibleBookingEntries(snapshot)
-    .map(({ entry }): VisibleBookingWorkOrderRef => {
-      const { workOrder } = entry;
-      const source: VisibleBookingWorkOrderRef['source'] =
-        snapshot.source === 'snapshot'
-          ? entry.signupSource === 'SUPPLIER'
-            ? 'out_of_band'
-            : 'active_booking'
-          : snapshot.source;
-      return {
-        workOrderId: workOrder.workOrderId,
-        jobId: normalizeJobId(workOrder.jobId),
-        source,
-        ...(snapshot.source === 'snapshot'
-          ? {
-              signupSource: entry.signupSource ?? null,
-              ownedByCandidate: entry.ownedByCandidate ?? false,
-            }
-          : {}),
-        brandName: typeof workOrder.brandName === 'string' ? workOrder.brandName : null,
-        jobName: typeof workOrder.jobName === 'string' ? workOrder.jobName : null,
-        interviewTime: typeof workOrder.interviewTime === 'string' ? workOrder.interviewTime : null,
-        signUpTime: typeof workOrder.signUpTime === 'string' ? workOrder.signUpTime : null,
-        ...(entry.location?.storeCity ? { storeCity: entry.location.storeCity } : {}),
-      };
-    })
-    .filter((ref) => typeof ref.workOrderId === 'number');
-}
-
-/**
- * 焦点岗位兜底（J5/J6）：会话焦点为空、而本轮预约快照里恰有一张带岗位 ID 的可见工单时，
- * 把该工单岗位视为合法焦点——候选人回头追问"我约的那个岗位"时，工具与出站守卫才有岗位 ID 可用。
- * 多张工单时不猜（焦点仍为空，由模型按 [当前预约信息] 的岗位ID 按 jobIdList 重查）。
- * 本人校验未通过的工单（同号代报同行人）不参与兜底：别人的岗位不能成为本人的焦点。
- */
-export function bookingFocusJobFallback(
-  refs: readonly VisibleBookingWorkOrderRef[],
-): RecommendedJobSummary | null {
-  const withJob = refs.filter((ref) => ref.jobId != null && ref.ownedByCandidate !== false);
-  if (withJob.length !== 1) return null;
-  const [ref] = withJob;
-  return {
-    jobId: ref.jobId as number,
-    brandName: ref.brandName ?? null,
-    jobName: ref.jobName ?? null,
-    storeName: null,
-    cityName: null,
-    regionName: null,
-    laborForm: null,
-    salaryDesc: null,
-    jobCategoryName: null,
-  };
-}
-
-/** 与 Prompt 可见性同门的预约岗位 provenance。 */
-export function visibleBookingJobIds(snapshot: BookingPromptSnapshot): number[] {
-  return visibleBookingEntries(snapshot)
-    .map(({ entry }) => normalizeJobId(entry.workOrder.jobId))
-    .filter((jobId): jobId is number => jobId !== null);
+export function projectVisibleBookingOrders(snapshot: BookingPromptSnapshot) {
+  const bookingWorkOrders: ToolBookingWorkOrderRef[] = [];
+  const activeBookingJobIds: number[] = [];
+  if (snapshot.state !== 'active') return { bookingWorkOrders, activeBookingJobIds };
+  for (const { entry } of visibleBookingEntries(snapshot)) {
+    const { workOrder } = entry;
+    const source: ToolBookingWorkOrderRef['source'] =
+      snapshot.source === 'snapshot'
+        ? entry.signupSource === 'SUPPLIER'
+          ? 'out_of_band'
+          : 'active_booking'
+        : snapshot.source;
+    const ref: ToolBookingWorkOrderRef = {
+      workOrderId: workOrder.workOrderId,
+      jobId: normalizeJobId(workOrder.jobId),
+      source,
+      ...(snapshot.source === 'snapshot'
+        ? {
+            signupSource: entry.signupSource ?? null,
+            ownedByCandidate: entry.ownedByCandidate ?? false,
+          }
+        : entry.ownedByCandidate === undefined
+          ? {}
+          : { ownedByCandidate: entry.ownedByCandidate }),
+      brandName: typeof workOrder.brandName === 'string' ? workOrder.brandName : null,
+      jobName: typeof workOrder.jobName === 'string' ? workOrder.jobName : null,
+      interviewTime: typeof workOrder.interviewTime === 'string' ? workOrder.interviewTime : null,
+      signUpTime: typeof workOrder.signUpTime === 'string' ? workOrder.signUpTime : null,
+      ...(entry.location?.storeCity ? { storeCity: entry.location.storeCity } : {}),
+    };
+    if (Number.isSafeInteger(ref.workOrderId) && ref.workOrderId > 0) {
+      bookingWorkOrders.push(ref);
+    } else if (ref.jobId != null && isOwnedBookingWorkOrder(ref)) {
+      // 旧来源有岗位号但没有工单号时仍支持岗位重查。
+      activeBookingJobIds.push(ref.jobId);
+    }
+  }
+  return { bookingWorkOrders, activeBookingJobIds };
 }
 
 /**

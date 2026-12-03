@@ -61,6 +61,7 @@ describe('runPostBookingGroupInvite', () => {
     });
     return runPostBookingGroupInvite({
       context,
+      booking: { jobId: 1 },
       groupInviteService: groupInviteService as unknown as GroupInviteService,
       sessionService: sessionService as unknown as SessionStateService,
       logger,
@@ -168,12 +169,66 @@ describe('runPostBookingGroupInvite', () => {
     );
   });
 
+  it.each([null, '佛山'])('全国唯一北京不能代替会话城市 %s，整次自动拉群只读一次', async (city) => {
+    sessionService.getFacts.mockResolvedValue(city ? highCity(city) : null);
+    const context = createToolContext();
+    context.ledger.recordGeoResolution({
+      city: '北京市',
+      longitude: 116.4,
+      latitude: 39.9,
+      areaName: null,
+      areaLevelQuery: false,
+      evidence: '王府井大街',
+      source: 'geocode_unique',
+      nationwideSearch: true,
+    });
+    const { outcome } = await run({ context });
+    expect(sessionService.getFacts).toHaveBeenCalledTimes(1);
+    if (city) {
+      expect(outcome).toMatchObject({ city, success: true });
+      expect(groupInviteService.invite).toHaveBeenCalledWith(expect.objectContaining({ city }));
+    } else {
+      expect(outcome).toEqual({ attempted: false, success: false, skippedReason: 'city_unknown' });
+      expect(groupInviteService.invite).not.toHaveBeenCalled();
+    }
+  });
+
+  it('仅上海定位分享支持自动拉群，同轮北京解析坐标和空会话事实不改变选城', async () => {
+    sessionService.getFacts.mockResolvedValue(null);
+    const context = createToolContext();
+    context.ledger.recordGeoResolution({
+      city: '上海',
+      longitude: 121.5,
+      latitude: 31.2,
+      areaName: null,
+      areaLevelQuery: false,
+      evidence: '候选人定位分享',
+      source: 'location_share',
+    });
+    context.ledger.recordGeoResolution({
+      city: '北京',
+      longitude: 116.4,
+      latitude: 39.9,
+      areaName: null,
+      areaLevelQuery: false,
+      evidence: '北京地址',
+      source: 'geocode_unique',
+    });
+    const { outcome } = await run({ context });
+    expect(outcome).toMatchObject({ city: '上海', success: true });
+    expect(sessionService.getFacts).toHaveBeenCalledTimes(1);
+    expect(groupInviteService.invite).toHaveBeenCalledWith(
+      expect.objectContaining({ city: '上海' }),
+    );
+  });
+
   it('已报名南京门店优先于旧会话及本轮定位，并作为 booking_store 来源通过邀群门禁', async () => {
     sessionService.getFacts.mockResolvedValue(highCity('常州'));
     const { outcome } = await run(
-      { bookedJobCity: '南京' },
+      {},
       {
         ledger: {
+          jobs: { confirmedBookings: [{ ownedByCandidate: true, jobId: 1, storeCity: '南京' }] },
           geo: { cityAttestation: { city: '苏州', evidence: '定位', source: 'geocode_unique' } },
         },
       },
@@ -183,6 +238,29 @@ describe('runPostBookingGroupInvite', () => {
       expect.objectContaining({ city: '南京' }),
     );
   });
+
+  it.each([71, undefined])(
+    '本次工单 %s 缺门店城市，即使其他同岗或异岗工单在北京也不邀请北京',
+    async (workOrderId) => {
+      sessionService.getFacts.mockResolvedValue(null);
+      const { outcome } = await run(
+        { booking: { jobId: 1, workOrderId } },
+        {
+          archive: {
+            bookingWorkOrders: [
+              { workOrderId: 72, jobId: 1, source: 'active_booking', storeCity: '北京' },
+              { workOrderId: 73, jobId: 2, source: 'active_booking', storeCity: '北京' },
+            ],
+          },
+          ledger: {
+            jobs: { confirmedBookings: [{ ownedByCandidate: true, jobId: 1, workOrderId }] },
+          },
+        },
+      );
+      expect(outcome.skippedReason).toBe('city_unknown');
+      expect(groupInviteService.invite).not.toHaveBeenCalled();
+    },
+  );
 
   it('本会话已给同城市拉过群：跳过并带出群名（重复邀请 gate）', async () => {
     sessionService.getSessionState.mockResolvedValue({
@@ -284,7 +362,9 @@ describe('runPostBookingGroupInvite', () => {
       actionDispatched: true,
     });
     expect(buildPostBookingGroupInviteGuide(outcome)).toContain('报名已成功');
-    expect(buildPostBookingUnknownInviteHandoff(context, outcome, 100, 42)).toMatchObject({
+    expect(
+      buildPostBookingUnknownInviteHandoff(context, outcome, { jobId: 100, workOrderId: 42 }),
+    ).toMatchObject({
       kind: 'general_handoff',
       reasonCode: 'group_invite_failed',
       workOrderId: 42,

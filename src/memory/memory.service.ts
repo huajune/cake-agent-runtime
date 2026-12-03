@@ -14,7 +14,7 @@ export interface ProactiveMemoryRecall {
   recentMessages: Array<
     { role: 'user' | 'assistant'; content: string } & Pick<
       ShortTermMessage,
-      'source' | 'messageType' | 'isSelf' | 'payloadSource'
+      'timestamp' | 'source' | 'messageType' | 'isSelf' | 'payloadSource'
     >
   >;
   factLines: string[];
@@ -88,6 +88,7 @@ export class MemoryService {
       .map((message) => ({
         role: message.role,
         content: message.content,
+        timestamp: message.timestamp,
         source: message.source,
         messageType: message.messageType,
         isSelf: message.isSelf,

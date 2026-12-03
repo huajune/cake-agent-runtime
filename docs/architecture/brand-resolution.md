@@ -389,9 +389,9 @@ export interface SessionBrandState {
 
 ### 8.2 解析执行点与状态写入点分离
 
-- **解析在 `save_image_description.execute` 内**：模型回合内落描述时，execute（确定性代码）立即同步 `resolve(description, 'image_description')`，结果挂**回合上下文**。当轮消费方限于两处**不干预模型行为**的用途——出站守卫对账、turn-finalizer 写状态；
+- `save_image_description` 按消息 ID 更新回合账本。预检、报名和轮末写入读取当前图片记录派生的品牌信号，共用开轮目录和 `resolveBrands`。同 ID 重述或改判为简历时立即采用最新分类。
 - ⚠️ **不进当轮查询兜底**：模型刚看过图，没按图片品牌查更可能是策略而非遗忘，注入即篡改工具调用意图。图片品牌自**下一轮**起经 `currentBrand` 参与兜底；
-- **状态写入仍只在 turn-finalizer**：复用回合上下文里的解析结果（不重复解析），与 extractFacts 的极性 / 指代链接结果汇合后批量应用。
+- turn-finalizer 将账本快照中的图片信号与候选人文本信号交给品牌 reducer，再持久化到 `facts.brand`。
 
 ### 8.3 描述缺失兜底与两道时序防护
 

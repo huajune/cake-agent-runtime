@@ -1,3 +1,7 @@
+import {
+  resolveEffectiveFocusJob,
+  resolveEffectiveActiveBookingJobIds,
+} from '@tools/shared/turn-job-context';
 // business-rules: GP-03
 import type { ToolActionService } from './actions/tool-action.service';
 import { actionReceiptFields, unresolvedActionReceipt } from './actions/business-action.util';
@@ -255,25 +259,28 @@ export function buildSendStoreLocationTool(
       execute: async ({ jobId, destination, referenceText }) => {
         const candidateText = stripMessageDecorations(context.turnInput.currentUserMessage ?? '');
         const explicitReference = referenceText?.trim() ?? '';
+        const focus = resolveEffectiveFocusJob(context);
         const knownJobs = [
           ...new Map(
             [
               ...(context.archive.candidatePool ?? []),
-              ...(context.archive.currentFocusJob ? [context.archive.currentFocusJob] : []),
+              ...(focus ? [focus] : []),
               ...context.ledger.jobs.fetchedJobs,
             ].map((job) => [job.jobId, job]),
           ).values(),
         ];
         const namedJobs = findStoreReferencedJobs(knownJobs, candidateText);
-        const confirmed = [...new Set(context.ledger.jobs.confirmedBookingJobIds ?? [])];
-        const bookings = [
-          ...new Set([...(context.archive.activeBookingJobIds ?? []), ...confirmed]),
-        ];
+        const bookings = resolveEffectiveActiveBookingJobIds(context);
+        const confirmed = context.ledger.jobs.confirmedBookingJobIds.filter((id) =>
+          bookings.includes(id),
+        );
         const uniqueBooking =
           confirmed.length === 1 ? confirmed[0] : bookings.length === 1 ? bookings[0] : null;
         const ambiguousBooking = uniqueBooking == null && bookings.length > 1;
-        const defaultJobId = uniqueBooking ?? context.archive.currentFocusJob?.jobId;
-        const fetchedThisTurn = context.ledger.jobs.fetchedJobs.some((job) => job.jobId === jobId);
+        const defaultJobId = uniqueBooking ?? focus?.jobId;
+        const fetchedThisTurn =
+          context.ledger.jobs.attestedFocusJob?.jobId === jobId ||
+          context.ledger.jobs.fetchedJobs.some((job) => job.jobId === jobId);
         // 已点名的其他店可查回后按海绵实名核验。泛指定位时模型入参不能替换唯一预约或焦点。
         if (
           !explicitReference &&

@@ -13,6 +13,7 @@ describe('ImageDescriptionService', () => {
 
   const mockLlm = {
     generate: jest.fn(),
+    generateStructured: jest.fn(),
   };
 
   const mockChatSessionService = {
@@ -89,7 +90,7 @@ describe('ImageDescriptionService', () => {
       expect(mockChatSessionService.updateMessageContent).toHaveBeenCalledWith(
         'msg-123',
         `[图片消息] ${description}`,
-        undefined,
+        null,
       );
     });
 
@@ -111,9 +112,44 @@ describe('ImageDescriptionService', () => {
       mockLlm.generate.mockResolvedValue({ text: '一张岗位截图', usage: { totalTokens: 10 } });
       mockChatSessionService.updateMessageContent.mockResolvedValue(true);
 
-      await service.describeForBackfill('msg-backfill', 'https://example.com/image.jpg');
+      const sheet = await service.describeForBackfill(
+        'msg-backfill',
+        'https://example.com/image.jpg',
+      );
+      expect(sheet).toMatchObject({
+        kind: 'other',
+        rawDescription: '一张岗位截图',
+        degraded: true,
+      });
 
       expect(mockRequestContext.run).not.toHaveBeenCalled();
+    });
+
+    it('返回与消息同次落库的结构化截图供品牌补写', async () => {
+      const description = '发布方肯德基，招聘麦当劳店员';
+      mockLlm.generateStructured.mockResolvedValueOnce({
+        output: {
+          description,
+          kind: 'job_posting',
+          fields: [
+            { key: 'publisher', value: '肯德基' },
+            { key: 'brand', value: '麦当劳' },
+          ],
+        },
+        usage: { totalTokens: 30 },
+      });
+      mockChatSessionService.updateMessageContent.mockResolvedValue(true);
+      const sheet = await service.describeForBackfill('poster', 'https://example.com/image.jpg');
+      expect(sheet).toMatchObject({
+        kind: 'job_posting',
+        rawDescription: description,
+        degraded: false,
+      });
+      expect(mockChatSessionService.updateMessageContent).toHaveBeenCalledWith(
+        'poster',
+        '[图片消息] ' + description,
+        sheet,
+      );
     });
 
     it('should not update content when description is empty', async () => {
@@ -171,7 +207,7 @@ describe('ImageDescriptionService', () => {
       expect(mockChatSessionService.updateMessageContent).toHaveBeenLastCalledWith(
         'msg-retry',
         `[图片消息] ${description}`,
-        undefined,
+        null,
       );
     });
 
@@ -209,7 +245,7 @@ describe('ImageDescriptionService', () => {
       expect(mockChatSessionService.updateMessageContent).toHaveBeenCalledWith(
         'msg-emoji-1',
         `[表情消息] ${description}`,
-        undefined,
+        null,
       );
     });
   });

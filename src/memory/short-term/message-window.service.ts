@@ -1,6 +1,7 @@
 import { toErrorMessage } from '@infra/utils/error.util';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { RedisService } from '@infra/redis/redis.service';
+import { sliceLatestEpisode } from '@resolution/signal/corpus';
 import { appendTimeContext } from '@resolution/signal/markers';
 import { formatCurrentTime } from '@infra/utils/date.util';
 import { MemoryConfig } from '../memory.config';
@@ -11,14 +12,17 @@ import {
   rebuildChatHistoryCache,
   serializeCachedChatHistoryMessage,
 } from './chat-history-cache.util';
-import { MEMORY_CHAT_SESSION_PORT, type MemoryChatSessionPort } from '../memory.ports';
+import {
+  MEMORY_CHAT_SESSION_PORT,
+  type MemoryChatSessionPort,
+  type MemoryChatHistoryMessage,
+} from '../memory.ports';
 
 /**
  * 短期记忆服务 — 对话窗口管理
  *
  * 热路径读 Redis 窗口缓存，miss 回退 chat_messages
- * （Supabase 永久存储）最近 N 条并回填缓存；两条路径都在内存里套同一个滚动历史窗口
- * （见 applyRollingWindow），再按本批上界与字符上限裁剪后输出给 Agent。
+ * （Supabase 永久存储）最近 N 条并回填缓存。两条路径共用咨询段边界、时长和字符预算。
  */
 @Injectable()
 export class MessageWindowService {
@@ -36,12 +40,12 @@ export class MessageWindowService {
    * 获取会话的短期记忆（裁剪后的消息窗口）
    *
    * 1. 优先读 Redis 窗口缓存；miss 回退 chat_messages（最近 N 条硬上限）并回填缓存
-   * 2. 本批上界裁剪 + 滚动历史窗口（锚点 = 本批之前候选人最后一次开口）
+   * 2. 本批上界裁剪，按闲置间隔取最近咨询段，再从段内末条消息回看历史窗口
    * 3. 注入时间上下文，按字符上限裁剪
    */
   async getMessages(
     chatId: string,
-    options?: { endTimeInclusive?: number },
+    options?: { endTimeInclusive?: number; currentUserMessage?: string },
   ): Promise<ShortTermMessage[]> {
     this.lastLoadError = null;
 
@@ -49,16 +53,18 @@ export class MessageWindowService {
       // 非空 list 即完整历史（list 只由下方 DB 回填创建，写路径只追加不建 key）。
       // 命中与 miss 同一口径：缓存与 DB 都只按条数封顶，语义窗口统一在内存里套。
       const cached = await this.getCachedHistory(chatId);
-      const cachedHistory = this.applyRollingWindow(
-        this.applyTimeBoundary(cached, options?.endTimeInclusive),
+      const cachedHistory = this.selectWindow(
+        cached,
+        options?.endTimeInclusive,
+        options?.currentUserMessage,
       );
       if (cachedHistory.length > 0) {
         return this.trimByChars(this.injectTimeContext(cachedHistory));
       }
 
-      // DB 只按条数封顶，不带时间谓词：滚动窗口的锚点是上一次开口而非当前时间，
+      // DB 只按条数封顶，不带时间谓词：滚动窗口的锚点是最新消息时间，
       // 按 now 过滤会让隔半月回访的候选人拿到空窗口。endTimeInclusive 也不下推 SQL：
-      // 边界要区分角色（见 applyTimeBoundary），且缓存回填须保留完整快照——裁剪只是读取时的视图。
+      // 边界要区分角色，且缓存回填须保留完整快照——裁剪只是读取时的视图。
       const rawHistory = await this.chatSession.getChatHistory(
         chatId,
         this.config.sessionWindowMaxMessages,
@@ -67,7 +73,7 @@ export class MessageWindowService {
 
       return this.trimByChars(
         this.injectTimeContext(
-          this.applyRollingWindow(this.applyTimeBoundary(rawHistory, options?.endTimeInclusive)),
+          this.selectWindow(rawHistory, options?.endTimeInclusive, options?.currentUserMessage),
         ),
       );
     } catch (error) {
@@ -77,18 +83,10 @@ export class MessageWindowService {
     }
   }
 
-  private injectTimeContext(
-    messages: Array<{
-      role: 'user' | 'assistant';
-      content: string;
-      timestamp: number;
-      source?: ShortTermMessage['source'];
-      messageType?: ShortTermMessage['messageType'];
-      isSelf?: boolean;
-      payloadSource?: string;
-    }>,
-  ): ShortTermMessage[] {
+  private injectTimeContext(messages: MemoryChatHistoryMessage[]): ShortTermMessage[] {
     return messages.map((msg) => ({
+      messageId: msg.messageId,
+      timestamp: msg.timestamp,
       role: msg.role,
       content: appendTimeContext(msg.content, formatCurrentTime(msg.timestamp)),
       source: msg.source,
@@ -98,59 +96,52 @@ export class MessageWindowService {
     }));
   }
 
-  /**
-   * 按触发消息时间戳裁剪窗口，但保留边界后已投递的 assistant 消息。
-   *
-   * 边界只防「更晚到的用户输入」泄进本轮（那属于下一轮 debounce 批次）；assistant
-   * 一旦入库即已发给候选人，裁掉会让下一轮看不见刚发出的内容而重发。
-   *
-   * 边界后的 assistant 插到末尾 user 触发块之前，维持「窗口以本轮用户输入收尾」的
-   * 下游不变量（trailingUserMessages、图片注入）。边界内无消息时返回空，保持调用方
-   * 的缓存 miss 回退语义。
-   */
-  private applyTimeBoundary<T extends { timestamp: number; role: 'user' | 'assistant' }>(
-    messages: T[],
-    endTimeInclusive?: number,
-  ): T[] {
-    if (!Number.isFinite(endTimeInclusive)) return messages;
-    const bounded = messages.filter((message) => message.timestamp <= endTimeInclusive);
-    if (bounded.length === 0) return bounded;
+  /** 本批上界只隔离后续入站。已送达的回复仍保留在触发该批的末尾 user 块之前。 */
+  private selectWindow(
+    messages: MemoryChatHistoryMessage[],
+    cutoff?: number,
+    currentUserMessage?: string,
+  ): MemoryChatHistoryMessage[] {
+    if (cutoff == null || !Number.isFinite(cutoff)) return this.latestWindow(messages);
 
-    const lateAssistant = messages.filter(
-      (message) => message.timestamp > endTimeInclusive && message.role === 'assistant',
-    );
-    if (lateAssistant.length === 0) return bounded;
-
-    let trailingUserStart = bounded.length;
-    while (trailingUserStart > 0 && bounded[trailingUserStart - 1].role === 'user') {
-      trailingUserStart -= 1;
+    const throughCutoff = messages.filter((message) => message.timestamp <= cutoff);
+    const latest = throughCutoff.at(-1);
+    if (!latest) return [];
+    // 已知本批有回调，但缓存里只剩上段消息。返回空使读路径回查 DB，
+    // 若 DB 也尚未见到本批消息，lifecycle 会保留实际的回调语料。
+    if (
+      currentUserMessage &&
+      cutoff - latest.timestamp >= this.config.consolidationGapSeconds * 1000
+    ) {
+      return [];
     }
+    const lateReplies = messages.filter(
+      (message) => message.timestamp > cutoff && message.role === 'assistant',
+    );
+    const window = this.latestWindow([...throughCutoff, ...lateReplies]);
+    if (lateReplies.length === 0) return window;
+    const current = window.filter((message) => message.timestamp <= cutoff);
+    // 重放旧批次时，之后的新咨询或超出回看预算的回复不能取代触发批次。
+    if (current.length === 0) return this.latestWindow(throughCutoff);
+    let tail = current.length;
+    while (tail > 0 && current[tail - 1].role === 'user') tail--;
     return [
-      ...bounded.slice(0, trailingUserStart),
-      ...lateAssistant,
-      ...bounded.slice(trailingUserStart),
+      ...current.slice(0, tail),
+      ...window.filter((message) => message.timestamp > cutoff),
+      ...current.slice(tail),
     ];
   }
 
-  /**
-   * 滚动历史窗口：锚点 = 本批之前候选人最后一次开口，保留 [锚点 − historyWindow, ∞)。
-   *
-   * 「本批」不需要调用方告知——上界裁剪后窗口末尾的连续 user 块就是本轮输入（与
-   * conversation-normalizer 的 trailingUserMessages 同一定义）；跳过这块再往前遇到的
-   * 第一条 user 就是锚点。于是：连续咨询与按当前时间回看等价；隔半月回访捡回上一段
-   * 咨询的最后 7 天而不是空窗口；沉默期间的复聊触达 / 真人消息比锚点新，自然带上。
-   * 首次咨询（没有更早的 user）不裁。
-   */
-  private applyRollingWindow<T extends { timestamp: number; role: 'user' | 'assistant' }>(
-    messages: T[],
-  ): T[] {
-    let index = messages.length - 1;
-    while (index >= 0 && messages[index].role === 'user') index -= 1;
-    while (index >= 0 && messages[index].role !== 'user') index -= 1;
-    if (index < 0) return messages;
-
-    const startTimeInclusive = messages[index].timestamp - this.config.historyWindowSeconds * 1000;
-    return messages.filter((message) => message.timestamp >= startTimeInclusive);
+  private latestWindow(messages: MemoryChatHistoryMessage[]): MemoryChatHistoryMessage[] {
+    const episode = sliceLatestEpisode(
+      messages,
+      this.config.consolidationGapSeconds * 1000,
+      (message) => message.timestamp,
+    );
+    const last = episode.at(-1);
+    if (!last) return [];
+    const start = last.timestamp - this.config.historyWindowSeconds * 1000;
+    return episode.filter((message) => message.timestamp >= start);
   }
 
   private async getCachedHistory(
@@ -165,22 +156,12 @@ export class MessageWindowService {
         return [];
       });
 
-    return parseCachedChatHistoryMessages(rawMessages);
+    return parseCachedChatHistoryMessages(rawMessages).sort(
+      (left, right) => left.timestamp - right.timestamp,
+    );
   }
 
-  private async backfillCache(
-    chatId: string,
-    messages: Array<{
-      messageId: string;
-      role: 'user' | 'assistant';
-      content: string;
-      timestamp: number;
-      source?: ShortTermMessage['source'];
-      messageType?: ShortTermMessage['messageType'];
-      isSelf?: boolean;
-      payloadSource?: string;
-    }>,
-  ): Promise<void> {
+  private async backfillCache(chatId: string, messages: MemoryChatHistoryMessage[]): Promise<void> {
     if (!this.redisService || messages.length === 0) return;
 
     const serializedMessages = messages.map((message) =>

@@ -3,8 +3,7 @@ import { buildChatHistoryCacheKey } from '@memory/short-term/chat-history-cache.
 import { StorageMessageSource, StorageMessageType } from '@enums/storage-message.enum';
 
 describe('MessageWindowService', () => {
-  /** 相对当前时间取基准：缓存命中路径套 7 天窗口，固定的历史时间戳会被当过期裁掉。 */
-  const BASE = Date.now() - 60_000;
+  const BASE = Date.parse('2026-11-20T09:00:00+08:00');
 
   const mockRepo = {
     getChatHistory: jest.fn(),
@@ -25,6 +24,7 @@ describe('MessageWindowService', () => {
     sessionTtlDays: 1,
     sessionTtl: 86400,
     historyWindowSeconds: 7 * 86400,
+    consolidationGapSeconds: 7 * 86400,
   };
 
   /** 回填脚本 ARGV = [maxMessages, ttlSeconds, ...payloads]，取出 payload 段。 */
@@ -59,7 +59,7 @@ describe('MessageWindowService', () => {
     const result = await service.getMessages('chat_1');
 
     expect(result).toHaveLength(1);
-    expect(result[0].role).toBe('user');
+    expect(result[0]).toMatchObject({ role: 'user', messageId: 'm1', timestamp: BASE });
     expect(result[0].content).toContain('你好');
     expect(result[0].content).toContain('[消息发送时间');
   });
@@ -113,6 +113,7 @@ describe('MessageWindowService', () => {
     expect(mockRedis.lrange).toHaveBeenCalledWith(buildChatHistoryCacheKey('chat_1'), 0, -1);
     expect(mockRepo.getChatHistory).not.toHaveBeenCalled();
     expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({ messageId: 'm1', timestamp: BASE });
     expect(result[0].content).toContain('缓存消息');
   });
 
@@ -230,7 +231,7 @@ describe('MessageWindowService', () => {
   });
 
   it('should read the latest N rows from DB without a time predicate', async () => {
-    // 滚动窗口锚在上一次开口而非当前时间，按 now 过滤会让回访者拿到空窗口，
+    // 滚动窗口锚在末条可见消息，按 now 过滤会让主动复聊丢失上次咨询，
     // 所以 DB 侧只留条数硬上限，窗口在内存里套。
     mockRedis.lrange.mockResolvedValue([]);
     mockRepo.getChatHistory.mockResolvedValue([]);
@@ -300,7 +301,7 @@ describe('MessageWindowService', () => {
     expect(mockRedis.eval).not.toHaveBeenCalled();
   });
 
-  describe('rolling history window (anchor = last user message before this batch)', () => {
+  describe('按真实消息间隔和当前段末条时间确定窗口', () => {
     const DAY = 86400 * 1000;
     const entry = (
       messageId: string,
@@ -315,31 +316,36 @@ describe('MessageWindowService', () => {
         mockRedis as never,
       );
 
-    it('recovers the last 7 days of the previous episode for a candidate returning after a gap', async () => {
+    it('回访首轮与下一轮共享同一段起点，无需摘要', async () => {
       const now = Date.now();
       const anchor = now - 20 * DAY; // 上一段咨询里候选人最后一次开口
-      mockRedis.lrange.mockResolvedValue([
+      const history = [
         JSON.stringify(entry('too-old', 'user', '一个月前', anchor - 8 * DAY)),
         JSON.stringify(entry('u-old', 'user', '上一段开头', anchor - 2 * DAY)),
         JSON.stringify(entry('a-old', 'assistant', '上一段回复', anchor - DAY)),
         JSON.stringify(entry('u-anchor', 'user', '上一段最后一句', anchor)),
         JSON.stringify(entry('a-tail', 'assistant', '上一段收尾', anchor + 60_000)),
         JSON.stringify(entry('u-now', 'user', '还在招吗', now)),
-      ]);
+      ];
+      mockRedis.lrange.mockResolvedValue(history);
 
       const result = await wide().getMessages('chat_1');
 
       expect(mockRepo.getChatHistory).not.toHaveBeenCalled();
-      expect(result.map((m) => m.content.split('\n')[0])).toEqual([
-        '上一段开头',
-        '上一段回复',
-        '上一段最后一句',
-        '上一段收尾',
-        '还在招吗',
+      expect(result.map((m) => m.timestamp)).toEqual([now]);
+      mockRedis.lrange.mockResolvedValue([
+        ...history,
+        JSON.stringify(entry('a', 'assistant', '你在哪', now + 1000)),
+        JSON.stringify(entry('u2', 'user', '上海', now + 2000)),
+      ]);
+      expect((await wide().getMessages('chat_1')).map((m) => m.timestamp)).toEqual([
+        now,
+        now + 1000,
+        now + 2000,
       ]);
     });
 
-    it('keeps reengagement touches sent during the silence: the anchor is the last user message, not the last message', async () => {
+    it('闲置后已送达的复聊触达与候选人新答复进入同一段', async () => {
       const now = Date.now();
       mockRedis.lrange.mockResolvedValue([
         JSON.stringify(entry('u-old', 'user', '半月前咨询', now - 15 * DAY)),
@@ -350,12 +356,10 @@ describe('MessageWindowService', () => {
 
       const result = await wide().getMessages('chat_1');
 
-      // 若锚在最后一条消息（触达，2 天前），半月前的咨询会被顶掉
-      expect(result).toHaveLength(4);
-      expect(result[0].content).toContain('半月前咨询');
+      expect(result.map((m) => m.content.split('\n')[0])).toEqual(['复聊触达', '在的']);
     });
 
-    it('does not trim a first consultation (no earlier user message)', async () => {
+    it('首次咨询排除上月已发送的招呼', async () => {
       const now = Date.now();
       mockRedis.lrange.mockResolvedValue([
         JSON.stringify(entry('greet', 'assistant', '你好呀', now - 30 * DAY)),
@@ -365,7 +369,84 @@ describe('MessageWindowService', () => {
 
       const result = await wide().getMessages('chat_1');
 
-      expect(result).toHaveLength(3);
+      expect(result.map((m) => m.timestamp)).toEqual([now - 1000, now]);
+    });
+
+    it('尚未收到新消息的主动复聊仍可读取末次咨询', async () => {
+      const old = Date.parse('2026-11-01T09:00:00+08:00');
+      mockRedis.lrange.mockResolvedValue(
+        [entry('u', 'user', '找工作', old), entry('a', 'assistant', '好的', old + 1000)].map((m) =>
+          JSON.stringify(m),
+        ),
+      );
+      expect((await wide().getMessages('chat_1')).map((m) => m.timestamp)).toEqual([
+        old,
+        old + 1000,
+      ]);
+    });
+    it('连续十天每两天发言，只回看末条之前七天', async () => {
+      mockRedis.lrange.mockResolvedValue([]);
+      const rows = [0, 2, 4, 6, 8, 10].map((day) =>
+        entry(String(day), 'user', '查岗', BASE + day * DAY),
+      );
+      mockRepo.getChatHistory.mockResolvedValue(rows);
+      expect((await wide().getMessages('chat_1')).map((m) => m.timestamp)).toEqual(
+        rows.slice(2).map((m) => m.timestamp),
+      );
+    });
+    it('已知本轮回调跨过断层且 Redis 滞后时，DB 补全本轮连发消息', async () => {
+      const old = entry('old', 'user', '上月求职', BASE - 20 * DAY);
+      const latest = entry('new', 'user', '附近有岗吗', BASE);
+      mockRedis.lrange.mockResolvedValue([JSON.stringify(old)]);
+      mockRepo.getChatHistory.mockResolvedValue([
+        old,
+        entry('new-1', 'user', '我住南京', BASE - 1_000),
+        latest,
+      ]);
+      const result = await wide().getMessages('chat_1', {
+        endTimeInclusive: BASE,
+        currentUserMessage: '我住南京\n附近有岗吗',
+      });
+      expect(mockRepo.getChatHistory).toHaveBeenCalledTimes(1);
+      expect(result.map((message) => message.messageId)).toEqual(['new-1', 'new']);
+    });
+
+    it('DB 也尚未写入回访时交回空窗口，让 lifecycle 使用当前回调', async () => {
+      const old = entry('old', 'user', '旧段求职', BASE - 7 * DAY);
+      mockRedis.lrange.mockResolvedValue([JSON.stringify(old)]);
+      mockRepo.getChatHistory.mockResolvedValue([old]);
+      expect(
+        await wide().getMessages('chat_1', {
+          endTimeInclusive: BASE,
+          currentUserMessage: '你好',
+        }),
+      ).toEqual([]);
+    });
+
+    it('缓存含当前回调时不回查 DB，乱序写入仍按时间取最新段', async () => {
+      const current = entry('new', 'user', '新输入', BASE);
+      const old = entry('old', 'assistant', '上月咨询', BASE - 20 * DAY);
+      mockRedis.lrange.mockResolvedValue([current, old].map((item) => JSON.stringify(item)));
+      const result = await wide().getMessages('chat_1', {
+        endTimeInclusive: BASE,
+        currentUserMessage: '新输入',
+      });
+      expect(mockRepo.getChatHistory).not.toHaveBeenCalled();
+      expect(result.map((message) => message.messageId)).toEqual(['new']);
+    });
+
+    it('回放既有批次时不让随后另一咨询段的回复覆盖原触发消息', async () => {
+      mockRedis.lrange.mockResolvedValue(
+        [
+          entry('trigger', 'user', '原触发', BASE),
+          entry('reply', 'assistant', '两周后回复', BASE + 14 * DAY),
+        ].map((item) => JSON.stringify(item)),
+      );
+      const result = await wide().getMessages('chat_1', {
+        endTimeInclusive: BASE,
+        currentUserMessage: '原触发',
+      });
+      expect(result.map((message) => message.messageId)).toEqual(['trigger']);
     });
 
     it('applies the same window on the DB fallback path', async () => {
@@ -392,11 +473,7 @@ describe('MessageWindowService', () => {
 
       const result = await wide().getMessages('chat_1');
 
-      expect(result.map((m) => m.content.split('\n')[0])).toEqual([
-        '上一段最后一句',
-        '上一段收尾',
-        '还在招吗',
-      ]);
+      expect(result.map((m) => m.content.split('\n')[0])).toEqual(['还在招吗']);
       // 回填仍存完整快照，窗口只是读取视图
       expect(rebuildPayloads()).toHaveLength(5);
     });

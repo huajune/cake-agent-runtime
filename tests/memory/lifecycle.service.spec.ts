@@ -83,28 +83,19 @@ describe('MemoryLifecycleService', () => {
     );
   });
 
-  it('回访首轮只取本 bot 最近摘要，连续下一轮不再自动注入', async () => {
-    const summary = {
-      sessionId: 'old-chat',
-      summary: '上次希望周末兼职',
-      startTime: '2026-01-01',
-      endTime: '2026-01-02',
-    };
-    mockLongTerm.getSessionSummaries.mockResolvedValueOnce([summary]);
-    const first = await service.onTurnStart('corp-1', 'user-1', 'session-1', '继续看看', {
-      botUserId: 'bot-1',
+  it('回访首轮与连续轮均按需读取历史，不预取摘要', async () => {
+    await service.onTurnStart('corp', 'u', 's', '你好', {
+      botUserId: 'bot',
       includeShortTerm: false,
     });
-    expect(first.longTerm.recentSessionSummary).toEqual(summary);
     mockSessionService.getSessionState.mockResolvedValueOnce({
       lastProcessedCandidateMessageAt: new Date().toISOString(),
     });
-    const second = await service.onTurnStart('corp-1', 'user-1', 'session-1', '好的', {
-      botUserId: 'bot-1',
+    await service.onTurnStart('corp', 'u', 's', '好的', {
+      botUserId: 'bot',
       includeShortTerm: false,
     });
-    expect(second.longTerm.recentSessionSummary).toBeUndefined();
-    expect(mockLongTerm.getSessionSummaries).toHaveBeenCalledTimes(1);
+    expect(mockLongTerm.getSessionSummaries).not.toHaveBeenCalled();
   });
 
   it('should load full runtime memory on turn start', async () => {
@@ -193,11 +184,7 @@ describe('MemoryLifecycleService', () => {
 
     expect(mockLongTerm.getProfile).toHaveBeenCalledWith('corp-1', 'user-1', 'wecom-user-B');
     expect(mockLongTerm.getPreferences).toHaveBeenCalledWith('corp-1', 'user-1', 'wecom-user-B');
-    expect(mockLongTerm.getSessionSummaries).toHaveBeenCalledWith(
-      'corp-1',
-      'user-1',
-      'wecom-user-B',
-    );
+    expect(mockLongTerm.getSessionSummaries).not.toHaveBeenCalled();
     expect(ctx.longTerm.semantic.profile?.name).toEqual(expect.objectContaining({ value: '兮兮' }));
   });
 
@@ -228,6 +215,7 @@ describe('MemoryLifecycleService', () => {
 
     expect(mockShortTerm.getMessages).toHaveBeenCalledWith('sess-1', {
       endTimeInclusive: 1710900000000,
+      currentUserMessage: 'hello',
     });
   });
 
@@ -437,7 +425,11 @@ describe('MemoryLifecycleService', () => {
             jobCategoryName: '分拣员',
           },
         ],
-        jobListQuerySignature: '{"city":["上海"]}',
+        lastJobListQuery: {
+          signature: '{"city":["上海"]}',
+          resultCount: 0,
+          areaName: '陆家嘴',
+        },
       },
       '可以，我先帮你确认下长白这边的面试要求。',
     );
@@ -477,6 +469,8 @@ describe('MemoryLifecycleService', () => {
       'sess-1',
       expect.objectContaining({
         signature: '{"city":["上海"]}',
+        resultCount: 0,
+        areaName: '陆家嘴',
         turnId: null,
         updatedAtMs: expect.any(Number),
       }),
@@ -498,6 +492,7 @@ describe('MemoryLifecycleService', () => {
       ],
       null,
       { kind: 'ignore' },
+      undefined,
     );
   });
 
@@ -703,6 +698,7 @@ describe('MemoryLifecycleService', () => {
       expect(mockBrandState.applyTurnResolutions).toHaveBeenCalledTimes(1);
       const call = mockBrandState.applyTurnResolutions.mock.calls[0][0];
       expect(call.contactName).toBe('小王 肯德基');
+      expect(mockSessionService.extractAndSave.mock.calls.at(-1)?.at(-1)).toBe('小王 肯德基');
       expect(call.resolutions).toEqual([imageResolution, llmIntent]);
       // 步骤顺序：apply_brand_state 在 extract_facts 之后
       const finalStatus = mockMessageProcessing.updatePostProcessingStatus.mock.calls.at(-1)![1];
@@ -804,6 +800,40 @@ describe('MemoryLifecycleService', () => {
           expect.objectContaining({ name: 'extract_facts', status: 'failure' }),
           expect.objectContaining({ name: 'apply_brand_state', status: 'success' }),
         ]),
+      );
+    });
+
+    it.each([
+      ['附近的', null],
+      ['我想报来伊份', '来伊份'],
+    ])('提取降级时只把混合消息中的手打「%s」作为本轮文本品牌来源', async (typed, expected) => {
+      mockSessionService.extractAndSave.mockResolvedValueOnce({
+        llmDegraded: true,
+        brandIntents: [],
+      });
+      await service.onTurnEnd(
+        {
+          corpId: 'corp-1',
+          userId: 'user-1',
+          sessionId: 'sess-1',
+          turnHints: null,
+          laborFormIntent: { kind: 'ignore' },
+          normalizedMessages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: '[图片 messageId=poster]' },
+                { type: 'text', text: '[图片消息] 发布方肯德基' },
+                { type: 'text', text: typed! },
+              ],
+            },
+          ],
+        },
+        '好的',
+      );
+      const signals = mockBrandState.applyTurnResolutions.mock.calls[0][0].resolutions;
+      expect(signals.map((signal: { canonicalName: string }) => signal.canonicalName)).toEqual(
+        expected ? [expected] : [],
       );
     });
 

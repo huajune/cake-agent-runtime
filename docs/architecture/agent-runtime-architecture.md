@@ -439,22 +439,20 @@ tools 序列用于获得 Qwen 的隐式前缀缓存；命中量从 AI SDK
 
 | 作用域              | 当前内容                            | 生命周期 / 边界                                                                                | 存储                     |
 | ------------------- | ----------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------ |
-| short-term 消息窗口 | 原始对话                            | 滚动 7 天（锚点 = 本批之前候选人最后一次开口），再按 24,000 字符预算裁剪；300 条只是物理硬上限 | Supabase；Redis 热缓存   |
+| short-term 消息窗口 | 原始对话                            | 滚动 7 天（锚点 = 最新连续咨询段的末条消息），再按 24,000 字符预算裁剪；300 条只是物理硬上限 | Supabase；Redis 热缓存   |
 | short-term 会话状态 | facts、岗位工作台、阶段指针         | 7 天；facts hash 多 12 小时沉淀余量                                                            | Redis                    |
 | episode             | 连续咨询切片                        | 闲置 7 天划界，不是独立层                                                                      | 无独立 key/表            |
 | long-term 关系档    | profile、job intent、最多 20 段摘要 | 持久；候选人 × bot 隔离                                                                        | Supabase + 2h Redis 缓存 |
 
 `turnHints`、snapshot enrichment、Prompt 裁决视图和 ledger 都是当轮 sidecar，不是额外记忆层。
 
-消息窗口的 7 天从本批之前候选人最后一次开口向前计算，不是绝对时间硬上界。首次咨询没有更早
-开口时不按时间裁剪；连续未获回复的候选人消息可使实际跨度超过 7 天，最终由 300 条与
-24,000 字符预算封顶。
+相邻消息闲置满 7 天时，新消息开启下一咨询段。窗口在当前段内按末条消息回看，再受 300 条和 24,000 字符预算约束。
 
 ### 7.1 onTurnStart
 
 `MemoryLifecycleService.onTurnStart()` 并行读：
 
-- 滚动 7 天消息窗口（锚点 = 本批之前候选人最后一次开口）；
+- 滚动 7 天消息窗口（锚点 = 最新连续咨询段的末条消息）；
 - `factsv2:{corpId}:{userId}:{sessionId}`；
 - 独立 `stage:{corpId}:{userId}:{sessionId}`；
 - `long-term:{corpId}:{userId}:{botUserId}` 对应的 profile / job intent。
@@ -819,7 +817,7 @@ Evaluation、Memory、Tool 和 Feishu Sync。
 | `MAX_HISTORY_PER_CHAT`                    | `300`    | 单轮历史条数硬上限（语义窗口是滚动 7 天）          |
 | `MEMORY_SESSION_TTL_DAYS`                 | `7`      | session stage / 状态业务生命周期                   |
 | `MEMORY_SETTLEMENT_GAP_DAYS`              | `7`      | episode 闲置边界和 consolidation delay             |
-| `MEMORY_HISTORY_WINDOW_DAYS`              | `7`      | 滚动历史窗口：从本批之前候选人最后一次开口往前回看 |
+| `MEMORY_HISTORY_WINDOW_DAYS`              | `7`      | 滚动历史窗口：从最新连续咨询段的末条消息往前回看 |
 | `SESSION_EXTRACTION_INCREMENTAL_MESSAGES` | `10`     | 已有 facts 时的增量提取窗口                        |
 | `GROUP_MEMBER_LIMIT`                      | `200`    | 群容量判断                                         |
 | `MESSAGE_DEDUP_TTL_SECONDS`               | `300`    | 回调 messageId 去重 TTL                            |

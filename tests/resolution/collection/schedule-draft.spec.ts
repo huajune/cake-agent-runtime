@@ -273,6 +273,39 @@ describe('reconcileScheduleDraft', () => {
     ).toBeUndefined();
   });
 
+  it.each([
+    ['10:00', '18:00', '2026-09-01 10:30'],
+    ['09:00', '11:30', undefined],
+  ])('已选下午，窗口 %s-%s 推进后复核整个时段', (startTime, endTime, expected) => {
+    const form = createForm({ jobId: 100, contract: [FIELD] });
+    form.scheduleDraft = {
+      requestedDate: '2026-09-01',
+      requestedPeriod: 'afternoon',
+      selectedInterviewTime: '2026-09-01 10:00',
+      sourceText: '明天下午',
+    };
+    const next = reconcileScheduleDraft(form, {
+      waitNotice: false,
+      candidateTexts: ['我叫张三'],
+      liveSlots: [
+        {
+          date: '2026-09-01',
+          interviewTime: '2026-09-01 10:30',
+          bookingAllowed: true,
+          interviewTimeFlexible: true,
+          startTime,
+          endTime,
+        },
+      ],
+    });
+    expect(next.scheduleDraft).toEqual({
+      requestedDate: '2026-09-01',
+      requestedPeriod: 'afternoon',
+      sourceText: '明天下午',
+      ...(expected ? { selectedInterviewTime: expected } : {}),
+    });
+  });
+
   it('进行中窗口跨中午推进后与已保存 requestedPeriod 冲突时，清除 selectedInterviewTime 要求重新选时', () => {
     const crossedNoonSlots: LiveBookableInterviewSlot[] = [
       {

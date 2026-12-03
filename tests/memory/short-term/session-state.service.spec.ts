@@ -113,6 +113,55 @@ describe('SessionStateService（S1-S6）', () => {
       { confidence: 'medium', source: 'model', evidence: 'spec soft fact' },
     );
 
+  it('事实提取以原始时间裁断旧咨询，兼容只有展示时间的旧消息', async () => {
+    const current = Date.parse('2026-11-20T09:00:00+08:00');
+    await service.extractAndSave('corp-1', 'user-1', 'session-1', [
+      { role: 'user', content: '旧需求只做晚班', timestamp: current - 19 * 86_400_000 },
+      { role: 'assistant', content: '这次有什么要求？\n[消息发送时间：2026-11-20 08:59]' },
+      { role: 'user', content: '新需求只做早班', timestamp: current },
+    ]);
+    const { prompt } = llm.generateStructured.mock.calls[0][0];
+    expect(prompt).toContain('这次有什么要求');
+    expect(prompt).toContain('新需求只做早班');
+    expect(prompt).not.toContain('旧需求只做晚班');
+  });
+  it('尾部经理发言不能重放上一轮的用工意向，无独立线索就没有本轮增量', async () => {
+    const messages = [
+      { role: 'user', content: '我只做全职' },
+      { role: 'assistant', content: '在哪个城市上班？' },
+    ];
+    const result = await service.extractAndSave('corp-1', 'user-1', 'session-1', messages);
+    expect(result).toEqual({ llmDegraded: false, brandIntents: [] });
+    expect(llm.generateStructured).not.toHaveBeenCalled();
+    expect(hash).toEqual({});
+  });
+  it('尾部无候选人原话但带独立本轮线索时照常落账，抽取提示不会错标历史为当前', async () => {
+    const messages = [
+      { role: 'user', content: '我只做全职' },
+      { role: 'assistant', content: '在哪个城市上班？' },
+    ];
+    await service.extractAndSave(
+      'corp-1', 'user-1', 'session-1', messages,
+      testTurnHints(testTurnHint('preferences.city', '苏州', '已核验的本轮位置')),
+    );
+    const { prompt } = llm.generateStructured.mock.calls[0][0];
+    expect(prompt.split('[当前消息]').at(-1)?.trim()).toBe('');
+    const facts = await service.getFacts('corp-1', 'user-1', 'session-1');
+    expect(facts?.preferences.city?.value).toBe('苏州');
+    expect(facts?.preferences.labor_form ?? null).toBeNull();
+  });
+
+  it.each([
+    ['肯德基', false],
+    ['我是肯德基', false],
+    ['我想应聘肯德基', true],
+    ['我想应聘KFC', true],
+  ])('联系人也叫肯德基时按候选人真实原话「%s」给抽取提示', async (content, expected) => {
+    await service.extractAndSave('corp-1', 'user-1', 'session-1', [{ role: 'user', content: String(content) }], null, undefined, '肯德基');
+    const { prompt } = llm.generateStructured.mock.calls[0][0];
+    expect(prompt.includes('=>「肯德基」')).toBe(expected);
+  });
+
   it('逐字段证据入库：长证据拒绝更新旧班次，短证据保留末尾否定及人物归属', async () => {
     await service.saveFacts('corp-1', 'user-1', 'session-1', softFacts({ schedule: '不做夜班' }));
     const evidence = '本人只接受新业坊；浦东是朋友想去，本人不接受。';
@@ -576,7 +625,10 @@ describe('SessionStateService（S1-S6）', () => {
       });
     });
 
-    it('抽取给出的班次变更未通过原话核验时，以工具已核验的本轮条件落盘', async () => {
+    it.each([
+      [{ role: 'user', content: '一周最多两天' }],
+      [{ role: 'assistant', content: '几点可以上班？' }],
+    ])('抽取未通过原话核验、当轮有独立工具已核验条件时仍可落盘 %j', async (message) => {
       const ledger = createTurnLedger();
       ledger.recordScheduleConstraint({ maxDaysPerWeek: 2 });
       llm.generateStructured.mockResolvedValue({
@@ -589,7 +641,7 @@ describe('SessionStateService（S1-S6）', () => {
 
       await service.extractAndSave(
         ...scope,
-        [{ role: 'user', content: '一周最多两天' }],
+        [message],
         ledger.drain().facts.turnHints,
       );
 
@@ -1453,6 +1505,26 @@ describe('SessionStateService（S1-S6）', () => {
     expect((await service.getFacts('corp-1', 'user-1', 'session-5'))?.preferences.city).toEqual(
       expect.objectContaining({ value: '上海', confidence: 'high' }),
     );
+  });
+
+  it('上轮全国搜索只记 medium，下轮同城定位可升级，后续全国搜索保留定位出处', async () => {
+    const nationwide = {
+      city: '北京',
+      source: 'geocode_unique' as const,
+      nationwideSearch: true,
+      evidence: '全国地点查询',
+    };
+    const share = { city: '北京市', source: 'location_share' as const, evidence: '候选人定位分享' };
+    for (const attestation of [nationwide, share, nationwide]) {
+      await service.saveToolAttestedCity('corp-1', 'user-1', 'session-4', attestation);
+    }
+    expect(
+      (await service.getFacts('corp-1', 'user-1', 'session-4'))?.preferences.city,
+    ).toMatchObject({
+      value: '北京',
+      confidence: 'high',
+      evidence: share.evidence,
+    });
   });
 
   it('城市确权后剔除白名单能反推为其他城市的区域/地点，白名单外的值保留', async () => {
