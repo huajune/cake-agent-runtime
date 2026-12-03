@@ -17,7 +17,7 @@ import { INPUT_RISK_RULE_ORDER } from './input-rule-catalog';
 import { SEMANTIC_SCREEN_CONTEXT, SEMANTIC_SCREEN_QUESTIONS } from './semantic-risk-questions';
 import { SemanticRiskConfig } from './semantic-risk.config';
 
-/** 防抖合并后的长消息只送前 1000 字，约束出境内容与 token。 */
+/** 超出单次请求上限的消息由完整原文的关键词结果处理。 */
 const MAX_SCREEN_CHARS = 1_000;
 
 export interface SemanticScreenInput {
@@ -37,7 +37,7 @@ export type SemanticScreenOutcome =
       riskScore: number | null;
       inputTokens?: number;
     }
-  | { status: 'skipped' }
+  | { status: 'skipped'; skipReason: 'empty_input' | 'input_too_long' }
   | { status: 'failed'; errorKind: TypesafeErrorKind; latencyMs: number };
 
 /**
@@ -71,7 +71,8 @@ export class SemanticRiskScreenService {
 
   async screen(input: SemanticScreenInput): Promise<SemanticScreenOutcome> {
     const text = this.prepareText(input);
-    if (!text) return { status: 'skipped' };
+    if (!text) return { status: 'skipped', skipReason: 'empty_input' };
+    if (text.length > MAX_SCREEN_CHARS) return { status: 'skipped', skipReason: 'input_too_long' };
     const startedAt = Date.now();
     try {
       const result = await this.client.systemOne(
@@ -102,14 +103,14 @@ export class SemanticRiskScreenService {
     }
   }
 
-  /** 与关键词规则同口径只看候选人自己敲的字；出境前脱敏手机号与微信昵称并截断。 */
+  /** 与关键词规则同口径只看候选人自己敲的字，出境前脱敏手机号与微信昵称。 */
   private prepareText(input: SemanticScreenInput): string {
     let text = stripQuotedBlocks(input.scanContent ?? '', ' ').trim();
     if (!text) return '';
     text = redactCandidatePhones(text, '[手机号]');
     const name = input.contactName?.trim();
     if (name) text = text.split(name).join('[候选人]');
-    return text.slice(0, MAX_SCREEN_CHARS);
+    return text;
   }
 
   private pickRisk(

@@ -20,7 +20,7 @@
 
 ### 入站风险如何判定
 
-- **输入**取本轮候选人自己写的内容。剥离引用，遮盖联系人昵称和手机号，最多送出 1,000 字。一次请求同答六道题。[判据定义](../../src/agent/guardrail/input/semantic-risk-questions.ts)
+- **输入**取本轮候选人自己写的内容。剥离引用、遮盖联系人昵称和手机号后，1,000 字以内的文本完整发给 Jev，一次请求同答六道题。超长消息由关键词规则检查完整原文，因此末尾的投诉或转人工请求也能触发原有规则。[判据定义](../../src/agent/guardrail/input/semantic-risk-questions.ts)
 - **转人工**覆盖辱骂、投诉、面试结果追问、主动要求人工、残障披露。五项中取达到阈值的最高分，同分按风险目录顺序。五项都低于阈值就放行。第六题记录提示注入分数，仅用于观测。[判定实现](../../src/agent/guardrail/input/semantic-risk-screen.service.ts)
 - **运行参数**在代码中直接设为 `enforce`、`jev-1.14.0`、阈值 `0.7`、超时 `1500 ms`。凭据来自 `TYPESAFE_API_KEY`。缺少凭据时走关键词规则，超时、限流、响应异常时本轮也走关键词规则。[运行配置](../../src/agent/guardrail/input/semantic-risk.config.ts)
 - **处置与观测**由入站守卫产生 `semantic_intercept` 介入意图，再由统一出口提交暂停与通知。消息处理详情可对照 Jev 分数、关键词结论、最终取值及回退原因。[入站编排](../../src/agent/guardrail/input/input-guard.service.ts) · [人工介入流程](../infrastructure/human-alert-triggers.md)

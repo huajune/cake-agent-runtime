@@ -99,7 +99,7 @@ async function main() {
         semantic.push({ maxRisk, riskType: outcome.riskType });
       } else {
         semantic.push({
-          failed: outcome.status === 'failed' ? outcome.errorKind : 'skipped',
+          failed: outcome.status === 'failed' ? outcome.errorKind : outcome.skipReason,
         });
       }
     }

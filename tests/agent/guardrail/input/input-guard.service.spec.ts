@@ -243,7 +243,7 @@ describe('InputGuardrailService', () => {
 
     it('enforce: keeps the keyword decision when nothing is left to screen', async () => {
       riskIntercept.evaluate.mockResolvedValue({ hit: false });
-      screen.screen.mockResolvedValue({ status: 'skipped' });
+      screen.screen.mockResolvedValue({ status: 'skipped', skipReason: 'empty_input' });
 
       await expect(build('enforce').evaluateInputRisk(input)).resolves.toEqual({ hit: false });
       expect(tracer.emit).toHaveBeenCalledWith(

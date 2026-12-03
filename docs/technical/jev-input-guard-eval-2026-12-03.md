@@ -38,7 +38,7 @@
 | `shadow`          | 关键词规则             | 异步打分，只落 `inbound_semantic_screen` 事件，不加回合延迟 |
 | `enforce`（当前） | Jev（任一风险 ≥ 阈值） | 同步调用，超时、限流或响应异常时本轮退回关键词规则          |
 
-- 发送内容取本轮候选人原话，剥离引用，遮盖微信昵称（含单字）与大陆手机号（含全角、+86、空格和连字符写法），再截断到 1000 字。HTTP 错误日志保留状态码。
+- 发送内容取本轮候选人原话，剥离引用，遮盖微信昵称（含单字）与大陆手机号（含全角、+86、空格和连字符写法）。处理后 1,000 字以内完整发送，超过上限时由关键词规则检查完整原文，事件记录 `skipReason=input_too_long`。HTTP 错误日志保留状态码。
 - 观测：每次语义判定落 `agent_execution_events.type='inbound_semantic_screen'`，含各题分数、语义结论、关键词结论、最终结论、采纳来源（`semantic / keyword / keyword_fallback`）与错误类型，不含原文；按 `trace_id` 与 `message_processing_records.batch_id` 关联。
 - 介入来源：语义命中的 `conversation_risk` 意图 `source=semantic_intercept`，底账 `origin` 仍为 `input_guardrail`。
 
@@ -62,7 +62,7 @@
 pnpm run eval:input-semantic-guard --repeats 2 --threshold 0.7 --out report.json
 ```
 
-本地 Runner 入站冒烟覆盖 8 个场景。运行环境只提供 API 凭据时，默认的 `enforce` 和 1.5 秒超时直接生效。五类关键词漏掉的风险均产出 `semantic_intercept` 转人工意图，「我妈的身份证能用来报名吗」正常放行。另以代码选择 `off` 和 `shadow` 对照同一句咨询，两档均采纳关键词结论。7 次真实 Jev 调用的事件均关联到对应回合。
+本地 Runner 入站冒烟覆盖 9 个场景。运行环境只提供 API 凭据时，默认的 `enforce` 和 1.5 秒超时直接生效。五类关键词漏掉的风险均产出 `semantic_intercept` 转人工意图，「我妈的身份证能用来报名吗」正常放行。另以代码选择 `off` 和 `shadow` 对照同一句咨询，两档均采纳关键词结论。第 1,000 字之后才出现投诉的长消息通过完整原文的关键词判定转人工，向 Jev 发送 0 次请求。其余场景共 7 次真实 Jev 调用，事件均关联到对应回合。
 
 工程检查覆盖 ESLint、Prettier、TypeScript、重复代码、地理与词表、质量与业务规则台账、前后端构建和 AppModule 装配。Node 24 下的全量 Jest 使用隔离 Redis，578 个套件通过，10,179 项通过，0 失败，61 项按仓库默认条件跳过。随后用临时 Redis 和断网的 PostgreSQL 15 补跑其中 56 项。按用例去重合计 **10,235 项通过，0 失败，5 项跳过**。剩余 5 项依赖本地真实岗位快照 `scripts/probe-output-jobs.json`。
 

@@ -1,5 +1,7 @@
 import { SemanticRiskScreenService } from '@agent/guardrail/input/semantic-risk-screen.service';
 import { SemanticRiskConfig } from '@agent/guardrail/input/semantic-risk.config';
+import { InputGuardrailService } from '@agent/guardrail/input/input-guard.service';
+import { RiskInterceptService } from '@agent/guardrail/input/risk-intercept.service';
 import {
   SEMANTIC_RISK_QUESTIONS,
   SEMANTIC_SCREEN_QUESTIONS,
@@ -92,6 +94,7 @@ describe('SemanticRiskScreenService', () => {
     const service = create();
     await expect(service.screen({ scanContent: '[引用 经理：好的]  ' })).resolves.toEqual({
       status: 'skipped',
+      skipReason: 'empty_input',
     });
     expect(client.systemOne).not.toHaveBeenCalled();
   });
@@ -105,10 +108,37 @@ describe('SemanticRiskScreenService', () => {
     expect(request.state.candidate_message).toBe('我是[候选人]，电话[手机号]，也可拨 [手机号]。');
   });
 
-  it('truncates very long merged messages before sending', async () => {
-    const service = create();
-    await service.screen({ scanContent: '好'.repeat(5_000) });
-    expect(client.systemOne.mock.calls[0][0].state.candidate_message).toHaveLength(1_000);
+  it('sends a full 1,000-character message after removing the quoted block', async () => {
+    const text = '好'.repeat(1_000);
+    await create().screen({ scanContent: `[引用 经理：${'旧'.repeat(200)}] ${text}` });
+    expect(client.systemOne.mock.calls[0][0].state.candidate_message).toBe(text);
+  });
+
+  it('uses the full keyword decision when a handoff trigger is beyond the outbound limit', async () => {
+    const tracer = { emit: jest.fn() };
+    const guard = new InputGuardrailService(new RiskInterceptService(), create(), tracer as never);
+    const scanContent = '好'.repeat(1_000) + '我要投诉';
+    const result = await guard.evaluate({
+      corpId: 'c',
+      chatId: 's',
+      userId: 'u',
+      pauseTargetId: 's',
+      scanContent,
+    });
+    expect(result).toMatchObject({
+      decision: 'handoff',
+      riskType: 'complaint_risk',
+      sideEffects: [expect.objectContaining({ source: 'regex_intercept' })],
+    });
+    expect(client.systemOne).not.toHaveBeenCalled();
+    expect(tracer.emit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: 'skipped',
+        skipReason: 'input_too_long',
+        decisionSource: 'keyword',
+        finalRiskType: 'complaint_risk',
+      }),
+    );
   });
 
   it('returns no risk when every risk score is below the threshold, ignoring injection', async () => {
