@@ -7,7 +7,11 @@ import { SessionFactsService } from '@memory/short-term/facts.service';
 import { MessageWindowService } from '@memory/short-term/message-window.service';
 import { LongTermService } from '@memory/long-term/long-term.service';
 import type { ActiveBookingEntry } from '@memory/long-term/long-term.types';
-import { type ShortTermMessage, unwrapSessionFacts } from '@memory/short-term/short-term.types';
+import {
+  type JobListQueryRecord,
+  type ShortTermMessage,
+  unwrapSessionFacts,
+} from '@memory/short-term/short-term.types';
 import { isHumanAgentTextMessage } from '@biz/message/utils/message-provenance.util';
 import type { RecommendedJobSummary } from '@resolution/job/types';
 import type { TurnFactsSnapshot, TurnLedger } from '@shared-types/turn.types';
@@ -63,7 +67,14 @@ export class OutputGuardrailService {
    * 会话历史文本。assistantTexts 是全部经理侧文本（供精确重复去重）；岗位事实出处再按来源拆成
    * Agent 自己的回复与真人招聘经理手动消息——后者里的薪资数字不能为 Agent 报的薪资作证。
    */
-  private async readRecentTexts(chatId: string | undefined): Promise<RecentTexts> {
+  private async readRecentTexts({
+    chatId,
+    shortTermEndTimeInclusive,
+    userMessage,
+  }: Pick<
+    OutputGuardInput,
+    'chatId' | 'shortTermEndTimeInclusive' | 'userMessage'
+  >): Promise<RecentTexts> {
     const empty: RecentTexts = {
       assistantTexts: [],
       agentAssistantTexts: [],
@@ -73,7 +84,10 @@ export class OutputGuardrailService {
     };
     if (!chatId) return empty;
     try {
-      const messages = await this.shortTerm.getMessages(chatId);
+      const messages = await this.shortTerm.getMessages(chatId, {
+        endTimeInclusive: shortTermEndTimeInclusive,
+        currentUserMessage: userMessage,
+      });
       const assistantMessages = messages.filter(
         (message) => message.role === 'assistant' && message.content.trim().length > 0,
       );
@@ -88,7 +102,7 @@ export class OutputGuardrailService {
           .filter((message) => message.role === 'user' && message.content.trim().length > 0)
           .map((message) => message.content)
           .slice(-RECENT_USER_TEXTS_LIMIT),
-        messages,
+        messages: [...messages],
       };
     } catch (error: unknown) {
       this.logger.warn(
@@ -173,7 +187,7 @@ export class OutputGuardrailService {
   ): Promise<{
     jobs: RecommendedJobSummary[];
     studentAcceptance?: StudentAcceptanceEvidence;
-    previousJobQuerySignature?: string;
+    previousJobQuery?: JobListQueryRecord | null;
   }> {
     if (!this.sessionFacts || !corpId || !userId || !sessionId) return { jobs: [] };
     try {
@@ -191,7 +205,7 @@ export class OutputGuardrailService {
       const visibleJobs = (jobs: readonly RecommendedJobSummary[]) =>
         selectVisibleSessionJobs(jobs, activeLaborForm, laborFormIntent);
       return {
-        previousJobQuerySignature: state.lastJobListQuery?.signature,
+        previousJobQuery: state.lastJobListQuery,
         jobs: [
           ...(state.presentedJobs ?? []),
           ...(state.lastCandidatePool ?? []),
@@ -278,7 +292,7 @@ export class OutputGuardrailService {
 
     const [recent, runtimeConfig, activeBookings, sessionJobEvidence, additionalCandidateBooking] =
       await Promise.all([
-        this.readRecentTexts(input.chatId),
+        this.readRecentTexts(input),
         this.systemConfig.getAgentReplyConfig(),
         this.readActiveBookings(input.corpId, input.userId),
         this.readSessionJobEvidence(
@@ -313,7 +327,8 @@ export class OutputGuardrailService {
       priorAssistantTexts: recent.agentAssistantTexts,
       humanRecruiterTexts: recent.humanRecruiterTexts,
       sessionJobFactTexts,
-      previousJobQuerySignature: sessionJobEvidence.previousJobQuerySignature,
+      previousJobQuery: sessionJobEvidence.previousJobQuery,
+      lookupBrandName: input.turnLedger?.lookupBrandName,
       sessionJobs,
       turnJobs: this.readTurnJobs(input.turnLedger),
       studentAcceptance: sessionJobEvidence.studentAcceptance,
@@ -442,6 +457,8 @@ export interface OutputGuardInput {
   redLines?: string[];
   userMessage?: string;
   chatId?: string;
+  /** 与生成和修复共享的企微入站批次上界。 */
+  shortTermEndTimeInclusive?: number;
   userId?: string;
   /** 与 userId 一起定位长期记忆（在途工单对账）；缺省时不查。 */
   corpId?: string;

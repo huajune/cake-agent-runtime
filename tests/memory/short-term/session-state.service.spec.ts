@@ -113,6 +113,19 @@ describe('SessionStateService（S1-S6）', () => {
       { confidence: 'medium', source: 'model', evidence: 'spec soft fact' },
     );
 
+  it('事实提取以原始时间裁断旧咨询，兼容只有展示时间的旧消息', async () => {
+    const current = Date.parse('2026-11-20T09:00:00+08:00');
+    await service.extractAndSave('corp-1', 'user-1', 'session-1', [
+      { role: 'user', content: '旧需求只做晚班', timestamp: current - 19 * 86_400_000 },
+      { role: 'assistant', content: '这次有什么要求？\n[消息发送时间：2026-11-20 08:59]' },
+      { role: 'user', content: '新需求只做早班', timestamp: current },
+    ]);
+    const { prompt } = llm.generateStructured.mock.calls[0][0];
+    expect(prompt).toContain('这次有什么要求');
+    expect(prompt).toContain('新需求只做早班');
+    expect(prompt).not.toContain('旧需求只做晚班');
+  });
+
   it('逐字段证据入库：长证据拒绝更新旧班次，短证据保留末尾否定及人物归属', async () => {
     await service.saveFacts('corp-1', 'user-1', 'session-1', softFacts({ schedule: '不做夜班' }));
     const evidence = '本人只接受新业坊；浦东是朋友想去，本人不接受。';

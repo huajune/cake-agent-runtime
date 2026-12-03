@@ -57,6 +57,10 @@ export interface WeworkSessionState extends SessionWorkbenchState {
 
 /** 短期记忆中的单条消息 */
 export interface ShortTermMessage {
+  /** 存储消息的身份；回调兜底或旧窗口可能缺失。 */
+  messageId?: string;
+  /** 原始消息时间，毫秒。旧调用方可只提供消息正文。 */
+  timestamp?: number;
   role: string;
   content: string;
   source?: StorageMessageSource;
@@ -89,6 +93,9 @@ export interface StageState {
 export interface JobListQueryRecord {
   /** 归一化过滤条件的稳定序列化（见 tools/shared/job-list-query-signature.ts）。 */
   signature: string;
+  resultCount?: number | null;
+  /** 与查询坐标匹配的地名。查询签名只记录经纬度。 */
+  areaName?: string | null;
   /** 执行该查询的 turnId（= 触发消息 messageId）；用于排除同轮 Bull 重试误判。 */
   turnId: string | null;
   updatedAtMs?: number | null;
@@ -110,6 +117,8 @@ export interface SessionWorkbenchState {
 
 export const JobListQueryRecordSchema = z.object({
   signature: z.string(),
+  resultCount: z.number().int().nonnegative().nullish(),
+  areaName: z.string().nullish(),
   turnId: z.string().nullable(),
   updatedAtMs: z.number().nullable().optional(),
 });

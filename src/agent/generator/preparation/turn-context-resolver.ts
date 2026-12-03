@@ -65,8 +65,7 @@ import { resolveBrands, resolveBrandMentionKeys } from '@resolution/brand/brand-
 import { adjudicateBrandState, initBrandState } from '@resolution/brand/state-policy';
 import { resolveContactCityHint } from './contact-city-hint';
 import {
-  getSessionSummaryEnd,
-  resolveCurrentSessionDialogue,
+  hasPriorCandidateTurn as hasPriorTurn,
   selectEvidenceDialogueMessages,
 } from '@resolution/signal/corpus';
 import {
@@ -113,10 +112,8 @@ export function resolveTurnContext(input: {
     injectionAssessment,
     nowMs,
   } = input;
-  const { dialogue, hasPriorCandidateTurn } = resolveCurrentSessionDialogue(
-    selectEvidenceDialogueMessages(conversationCorpusBlocks),
-    getSessionSummaryEnd(params.sessionId, sources.memory.longTerm.recentSessionSummary),
-  );
+  const dialogue = selectEvidenceDialogueMessages(conversationCorpusBlocks);
+  const hasPriorCandidateTurn = hasPriorTurn(dialogue);
   const promptMemoryView = adjudicatePromptMemory(sources.memory, hasPriorCandidateTurn);
   const activeLaborForm = resolveActiveLaborForm(sources.memory, normalizedInput.laborFormIntent);
 
@@ -155,9 +152,6 @@ export function resolveTurnContext(input: {
   });
   const memoryView: MemoryPromptView = {
     isOpening: !hasPriorCandidateTurn,
-    recentSessionSummary: hasPriorCandidateTurn
-      ? sources.memory.longTerm.recentSessionSummary
-      : null,
     adjudication: promptMemoryView,
     booking: sources.booking,
     realtimeGroups: sources.realtimeGroups,

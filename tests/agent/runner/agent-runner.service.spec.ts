@@ -1984,11 +1984,17 @@ describe('AgentRunnerService.runInboundTurn', () => {
       })
       .mockResolvedValueOnce(passDecision);
 
+    const cutoff = Date.parse('2026-11-20T09:00:00+08:00');
     const outcome = await service.runInboundTurn({
       sessionRef,
+      context: { shortTermEndTimeInclusive: cutoff },
       input: { text: '你好' },
     });
 
+    expect(outputGuard.check.mock.calls.map(([input]) => input.shortTermEndTimeInclusive)).toEqual([
+      cutoff,
+      cutoff,
+    ]);
     expect(outcome.kind).toBe('reply');
     expect(outcome.reply?.text).toBe('重写后的自然回复');
     expect(generator.invoke).toHaveBeenCalledTimes(1);
@@ -2007,7 +2013,7 @@ describe('AgentRunnerService.runInboundTurn', () => {
       userId: 'u1',
       sessionId: 's1',
       currentUserMessage: '你好',
-      shortTermEndTimeInclusive: undefined,
+      shortTermEndTimeInclusive: cutoff,
     });
     expect(replyRepairAgent.repair.mock.calls[0][0]).toMatchObject({
       originalReply: '原始回复（语气僵硬）',

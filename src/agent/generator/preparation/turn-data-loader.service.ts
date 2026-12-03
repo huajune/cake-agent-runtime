@@ -15,12 +15,12 @@ import { StrategyConfigService } from '@biz/strategy/services/strategy-config.se
 import type { StrategyConfigRecord } from '@biz/strategy/entities/strategy-config.entity';
 import { GeocodingService } from '@infra/geocoding/geocoding.service';
 import { normalizeCityName as normalizeCity } from '@resolution/geo';
-import { parseLocationShareCoordinates } from '@resolution/signal/markers';
+import { parseLocationShareCoordinates, parseTimeContextAt } from '@resolution/signal/markers';
 import { produceTurnHints } from '@resolution/turn-hints/producers/rule-track';
 import { projectTurnHints } from '@resolution/turn-hints/reducer';
 import { buildVisualSheetIndex } from '@resolution/signal/self-report';
 import type { FinalizedVisualFactSheet } from '@resolution/signal/visual';
-import { unwrapSessionFacts } from '@memory/short-term/short-term.types';
+import { type ShortTermMessage, unwrapSessionFacts } from '@memory/short-term/short-term.types';
 import type { GeneratorInvokeParams } from '../generator.types';
 import type {
   BookingPromptSnapshot,
@@ -198,7 +198,7 @@ export class TurnDataLoaderService {
         observe('strategy', () =>
           this.strategyConfig.getActiveConfig(params.strategySource ?? 'released'),
         ),
-        observe('visual_facts', () => this.loadVisualSheetIndex(params.sessionId, warnings)),
+        observe('visual_facts', () => this.loadVisualFactRows(params.sessionId, warnings)),
         observe('geocode', () => this.loadLocationShareAnchor(input.currentUserMessage, warnings)),
         bookingPromise,
         groupsPromise,
@@ -221,7 +221,11 @@ export class TurnDataLoaderService {
           ),
         accountIdentity,
         strategyConfig,
-        visualSheetsByContent: visualSheets,
+        visualSheetsByContent:
+          visualSheets &&
+          buildVisualSheetIndex(
+            selectWindowVisualFacts(visualSheets, memory.shortTerm.messageWindow ?? [], params),
+          ),
         turnBrandContext,
         brandCatalog,
         geoAnchor: geo,
@@ -395,12 +399,12 @@ export class TurnDataLoaderService {
     }
   }
 
-  private async loadVisualSheetIndex(
+  private async loadVisualFactRows(
     sessionId: string,
     warnings: TurnSourceWarning[],
-  ): Promise<ReadonlyMap<string, FinalizedVisualFactSheet> | undefined> {
+  ): Promise<Awaited<ReturnType<ChatSessionService['getVisualFacts']>> | undefined> {
     try {
-      return buildVisualSheetIndex(await this.chatSession.getVisualFacts(sessionId));
+      return await this.chatSession.getVisualFacts(sessionId);
     } catch (error) {
       this.recordWarning(warnings, 'visual_facts', '视觉事实索引装配失败，回落文本兜底', error);
       return undefined;
@@ -507,4 +511,33 @@ export function buildGroupInventoryView(
     .sort((left, right) => right[1].groupCount - left[1].groupCount)
     .map(([industry, stats]) => ({ industry, ...stats }));
   return { city, industries };
+}
+
+function selectWindowVisualFacts(
+  rows: Awaited<ReturnType<ChatSessionService['getVisualFacts']>>,
+  window: readonly ShortTermMessage[],
+  params: Pick<GeneratorInvokeParams, 'imageMessageIds' | 'shortTermEndTimeInclusive'>,
+) {
+  const visibleIds = new Set(params.imageMessageIds);
+  for (const message of window) {
+    if (message.messageId) visibleIds.add(message.messageId);
+  }
+  // 完整的窗口按消息身份匹配。旧窗口缺 ID 才按可见时间范围匹配。
+  const needsTimeFallback = window.some((message) => !message.messageId);
+  const windowStartMs = needsTimeFallback
+    ? Math.min(
+        ...window.map((message) => {
+          if (message.timestamp != null && Number.isFinite(message.timestamp))
+            return message.timestamp;
+          const minute = parseTimeContextAt(message.content);
+          return minute == null ? Infinity : minute - 60_000;
+        }),
+      )
+    : Infinity;
+  return rows.filter((row) => {
+    if (visibleIds.has(row.messageId)) return true;
+    if (!row.timestamp || !Number.isFinite(windowStartMs)) return false;
+    const sentAt = Date.parse(row.timestamp);
+    return sentAt >= windowStartMs && sentAt <= (params.shortTermEndTimeInclusive ?? Infinity);
+  });
 }

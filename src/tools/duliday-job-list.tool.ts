@@ -2,6 +2,7 @@
 import {
   scanJobPages,
   buildScannedQueryError,
+  isEmptyJobQuery,
   JOB_SCAN_BUDGET_MS,
   type JobScanMeta,
 } from '@tools/job-list/scan-jobs.util';
@@ -1662,8 +1663,9 @@ export function buildJobListTool(
           ...(bookedJobLookup ? { onlySignableJobs: false } : {}),
         };
         let scanMeta: JobScanMeta | undefined;
-        const buildQueryError = (args: Parameters<typeof buildToolError>[0]) =>
-          buildScannedQueryError(
+        let recordQuery: ((resultCount: number | null) => void) | undefined;
+        const buildQueryError = (args: Parameters<typeof buildToolError>[0]) => {
+          const result = buildScannedQueryError(
             {
               ...args,
               details: {
@@ -1677,6 +1679,9 @@ export function buildJobListTool(
             },
             scanMeta,
           );
+          recordQuery?.(isEmptyJobQuery(result.errorType) ? 0 : null);
+          return result;
+        };
         try {
           let storeMatchStrategy: 'api_exact' | 'local_fuzzy_match' = 'api_exact';
           let distanceScanPages = 1;
@@ -1739,9 +1744,18 @@ export function buildJobListTool(
           const previousQuery = context.archive.lastJobListQuery ?? null;
           const isRepeatQuery = Boolean(
             previousQuery &&
+              previousQuery.resultCount !== null &&
               previousQuery.signature === querySignature &&
               previousQuery.turnId !== (context.session.turnId ?? null),
           );
+          const anchor = effectiveLocation ? geocodeAnchorForQuery() : undefined;
+          const areaName = anchor?.areaName ?? anchor?.referenceText;
+          recordQuery = (resultCount) =>
+            context.ledger.recordJobListQuery({
+              signature: querySignature,
+              resultCount,
+              ...(areaName ? { areaName } : {}),
+            });
 
           // 首次请求
           const scanDeadline = Date.now() + JOB_SCAN_BUDGET_MS;
@@ -1752,7 +1766,6 @@ export function buildJobListTool(
           };
           let recoveryInterrupted = false;
           let { jobs, total } = await fetchWithinBudget(fetchBaseParams);
-          context.ledger.recordJobListQuery({ signature: querySignature });
           // 本轮已产出查岗结论：invite_to_group 的时机 gate 据此判断"是否突兀拉群"
           //（回合内直写，同 bookingSucceeded 模式）。放在请求返回后而非入口，
           // 是因为"发过请求但抛异常"不构成可告知候选人的查岗结论。
@@ -2825,6 +2838,7 @@ export function buildJobListTool(
             });
           }
 
+          recordQuery(matchedCount);
           return result;
         } catch (err) {
           logger.error('获取岗位列表失败', err);

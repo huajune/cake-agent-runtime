@@ -19,7 +19,7 @@
  */
 
 import { normalizeQuantifiedJobFact } from './job-fact-signals.util';
-import type { TimeRange } from '@resolution/schedule/types';
+import type { FlexibleShiftWindowSummary } from '@resolution/job/types';
 import { clockToMinutes, MINUTES_PER_DAY } from '@resolution/schedule/time';
 
 const CN_DIGITS: Readonly<Record<string, number>> = {
@@ -137,7 +137,7 @@ export function buildJobFactProvenanceIndex(texts: readonly string[]): JobFactPr
 export function isJobFactSupported(
   fact: string,
   index: JobFactProvenanceIndex,
-  flexibleWindows: readonly (TimeRange & { minimumMinutes: number })[] = [],
+  flexibleWindows: readonly FlexibleShiftWindowSummary[] = [],
   example = false,
 ): boolean {
   const normalized = normalizeJobFact(fact);

@@ -996,6 +996,7 @@ export class AgentRunnerService {
       turnLedger: result.turnLedger,
       redLines: ctx.redLines ?? [],
       userMessage: ctx.userMessage,
+      shortTermEndTimeInclusive: ctx.shortTermEndTimeInclusive,
       chatId: ctx.chatId,
       userId: ctx.userId,
       corpId: ctx.sessionRef?.corpId,

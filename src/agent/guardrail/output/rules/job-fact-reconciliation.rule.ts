@@ -7,7 +7,8 @@ import type { RecommendedJobSummary } from '@resolution/job/types';
 import type { RuleContradiction } from '../output-rule.types';
 import { extractQuantifiedJobFacts, isSalaryFact } from './job-fact-signals.util';
 import { buildJobFactProvenanceIndex, isJobFactSupported } from './job-fact-provenance.util';
-import { readFlexibleShiftSummary } from '@tools/job-list/format-shift-time.util';
+import type { TurnJobsSnapshot, TurnLedger } from '@shared-types/turn.types';
+import { extractPositiveQueryTerms } from '@tools/shared/job-list-query-signature';
 
 /**
  * 岗位事实 ↔ 查询动作对账（零工具轮的两种假事实）。
@@ -144,17 +145,19 @@ function sentenceOf(text: string, index: number): string {
   return text.slice(start + 1, index + 1);
 }
 
+function normalizeQueryAnchor(value: string): string {
+  return value.normalize('NFKC').trim().toLowerCase();
+}
+
 export function detectJobQueryClaimWithoutQuery(
   text: string,
   toolCalls: AgentToolCall[] = [],
-  previous?: {
-    querySignature?: string;
-    assistantTexts?: readonly string[];
-    hasSessionJobs?: boolean;
-  },
+  previousJobQuery?: TurnJobsSnapshot['lastQuery'] | null,
+  lookupBrandName?: TurnLedger['lookupBrandName'],
 ): RuleContradiction | null {
   if (!text.trim() || hasJobQueryTool(toolCalls)) return null;
   const pattern = new RegExp(QUERY_DONE_CLAIM_PATTERN.source, 'gu');
+  let positiveTerms: Set<string> | undefined;
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(text)) !== null) {
     const before =
@@ -164,7 +167,7 @@ export function detectJobQueryClaimWithoutQuery(
         .pop() ?? '';
     const renewed = ['重新', '又', '再'].some((word) => match[0].includes(word));
     if (!renewed && HISTORY_REFERENCE_PATTERN.test(before.slice(-8))) continue;
-    if (!renewed && previous && !previous.hasSessionJobs && previous.querySignature) {
+    if (!renewed && previousJobQuery?.resultCount === 0) {
       const negative = ['没查到', '没有查到', '未查到', '没搜到', '没有搜到', '未搜到'].find(
         (word) => match[0].includes(word),
       );
@@ -178,7 +181,16 @@ export function detectJobQueryClaimWithoutQuery(
           .split(negative)[1]
           .replace(/(?:的)?(?:岗位|门店|工作|兼职|职位)$/u, '');
         const anchors = [place, subject].filter(Boolean);
-        if (anchors.length && anchors.every((anchor) => previous.querySignature!.includes(anchor)))
+        positiveTerms ??= new Set(
+          [
+            ...extractPositiveQueryTerms(previousJobQuery.signature, lookupBrandName),
+            previousJobQuery.areaName ?? '',
+          ].map(normalizeQueryAnchor),
+        );
+        if (
+          anchors.length &&
+          anchors.every((anchor) => positiveTerms.has(normalizeQueryAnchor(anchor)))
+        )
           continue;
       }
     }
@@ -262,8 +274,10 @@ export function detectJobFactWithoutProvenance(
   const pool = [...(context.turnJobs ?? []), ...(context.sessionJobs ?? [])];
   const presented = extractPresentedJobs(text, dedupeJobs(pool));
   const flexibleWindows = (presented.length ? presented : pool).flatMap((job) => {
-    const window = readFlexibleShiftSummary(job.shiftSummary);
-    return window ? [window] : [];
+    const window = job.flexibleShiftWindow;
+    return window && window.minimumMinutes > 0 && window.endMinute > window.startMinute
+      ? [window]
+      : [];
   });
   const orphanFacts: string[] = [];
   for (const fact of extractQuantifiedJobFacts(text)) {

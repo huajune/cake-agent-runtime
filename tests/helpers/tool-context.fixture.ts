@@ -112,8 +112,8 @@ function applyLedgerOverrides(ledger: TurnLedger, overrides?: TurnLedgerOverride
     ledger.recordCityAttestation(overrides.geo.cityAttestation);
   }
   if (overrides.jobs?.fetchedJobs) ledger.recordFetchedJobs([...overrides.jobs.fetchedJobs]);
-  if (overrides.jobs?.querySignature !== undefined) {
-    ledger.recordJobListQuery({ signature: overrides.jobs.querySignature });
+  if (overrides.jobs?.lastQuery !== undefined) {
+    ledger.recordJobListQuery(overrides.jobs.lastQuery);
   }
   for (const jobId of overrides.jobs?.invalidatedJobIds ?? []) ledger.markJobInvalidated(jobId);
   if (overrides.jobs && 'bookingSucceeded' in overrides.jobs) {

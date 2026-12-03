@@ -6,7 +6,7 @@ import type { GroupContext } from '@biz/group-task/group-task.types';
 import { normalizeCityName as normalizeCity } from '@resolution/geo';
 import { formatExtractionFactLines } from '@memory/fact-lines.formatter';
 import { MemoryService } from '@memory/memory.service';
-import { getSessionSummaryEnd, resolveCurrentSessionDialogue } from '@resolution/signal/corpus';
+import { hasPriorCandidateTurn } from '@resolution/signal/corpus';
 import { stripTimeContext } from '@resolution/signal/markers';
 import type { InvitedGroupRecord, SessionFacts } from '@memory/short-term/short-term.types';
 import type { RecommendedJobSummary } from '@resolution/job/types';
@@ -89,10 +89,7 @@ export class ReplyRepairContextProvider {
       },
     );
 
-    const { dialogue, hasPriorCandidateTurn } = resolveCurrentSessionDialogue(
-      memory.shortTerm.messageWindow,
-      getSessionSummaryEnd(input.sessionId, memory.longTerm.recentSessionSummary),
-    );
+    const dialogue = memory.shortTerm.messageWindow;
     const session = memory.shortTerm.sessionState;
     const factLines = session?.facts
       ? formatExtractionFactLines(session.facts, {
@@ -117,7 +114,7 @@ export class ReplyRepairContextProvider {
       recentMessages: this.buildRecentMessages(dialogue),
       factLines: factLines.slice(0, MAX_FACT_LINES),
       profileLines: this.formatProfileLines(memory.longTerm.semantic.profile),
-      longTermPreferenceLines: hasPriorCandidateTurn
+      longTermPreferenceLines: hasPriorCandidateTurn(dialogue)
         ? this.formatLongTermPreferenceLines(memory.longTerm.semantic.jobIntent ?? null)
         : [],
       currentStage: memory.shortTerm.stage.currentStage ?? null,

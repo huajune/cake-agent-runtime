@@ -96,10 +96,6 @@ describe('MemorySection', () => {
       memory: {
         ...memory,
         isOpening: false,
-        recentSessionSummary: {
-          endTime: '2026-09-01',
-          summary: '此前问过岗位',
-        } as MemoryPromptView['recentSessionSummary'],
         adjudication: {
           ...memory.adjudication,
           jobIntent: {
@@ -118,8 +114,7 @@ describe('MemorySection', () => {
     expect(followup).toContain('[历史求职意向]');
     expect(followup).toContain('天津');
     expect(followup).toContain('未经候选人在本次对话确认');
-    expect(followup).toContain('只有候选人本次确认后');
-    expect(followup).toContain('此前问过岗位');
+    expect(followup).not.toContain('[最近一次咨询摘要]');
   });
 
   it('联系人名称城市线索：有值时只渲染事实，不带行为教学；无值不渲染', () => {

@@ -1,6 +1,7 @@
 import {
   buildConversationCorpus,
-  resolveCurrentSessionDialogue,
+  hasPriorCandidateTurn,
+  sliceLatestEpisode,
   selectCorpusMessages,
   selectEvidenceDialogueMessages,
 } from '@resolution/signal/corpus';
@@ -20,19 +21,18 @@ describe('conversation corpus（语料域分轨）', () => {
     ]);
   });
 
-  it.each([undefined, 'invalid', '2026-09-01T10:00:00+08:00'])(
-    '旧输入没有时间标记时按对话顺序判断，结束时间 %s',
-    (end) => {
-      const turns = [
-        { role: 'user', content: '想找工作' },
-        { role: 'assistant', content: '哪个城市？' },
-      ];
-      expect(resolveCurrentSessionDialogue(turns, end)).toEqual({
-        dialogue: turns,
-        hasPriorCandidateTurn: true,
-      });
-    },
-  );
+  it('末尾连续 user 尚未得到回应，不构成此前咨询轮次', () => {
+    const u = { role: 'user', content: '想找工作' };
+    expect(hasPriorCandidateTurn([u, u])).toBe(false);
+    expect(hasPriorCandidateTurn([u, { role: 'assistant', content: '在哪？' }, u])).toBe(true);
+  });
+  it.each([
+    [99, [0, null, 99]],
+    [100, [null, 100]],
+    [101, [null, 101]],
+  ] as const)('按相邻有效时间差 %s 切段，缺时间的行保留顺序', (latest, expected) => {
+    expect(sliceLatestEpisode([0, null, latest], 100, (t) => t)).toEqual(expected);
+  });
 
   it('routes tool messages to tool_result', () => {
     const [block] = buildConversationCorpus([{ role: 'tool', content: '{"jobs":[]}' }]);

@@ -424,7 +424,7 @@ export class GeneratorAgent {
         candidatePool: ledger.jobs.fetchedJobs.length > 0 ? [...ledger.jobs.fetchedJobs] : null,
         contactName: ctx.contactName,
         imageBrandResolutions: ledger.visual.brandResolutions.flatMap((entry) => entry.resolutions),
-        jobListQuerySignature: ledger.jobs.querySignature ?? null,
+        lastJobListQuery: ledger.jobs.lastQuery ?? null,
         cityAttestation: ledger.geo.cityAttestation ?? null,
         invalidatedJobIds: [...ledger.jobs.invalidatedJobIds],
         attestedFocusJob: ledger.jobs.attestedFocusJob,

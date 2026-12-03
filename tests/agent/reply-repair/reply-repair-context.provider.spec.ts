@@ -1,16 +1,20 @@
+import { readEpisodeWindow } from '../../helpers/episode-window.fixture';
 import { ReplyRepairContextProvider } from '@agent/reply-repair/reply-repair-context.provider';
 
 describe('ReplyRepairContextProvider', () => {
-  it('回复修复也按摘要结束时间隔离旧偏好和旧消息，下一轮可参考历史', async () => {
+  it('回复修复读取源头咨询段，下一轮可参考历史意向', async () => {
     const messages = [
       { role: 'user', content: '想在天津上班\n[消息发送时间：2026-09-01 09:30]' },
       { role: 'assistant', content: '收到\n[消息发送时间：2026-09-01 10:00]' },
-      { role: 'user', content: '你好\n[消息发送时间：2026-09-02 11:00]' },
+      { role: 'user', content: '你好\n[消息发送时间：2026-09-20 11:00]' },
     ];
     const snapshot = {
-      shortTerm: { messageWindow: messages, sessionState: null, stage: {} },
+      shortTerm: {
+        messageWindow: await readEpisodeWindow(messages),
+        sessionState: null,
+        stage: {},
+      },
       longTerm: {
-        recentSessionSummary: { sessionId: 'session', endTime: '2026-09-01T10:00:00+08:00' },
         semantic: {
           profile: null,
           jobIntent: { city: { value: '天津' } },
@@ -23,15 +27,14 @@ describe('ReplyRepairContextProvider', () => {
       { get: jest.fn() } as never,
     );
     const input = { corpId: 'corp', userId: 'user', sessionId: 'session' };
-    const otherSession = await provider.build({ ...input, sessionId: 'other-session' });
-    expect(otherSession.recentMessages[0]?.content).toBe('想在天津上班');
     const first = await provider.build(input);
     expect(first.longTermPreferenceLines).toEqual([]);
     expect(first.recentMessages).toEqual([{ role: 'user', content: '你好' }]);
     messages.push(
-      { role: 'assistant', content: '你想在哪找？' },
-      { role: 'user', content: '南京' },
+      { role: 'assistant', content: '你想在哪找？\n[消息发送时间：2026-09-20 11:01]' },
+      { role: 'user', content: '南京\n[消息发送时间：2026-09-20 11:02]' },
     );
+    snapshot.shortTerm.messageWindow = await readEpisodeWindow(messages);
     const second = await provider.build(input);
     expect(second.longTermPreferenceLines.join(' ')).toContain('天津');
     expect(second.recentMessages.map((item) => item.content)).toEqual([

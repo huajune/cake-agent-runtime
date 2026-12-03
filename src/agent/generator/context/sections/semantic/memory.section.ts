@@ -12,7 +12,6 @@ import {
   type JobIntentFacts,
   type JobIntentFieldKey,
   type UserProfileFacts,
-  type SummaryEntry,
 } from '@memory/long-term/long-term.types';
 import {
   type EntityExtractionResult,
@@ -77,7 +76,6 @@ export type BookingPromptSnapshot =
 /** MemorySection 消费的类型化视图；所有事实已经在 preparation/resolution 层裁决。 */
 export interface MemoryPromptView {
   isOpening?: boolean;
-  recentSessionSummary?: SummaryEntry | null;
   adjudication: PromptMemoryAdjudication;
   booking: BookingPromptSnapshot;
   realtimeGroups: RealtimeGroupStatus[];
@@ -124,9 +122,6 @@ function buildMemoryCoreBlock(memory: MemoryPromptView): string {
     formatContactCityHint(memory.contactCityHint) +
     formatProfile(adjudication.profile) +
     formatLongTermJobIntent(adjudication.jobIntent) +
-    (memory.recentSessionSummary
-      ? `\n\n[最近一次咨询摘要]\n上一段会话的记录。只有候选人本次确认后，才可据此描述其当前意向或安排。\n[${memory.recentSessionSummary.endTime?.slice(0, 10) ?? '历史'}] ${memory.recentSessionSummary.summary}\n`
-      : '') +
     formatConflictAnnotations(adjudication.conflicts) +
     (adjudication.sessionState
       ? formatSessionFacts(

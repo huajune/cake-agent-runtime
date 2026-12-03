@@ -395,7 +395,13 @@ describe('buildJobListTool', () => {
       const first = await executeTool(firstCtx, { ...defaultInput, cityNameList: ['北京'] });
       expect(first.markdown).not.toContain('重复查询提醒');
       expect(first.queryMeta.repeatQuery).toEqual({ repeated: false });
-      expect(recorded).toHaveLength(1);
+      expect(recorded).toEqual([
+        {
+          resultCount: 1,
+          signature: expect.any(String),
+        },
+      ]);
+      expect(JSON.parse(recorded[0].signature).city).toEqual(['北京']);
 
       // 第二轮：同参 + 上一轮签名注入 → 提醒
       const secondCtx: JobListTestContext = {
@@ -429,6 +435,25 @@ describe('buildJobListTool', () => {
       );
       expect(result.markdown).not.toContain('重复查询提醒');
       expect(result.queryMeta.repeatQuery).toEqual({ repeated: false });
+    });
+
+    it('查岗失败写入未知结果，下一轮同参重试不会被当成重复查询', async () => {
+      const failed = jest.fn();
+      const input = { ...defaultInput, cityNameList: ['北京'] };
+      mockSpongeService.fetchJobs.mockRejectedValueOnce(new Error('请求超时'));
+      await executeTool({ ...mockContext, recordJobListQuery: failed }, input);
+      expect(failed).toHaveBeenCalledWith({ signature: expect.any(String), resultCount: null });
+
+      mockSpongeService.fetchJobs.mockResolvedValue({ jobs: [makeJobData()], total: 1 });
+      const retry = await executeTool(
+        {
+          ...mockContext,
+          turnId: 'turn-2',
+          lastJobListQuery: { ...failed.mock.calls[0][0], turnId: 'turn-1' },
+        },
+        input,
+      );
+      expect(retry.queryMeta.repeatQuery).toEqual({ repeated: false });
     });
 
     it('同 turnId（Bull 同轮重试）不触发提醒', async () => {
@@ -520,6 +545,33 @@ describe('buildJobListTool', () => {
     );
     expect(result.queryMeta.cityGroupAvailable).toBe(expected);
     expect(result.noMatchScript.cityGroupAvailable).toBe(expected);
+  });
+
+  it('查询实际查空时只额外记录匹配坐标的地名', async () => {
+    mockSpongeService.fetchJobs.mockResolvedValue({ jobs: [], total: 0 });
+    const recordJobListQuery = jest.fn();
+    const coords = { longitude: 121.5, latitude: 31.2 };
+    await executeTool(
+      {
+        ...mockContext,
+        recordJobListQuery,
+        geocodeAnchors: [
+          {
+            ...coords,
+            areaName: null,
+            referenceText: '陆家嘴',
+            areaLevelQuery: false,
+            city: '上海',
+          },
+        ],
+      },
+      { ...defaultInput, location: coords },
+    );
+    expect(recordJobListQuery).toHaveBeenCalledWith({
+      resultCount: 0,
+      signature: expect.any(String),
+      areaName: '陆家嘴',
+    });
   });
 
   it('should not auto-apply session brand_ids when brandIdList is omitted (model decides)', async () => {

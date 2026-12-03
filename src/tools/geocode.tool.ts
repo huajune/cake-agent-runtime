@@ -580,6 +580,7 @@ function recordResolvedAnchor(
     latitude: c.latitude,
     areaLevelQuery,
     areaName,
+    referenceText: queryAddress?.trim(),
     city: c.city || null,
     district: c.district ?? null,
     evidence: `geocode 唯一解析：${c.formattedAddress?.trim() || queryAddress?.trim() || c.city?.trim() || ''}`,

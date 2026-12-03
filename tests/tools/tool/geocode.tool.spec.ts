@@ -1669,6 +1669,7 @@ describe('geocode tool', () => {
       expect(ctx.ledger.geo.anchors[0]).toMatchObject({
         areaLevelQuery: false,
         areaName: null,
+        referenceText: '九亭',
       });
     });
 

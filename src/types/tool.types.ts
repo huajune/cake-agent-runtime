@@ -1,3 +1,4 @@
+import type { JobListQueryRecord } from '@memory/short-term/short-term.types';
 import { Tool, ToolSet } from 'ai';
 import { StageGoalConfig, Threshold } from '@biz/strategy/types/strategy.types';
 import type { CandidatePrefillHints } from '@resolution/candidate/types';
@@ -78,7 +79,7 @@ export interface ToolArchiveContext {
   stageGoals?: Record<string, StageGoalConfig>;
   recalledJobIds?: number[];
   isRecalledJobId?: (jobId: number) => boolean;
-  lastJobListQuery?: { signature: string; turnId: string | null } | null;
+  lastJobListQuery?: JobListQueryRecord | null;
   activeBookingJobIds?: number[];
   /** 与 [当前预约信息] 同门可见的工单引用（含来源）；带外工单只在这里可见，不进 active_booking。 */
   bookingWorkOrders?: ToolBookingWorkOrderRef[];

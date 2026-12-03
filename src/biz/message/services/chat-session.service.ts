@@ -304,10 +304,7 @@ export class ChatSessionService {
   }
 
   /** 拉取会话内视觉消息的结构化事实（visual-fact-structuring 消费侧读路径）。 */
-  async getVisualFacts(
-    chatId: string,
-    options?: { sinceTimestamp?: number; limit?: number },
-  ): Promise<Array<{ content: string; visualFacts: Record<string, unknown> }>> {
+  async getVisualFacts(chatId: string, options?: { sinceTimestamp?: number; limit?: number }) {
     return this.chatMessageRepository.getVisualFactsByChat(chatId, options);
   }
 

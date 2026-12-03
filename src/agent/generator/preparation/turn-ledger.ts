@@ -5,6 +5,7 @@ import { appendToolVerifiedScheduleClaim } from '@resolution/turn-hints/producer
 import type { LaborFormIntentDecision } from '@resolution/labor-form';
 import type { RecommendedJobSummary } from '@resolution/job/types';
 import { normalizeBrandNameForComparison } from '@resolution/brand/brand-normalize';
+import { buildBrandCatalogIndex } from '@resolution/brand/catalog-index';
 import { brandMentionKeys, resolveBrandMentionKeys } from '@resolution/brand/brand-matcher';
 import { visualJobNames } from '@resolution/signal/visual';
 import type { BrandItem } from '@sponge/sponge.types';
@@ -22,7 +23,7 @@ const logger = new Logger('TurnLedger');
 export interface CreateTurnLedgerInput {
   /** 已完成来源装配的标准品牌；省略/null 按未知处理，空集合是有效的无提及结果。 */
   mentionedBrands?: Iterable<string> | null;
-  /** 与开轮解析共用目录，只用于真实工具结果的品牌标准化。 */
+  /** 与开轮解析共用的品牌目录。 */
   brandCatalog?: readonly BrandItem[] | null;
   turnHints?: TurnHints | null;
   laborFormIntent?: LaborFormIntentDecision;
@@ -59,12 +60,17 @@ export function createTurnLedger(input: CreateTurnLedgerInput = {}): TurnLedger 
   const collectedFields = Object.freeze({ ...(input.collectedFields ?? {}) });
   const geoSignalCities = new Set(input.geoSignalCities ?? []);
   let cityAttestation: CityAttestation | undefined;
-  let jobListQuerySignature: string | undefined;
+  let lastQuery: TurnLedgerSnapshot['jobs']['lastQuery'];
   let scheduleConstraint: TurnLedgerSnapshot['jobs']['scheduleConstraint'];
   const collectionAnswers: NonNullable<TurnLedgerSnapshot['jobs']['collectionAnswers']>[number][] =
     [];
 
   const ledger: TurnLedger = {
+    lookupBrandName(brandId) {
+      return input.brandCatalog?.length
+        ? buildBrandCatalogIndex(input.brandCatalog).byBrandId.get(brandId)?.name
+        : undefined;
+    },
     get mentionedBrands() {
       return mentionedBrands;
     },
@@ -96,8 +102,8 @@ export function createTurnLedger(input: CreateTurnLedgerInput = {}): TurnLedger 
       get attestedFocusJob() {
         return attestedFocusJob;
       },
-      get querySignature() {
-        return jobListQuerySignature;
+      get lastQuery() {
+        return lastQuery;
       },
       get invalidatedJobIds() {
         return invalidatedJobIds;
@@ -134,6 +140,7 @@ export function createTurnLedger(input: CreateTurnLedgerInput = {}): TurnLedger 
         latitude: input.latitude,
         areaLevelQuery: input.areaLevelQuery,
         areaName: input.areaName,
+        ...(input.referenceText ? { referenceText: input.referenceText } : {}),
         city: input.city,
       });
       const city = input.city?.trim();
@@ -173,7 +180,7 @@ export function createTurnLedger(input: CreateTurnLedgerInput = {}): TurnLedger 
       recordBrandMentions(jobs.flatMap((job) => [job.brandName, job.jobName]));
     },
     recordJobListQuery(query) {
-      jobListQuerySignature = query.signature;
+      lastQuery = { ...query };
     },
     recordScheduleConstraint(constraint) {
       scheduleConstraint = structuredClone(constraint);
@@ -212,7 +219,7 @@ export function createTurnLedger(input: CreateTurnLedgerInput = {}): TurnLedger 
           fetchedJobs: [...fetchedJobs],
           currentFocusJob: ledger.jobs.currentFocusJob ? { ...ledger.jobs.currentFocusJob } : null,
           attestedFocusJob: attestedFocusJob ? { ...attestedFocusJob } : null,
-          querySignature: jobListQuerySignature,
+          lastQuery: lastQuery && { ...lastQuery },
           invalidatedJobIds: [...invalidatedJobIds],
           bookingSucceeded: ledger.jobs.bookingSucceeded,
           ...(ledger.jobs.confirmedBookingJobIds === undefined

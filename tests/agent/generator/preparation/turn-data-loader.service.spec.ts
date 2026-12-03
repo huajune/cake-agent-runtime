@@ -8,6 +8,115 @@ import { sessionFactsOf } from '../../../helpers/session-facts.fixture';
 import { testTurnHint, testTurnHints } from '../../../helpers/turn-hints.fixture';
 
 describe('TurnDataLoaderService', () => {
+  it.each([true, false])('按当前消息窗口过滤海报，兼容分钟时间与本轮消息 ID %s', async (exact) => {
+    const endTime = '2026-11-01T10:00:00+08:00';
+    const visualFacts = {
+      kind: 'job_posting',
+      rawDescription: '海报',
+      fields: [{ key: 'brand', value: '肯德基' }],
+    };
+    const getVisualFacts = jest.fn().mockResolvedValue([
+      { content: '旧海报', visualFacts, timestamp: endTime },
+      { content: '新海报', visualFacts, timestamp: '2026-11-20T10:00:00.231+08:00' },
+      { content: '毫秒边界前', visualFacts, timestamp: '2026-11-20T10:00:00.230+08:00' },
+      { messageId: 'current', content: '本轮缺时间戳', visualFacts },
+      { messageId: 'unknown', content: '无法核实的旧图', visualFacts },
+    ]);
+    const onTurnStart = jest.fn().mockResolvedValue({
+      shortTerm: {
+        stage: {},
+        messageWindow: [
+          {
+            role: 'user',
+            content: '你好\n[消息发送时间：2026-11-20 10:00]',
+            timestamp: exact ? Date.parse('2026-11-20T10:00:00.231+08:00') : undefined,
+          },
+        ],
+      },
+      longTerm: {},
+    });
+    const snapshot = await buildLoader({ getVisualFacts, onTurnStart }).load(
+      {
+        callerKind: CallerKind.WECOM,
+        corpId: 'c',
+        userId: 'u',
+        sessionId: 'session',
+        imageMessageIds: ['current'],
+        messages: [],
+      } as never,
+      baseInput(),
+    );
+    expect([...snapshot.visualSheetsByContent!.keys()]).toEqual(
+      exact ? ['新海报', '本轮缺时间戳'] : ['新海报', '毫秒边界前', '本轮缺时间戳'],
+    );
+  });
+
+  it('only connects screenshots with identities present in the visible window', async () => {
+    const content = '[图片消息] 岗位海报';
+    const row = (messageId: string, brand: string) => ({
+      messageId,
+      content,
+      timestamp: '2026-11-20T10:00:00.000+08:00',
+      visualFacts: {
+        rawDescription: content,
+        kind: 'job_posting',
+        fields: [{ key: 'brand', value: brand }],
+      },
+    });
+    const getVisualFacts = jest
+      .fn()
+      .mockResolvedValue([row('new', '麦当劳'), row('old', '星巴克')]);
+    const onTurnStart = jest.fn().mockResolvedValue({
+      longTerm: {},
+      shortTerm: { stage: {}, messageWindow: [{ messageId: 'new', role: 'user', content }] },
+    });
+    const snapshot = await buildLoader({ getVisualFacts, onTurnStart }).load(
+      {
+        callerKind: CallerKind.WECOM,
+        corpId: 'c',
+        userId: 'u',
+        sessionId: 'chat',
+        messages: [],
+      } as never,
+      baseInput(),
+    );
+    expect(snapshot.visualSheetsByContent?.get(content)?.fields).toEqual([
+      expect.objectContaining({ key: 'brand', value: '麦当劳' }),
+    ]);
+  });
+
+  it('keeps memory and visual IO in flight together on a text-only turn', async () => {
+    let finishVisual: (value: []) => void;
+    const visual = new Promise<[]>((resolve) => {
+      finishVisual = resolve;
+    });
+    let finishMemory: (value: ReturnType<typeof buildMemory>) => void;
+    const memory = new Promise<ReturnType<typeof buildMemory>>((resolve) => {
+      finishMemory = resolve;
+    });
+    const getVisualFacts = jest.fn(() => visual);
+    const onTurnStart = jest.fn(() => memory);
+    const load = buildLoader({ getVisualFacts, onTurnStart }).load(
+      {
+        callerKind: CallerKind.WECOM,
+        corpId: 'c',
+        userId: 'u',
+        sessionId: 'chat',
+        messages: [],
+      } as never,
+      baseInput(),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    try {
+      expect(getVisualFacts).toHaveBeenCalledTimes(1);
+      expect(onTurnStart).toHaveBeenCalledTimes(1);
+    } finally {
+      finishVisual!([]);
+      finishMemory!(buildMemory());
+      await load;
+    }
+  });
+
   it('shares the loaded brand catalog and keeps catalog failures distinct from an empty mention set', async () => {
     const fetchBrandList = jest.fn().mockRejectedValue(new Error('brand catalog down'));
     const service = buildLoader({ fetchBrandList });
@@ -495,7 +604,12 @@ function baseInput() {
 
 /** 最小 loader；只覆盖被测那一两个协作者，其余给无害缺省。 */
 function buildLoader(
-  overrides: { onTurnStart?: jest.Mock; enrich?: jest.Mock; fetchBrandList?: jest.Mock } = {},
+  overrides: {
+    getVisualFacts?: jest.Mock;
+    onTurnStart?: jest.Mock;
+    enrich?: jest.Mock;
+    fetchBrandList?: jest.Mock;
+  } = {},
 ) {
   return new TurnDataLoaderService(
     {
@@ -518,7 +632,7 @@ function buildLoader(
     {
       enrich: overrides.enrich ?? jest.fn().mockImplementation(async (snapshot) => snapshot),
     } as never,
-    { getVisualFacts: jest.fn().mockResolvedValue([]) } as never,
+    { getVisualFacts: overrides.getVisualFacts ?? jest.fn().mockResolvedValue([]) } as never,
     {
       getActiveConfig: jest
         .fn()

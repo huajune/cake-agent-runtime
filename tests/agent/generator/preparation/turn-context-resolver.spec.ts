@@ -1,3 +1,4 @@
+import { readEpisodeWindow } from '../../../helpers/episode-window.fixture';
 import type { TurnSourceSnapshot } from '@agent/generator/preparation/turn-data-loader.service';
 import type { BrandItem } from '@sponge/sponge.types';
 import type { CorpusBlock } from '@shared-types/corpus.types';
@@ -58,6 +59,7 @@ function buildResolverInput(paramsOverride: Record<string, unknown> = {}) {
       warnings: [],
     } as never,
     normalizedMessages: [{ role: 'user' as const, content: '你好' }],
+
     conversationCorpusBlocks: [],
     injectionAssessment: { safe: true, detected: false },
     nowMs: Date.parse('2026-09-02T00:00:00.000Z'),
@@ -103,7 +105,7 @@ describe('resolveTurnContext', () => {
     const brand = resolveTurnContext(input).toolModel.turnInput.currentCandidateBrand;
     expect(typeof brand === 'object' ? brand.brandId : undefined).toBe(expected);
   });
-  it('keeps earlier-session preferences and summary out of an opening, and shows them as history on return', () => {
+  it('exposes archived intent only after a candidate has received a reply in this episode', () => {
     const input = buildResolverInput();
     const memory = (input.sources as TurnSourceSnapshot).memory;
     memory.longTerm.semantic.jobIntent = {
@@ -115,10 +117,6 @@ describe('resolveTurnContext', () => {
         updatedAt: '2026-09-01',
       },
     };
-    memory.longTerm.recentSessionSummary = {
-      summary: '曾在南京问肯德基文员和配送',
-      endTime: '2026-09-01',
-    } as typeof memory.longTerm.recentSessionSummary;
     const opener = resolveTurnContext({
       ...input,
       conversationCorpusBlocks: [
@@ -129,7 +127,6 @@ describe('resolveTurnContext', () => {
     }).promptModel.memory!;
     expect(opener.isOpening).toBe(true);
     expect(opener.adjudication.jobIntent).toBeNull();
-    expect(opener.recentSessionSummary).toBeNull();
     expect(opener.booking).toEqual({ state: 'none' });
     const followup = resolveTurnContext({
       ...input,
@@ -141,9 +138,7 @@ describe('resolveTurnContext', () => {
     }).promptModel.memory!;
     expect(followup.isOpening).toBe(false);
     expect(followup.adjudication.jobIntent?.brands?.value).toEqual(['肯德基']);
-    expect(followup.recentSessionSummary?.summary).toContain('曾在南京');
   });
-
 
   it.each([
     ['得闲饮茶佛山', 82, '其他品牌', false],
@@ -165,7 +160,39 @@ describe('resolveTurnContext', () => {
     },
   );
 
-  it('按上次会话结束时间隔离滚动窗口，直到本次真实发言得到回应', () => {
+  it.each([
+    ['2026-09-01 09:59', undefined],
+    ['2026-09-20 09:00', '上海'],
+  ])('附近查岗只引用当前会话的人工位置 %s', async (stamp, expected) => {
+    const input = buildResolverInput();
+    const current = { role: 'user', content: '附近有什么兼职' };
+    const history = await readEpisodeWindow([
+      {
+        role: 'assistant',
+        content: '上海浦东有门店\n[消息发送时间：' + stamp + ']',
+        source: StorageMessageSource.MOBILE_PUSH,
+        messageType: StorageMessageType.TEXT,
+        isSelf: true,
+      },
+      { ...current, timestamp: Date.parse('2026-09-20T11:00:00+08:00') },
+    ]);
+    (input.sources as TurnSourceSnapshot).memory.shortTerm.messageWindow = history;
+    const normalized = normalizeConversationWithCorpus({
+      callerKind: CallerKind.WECOM,
+      memoryWindow: history,
+      passedMessages: [current],
+      enableVision: false,
+    });
+    const resolved = resolveTurnContext({
+      ...input,
+      normalizedInput: { ...input.normalizedInput, currentUserMessage: current.content },
+      normalizedMessages: normalized.messages,
+      conversationCorpusBlocks: normalized.corpusBlocks,
+    });
+    expect(resolved.toolModel.turnInput.geocodeLocationAnchor?.city).toBe(expected);
+  });
+
+  it('回访得到本段首次回应后才参考归档意向', async () => {
     const input = buildResolverInput({ sessionId: 'session' });
     const memory = (input.sources as TurnSourceSnapshot).memory;
     const archived = {
@@ -176,11 +203,6 @@ describe('resolveTurnContext', () => {
       updatedAt: '2026-09-01',
     };
     memory.longTerm.semantic.jobIntent = { city: archived };
-    memory.longTerm.recentSessionSummary = {
-      sessionId: 'session',
-      endTime: '2026-09-01T10:00:00+08:00',
-      summary: '天津旧岗位',
-    } as typeof memory.longTerm.recentSessionSummary;
     memory.shortTerm.sessionState = {
       facts: sessionFactsOf({ preferences: { city: cityFixture('南京') } }),
     } as typeof memory.shortTerm.sessionState;
@@ -188,22 +210,36 @@ describe('resolveTurnContext', () => {
       message('想在天津上班\n[消息发送时间：2026-09-01 09:58]'),
       message('帮你看看\n[消息发送时间：2026-09-01 10:00]', 'assistant'),
     ];
-    const greeting = message('你好\n[消息发送时间：2026-09-02 09:00]');
-    const view = (messages: CorpusBlock[]) =>
-      resolveTurnContext({ ...input, conversationCorpusBlocks: messages }).promptModel.memory!;
-    const first = view([...oldWindow, greeting, message('麻烦了')]);
-    expect(first.isOpening).toBe(true);
-    expect(first.recentSessionSummary).toBeNull();
-    expect(first.adjudication.jobIntent).toBeNull();
-    expect(first.adjudication.conflicts).toEqual([]);
-    const second = view([
+    const greeting = message('你好\n[消息发送时间：2026-09-20 09:00]');
+    const view = async (messages: CorpusBlock[]) => {
+      const normalized = normalizeConversationWithCorpus({
+        callerKind: CallerKind.WECOM,
+        memoryWindow: await readEpisodeWindow(
+          messages.map((m) => ({ role: m.role, content: String(m.content) })),
+        ),
+        passedMessages: [],
+        enableVision: false,
+      });
+      return resolveTurnContext({
+        ...input,
+        conversationCorpusBlocks: normalized.corpusBlocks,
+      }).promptModel.memory!;
+    };
+    const first = await view([
       ...oldWindow,
       greeting,
-      message('想找哪类工作？', 'assistant'),
-      message('餐饮\n[消息发送时间：2026-09-02 09:02]'),
+      message('麻烦了\n[消息发送时间：2026-09-20 09:01]'),
+    ]);
+    expect(first.isOpening).toBe(true);
+    expect(first.adjudication.jobIntent).toBeNull();
+    expect(first.adjudication.conflicts).toEqual([]);
+    const second = await view([
+      ...oldWindow,
+      greeting,
+      message('想找哪类工作？\n[消息发送时间：2026-09-20 09:01]', 'assistant'),
+      message('餐饮\n[消息发送时间：2026-09-20 09:02]'),
     ]);
     expect(second.isOpening).toBe(false);
-    expect(second.recentSessionSummary?.summary).toBe('天津旧岗位');
     expect(second.adjudication.conflicts).toEqual([
       expect.objectContaining({ archivedValue: '天津', sessionValue: '南京' }),
     ]);
@@ -358,6 +394,7 @@ describe('resolveTurnContext', () => {
         warnings: [],
       } as never,
       normalizedMessages: [{ role: 'user', content: '还有岗位吗' }],
+
       conversationCorpusBlocks: [],
       injectionAssessment: { safe: true, detected: false },
       nowMs: Date.parse('2026-09-02T00:00:00.000Z'),

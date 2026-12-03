@@ -55,8 +55,7 @@ describe('runBookingScheduleAndNameGuards', () => {
         job: makeWindowJob(),
         name: '王丽',
         interviewTime: '2099-12-31 10:00:00',
-        timeSelection: '我确认明天上午',
-        savedTimeSelection: '明天下午',
+        savedTimeSelection: '我确认明天上午',
       }),
     ).toBeNull();
     expect(
@@ -64,7 +63,6 @@ describe('runBookingScheduleAndNameGuards', () => {
         job: makeWindowJob(),
         name: '王丽',
         interviewTime: '2099-12-31 10:00:00',
-        timeSelection: '好的',
         savedTimeSelection: '明天下午',
       })?.errorType,
     ).toBe('booking.invalid_interview_time');
@@ -134,7 +132,7 @@ describe('runBookingScheduleAndNameGuards', () => {
       job: makeWindowJob(),
       name: '兮兮',
       interviewTime: '2099-12-31 ' + time,
-      timeSelection: text,
+      savedTimeSelection: text,
     });
     expect(Boolean(result)).toBe(conflict);
   });

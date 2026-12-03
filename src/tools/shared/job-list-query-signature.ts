@@ -11,6 +11,8 @@
  */
 
 import { canonicalizeScheduleConstraint } from '@resolution/schedule/equivalence';
+import { normalizeBrandNameForComparison } from '@resolution/brand/brand-normalize';
+import { asArray, asRecord } from '@infra/utils/object.util';
 
 interface SignatureLocation {
   longitude?: number | null;
@@ -97,6 +99,45 @@ export function buildJobListQuerySignature(input: JobListQuerySignatureInput): s
     laborForm: input.candidateLaborForm?.trim() || null,
   };
   return JSON.stringify(payload);
+}
+
+/** 按写入端的字段读出可复述的正向条件。数字品牌 ID 只由本轮已加载的目录还原。 */
+export function extractPositiveQueryTerms(
+  signature: string,
+  lookupBrandName?: (brandId: number) => string | undefined,
+): string[] {
+  let query: Record<string, unknown> | null;
+  try {
+    query = asRecord(JSON.parse(signature));
+  } catch {
+    return [];
+  }
+  if (!query) return [];
+
+  const terms = [
+    ...asArray(query.city),
+    ...asArray(query.region),
+    ...asArray(query.project),
+    ...asArray(query.store),
+    query.searchJobName,
+  ];
+  if (query.brandMode == null || query.brandMode === 'enforce') {
+    terms.push(...asArray(query.brandAlias));
+    for (const id of asArray(query.brandId)) {
+      if (typeof id === 'number') terms.push(lookupBrandName?.(id));
+    }
+  }
+  const excluded = new Set(
+    asArray(query.excludeBrand)
+      .filter((name): name is string => typeof name === 'string')
+      .map(normalizeBrandNameForComparison),
+  );
+  return normalizeStrings(
+    terms.filter(
+      (term): term is string =>
+        typeof term === 'string' && !excluded.has(normalizeBrandNameForComparison(term)),
+    ),
+  );
 }
 
 /**

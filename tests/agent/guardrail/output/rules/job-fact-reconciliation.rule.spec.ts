@@ -4,14 +4,19 @@ import {
   formatJobFactProvenanceTexts,
 } from '@agent/guardrail/output/rules/job-fact-reconciliation.rule';
 import type { RecommendedJobSummary } from '@resolution/job/types';
-import { formatJobShiftTime } from '@tools/job-list/format-shift-time.util';
+import { mapJobsToRecommendedSummaries } from '@tools/job-list/job-summary.util';
+import { RecommendedJobSummarySchema } from '@resolution/job/types';
+import { JobListQueryRecordSchema } from '@memory/short-term/short-term.types';
 import { flexibleJob } from '../../../../helpers/job-schedule.fixture';
 
 const jobListCall = { toolName: 'duliday_job_list', args: {}, result: { resultCount: 1 } } as never;
 
 describe('job_query_claim_without_query（零工具轮宣称查过）', () => {
-  it('只允许有结构化零结果查询签名时复述同一范围，有会话岗位或换地点/品牌仍须调用', () => {
-    const zeroResult = { hasSessionJobs: false, querySignature: 'city=上海|region=临港|brand=必胜客' };
+  it('只允许有结构化零结果查询签名时复述同一范围，换地点或品牌仍须调用', () => {
+    const zeroResult = {
+      resultCount: 0,
+      signature: JSON.stringify({ region: ['临港'], brandAlias: ['必胜客'], brandMode: 'enforce' }),
+    };
     const same = '临港附近暂时没查到必胜客的兼职。';
     expect(detectJobQueryClaimWithoutQuery(same, [], zeroResult)).toBeNull();
     for (const text of [
@@ -24,11 +29,30 @@ describe('job_query_claim_without_query（零工具轮宣称查过）', () => {
     }
     expect(
       detectJobQueryClaimWithoutQuery(same, [], {
-        hasSessionJobs: true,
-        querySignature: zeroResult.querySignature,
-        assistantTexts: ['必胜客的门店离临港比较远'],
+        ...zeroResult,
+        resultCount: 2,
       })?.action,
     ).toBe('replan');
+  });
+  it('仅使用正向查询锚点与实际零结果，兼容老查询', () => {
+    const old = JobListQueryRecordSchema.parse({
+      signature: '{"excludeBrand":["肯德基"]}',
+      turnId: null,
+    });
+    const check = (reply: string, signature: string, areaName?: string) =>
+      detectJobQueryClaimWithoutQuery(reply, [], { signature, areaName, resultCount: 0 });
+    expect(check('没查到肯德基岗位', old.signature)?.action).toBe('replan');
+    expect(check('没查到肯德基岗位', 'malformed')?.action).toBe('replan');
+    expect(
+      check('陆家嘴附近没查到岗位', '{"location":{"lng":121.5,"lat":31.2}}', '陆家嘴'),
+    ).toBeNull();
+    expect(check('没查到品牌B门店', '{"brandAlias":["品牌B"]}')).toBeNull();
+    expect(detectJobQueryClaimWithoutQuery('没查到肯德基岗位', [], old)?.action).toBe('replan');
+    const legacy = JobListQueryRecordSchema.parse({
+      signature: '{"brandAlias":["肯德基"]}',
+      turnId: null,
+    });
+    expect(detectJobQueryClaimWithoutQuery('没查到肯德基岗位', [], legacy)?.action).toBe('replan');
   });
   it.each([
     '帮你查了下，附近还有这两家',
@@ -386,10 +410,7 @@ describe('job_fact_without_provenance 出处按事实种类比对（2026-09-10~1
   });
 
   it('使用工具产生的灵活排班窗口核验示例，固定班、窗口外或不足一班不作证', () => {
-    const job = {
-      ...memoryJob(2),
-      shiftSummary: formatJobShiftTime(flexibleJob(2, '09:30', '22:30', '4')),
-    };
+    const [job] = mapJobsToRecommendedSummaries([flexibleJob(2, '09:30', '22:30', '4')]);
     const check = (text: string, source = job) =>
       detectJobFactWithoutProvenance(text, [], [], { sessionJobs: [source] });
     expect(check('可以排09:30-13:30')).toBeNull();
@@ -397,8 +418,40 @@ describe('job_fact_without_provenance 出处按事实种类比对（2026-09-10~1
     expect(check('每班14:00-17:30')?.action).toBe('replan');
     expect(check('例如08:00-12:00')?.action).toBe('replan');
     expect(
-      check('比如14:00-18:00', { ...job, shiftSummary: '固定排班：09:30-22:30' })?.action,
+      check('比如14:00-18:00', {
+        ...job,
+        flexibleShiftWindow: null,
+        shiftSummary: '固定排班：09:30-22:30',
+      })?.action,
     ).toBe('replan');
+  });
+
+  it('门店统筹轮班的窗口可为完整子时段作证，旧摘要不推断窗口', () => {
+    const source = flexibleJob(1, '08:00', '22:00', '4');
+    const [job] = mapJobsToRecommendedSummaries([
+      { ...source, workTime: { ...source.workTime, workTimeRemark: '需服从门店排班' } },
+    ]);
+    expect(job.shiftSummary).toContain('门店统筹轮班');
+    expect(job.flexibleShiftWindow).toEqual({
+      startMinute: 480,
+      endMinute: 1320,
+      minimumMinutes: 240,
+    });
+    const check = (reply: string, sourceJob = job) =>
+      detectJobFactWithoutProvenance(reply, [], formatJobFactProvenanceTexts([sourceJob], reply), {
+        sessionJobs: [sourceJob],
+      });
+    expect(check('可以排10:00-14:00')).toBeNull();
+    expect(check('可以排10:00-12:00')?.action).toBe('replan');
+    expect(check('可以排19:00-23:00')?.action).toBe('replan');
+    expect(check('可以面试10:00-14:00')?.action).toBe('replan');
+    const legacy = {
+      ...memoryJob(2),
+      shiftSummary: '08:00-22:00，门店统筹轮班，每班 4 小时，不能只选单一时段',
+    };
+    expect(RecommendedJobSummarySchema.parse(JSON.parse(JSON.stringify(legacy)))).toEqual(legacy);
+    expect(check('门店排班区间是08:00-22:00', legacy)).toBeNull();
+    expect(check('可以排10:00-14:00', legacy)?.action).toBe('replan');
   });
 
   it('整数公里落在来源距离的取整区间内算有出处，区间外仍判', () => {

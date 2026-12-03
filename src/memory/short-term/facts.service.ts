@@ -1,3 +1,4 @@
+import { sliceLatestEpisode } from '@resolution/signal/corpus';
 import {
   admitPreferenceEvidence,
   formatPreferenceEvidenceIssue,
@@ -721,7 +722,7 @@ export class SessionFactsService {
     corpId: string,
     userId: string,
     sessionId: string,
-    messages: { role: string; content: string }[],
+    messages: { role: string; content: string; timestamp?: number }[],
     turnHints: TurnHints | null = null,
     preparedLaborFormIntent?: LaborFormIntentDecision,
   ): Promise<{ llmDegraded: boolean; brandIntents: BrandResolution[] }> {
@@ -732,7 +733,11 @@ export class SessionFactsService {
     );
     if (dialogueMessages.length === 0) return { llmDegraded: false, brandIntents: [] };
 
-    const scopedMessages = this.trimToCurrentSessionSegment(dialogueMessages);
+    const scopedMessages = sliceLatestEpisode(
+      dialogueMessages,
+      this.config.consolidationGapSeconds * 1000,
+      (message) => message.timestamp ?? parseTimeContextAt(message.content),
+    );
     const rendered = scopedMessages.map(
       (message) => `${message.role === 'user' ? '用户' : '助手'}: ${message.content}`,
     );
@@ -1203,32 +1208,6 @@ export class SessionFactsService {
         degraded: true,
       };
     }
-  }
-
-  /**
-   * 把对话裁剪到"当前会话段"：从最后一条消息往回扫，相邻消息时间差 ≥ consolidationGap
-   * 即视为旧会话边界并截断（与 ConsolidationService 的断层语义一致）。
-   *
-   * 时间戳从消息内容的 `[消息发送时间：…]` 后缀解析（短期记忆注入，见
-   * MessageParser.injectTimeContext）；无法解析的消息保守视为同一会话。
-   */
-  private trimToCurrentSessionSegment<T extends { content: string }>(messages: T[]): T[] {
-    const gapMs = this.config.consolidationGapSeconds * 1000;
-    let laterTs: number | null = null;
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const ts = this.parseMessageSentAt(messages[i].content);
-      if (ts === null) continue;
-      if (laterTs !== null && laterTs - ts >= gapMs) {
-        return messages.slice(i + 1);
-      }
-      laterTs = ts;
-    }
-    return messages;
-  }
-
-  /** 解析 `[消息发送时间：12:11 星期三]` 后缀（北京时间）为毫秒时间戳。 */
-  private parseMessageSentAt(content: string): number | null {
-    return parseTimeContextAt(content);
   }
 
   private serializeStateContent(content: Partial<WeworkSessionState>): Partial<WeworkSessionState> {

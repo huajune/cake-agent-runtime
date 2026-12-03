@@ -79,7 +79,7 @@ const LOCATION_CONTINUATION_PATTERN =
 
 interface ResolveGeocodeLocationAnchorInput {
   currentUserMessage?: string;
-  shortTermMessages: ShortTermMessage[];
+  shortTermMessages: readonly ShortTermMessage[];
   currentFacts?: TurnHints | null;
   sessionFacts?: GeocodeEntityExtractionResult | null;
 }

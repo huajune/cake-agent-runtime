@@ -1,3 +1,4 @@
+import { sliceLatestEpisode } from '@resolution/signal/corpus';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { LlmExecutorService } from '@/llm/llm-executor.service';
 import { ModelRole } from '@/llm/llm.types';
@@ -123,7 +124,13 @@ export class ConsolidationService {
     }
 
     // 首次接管存量 chat 时只沉淀最后一个连续咨询段，避免把多段历史合成一个 episode。
-    const currentEpisode = lastConsolidatedAt ? messages : this.trimToLatestEpisode(messages);
+    const currentEpisode = lastConsolidatedAt
+      ? messages
+      : sliceLatestEpisode(
+          messages,
+          this.config.consolidationGapSeconds * 1000,
+          (message) => message.timestamp,
+        );
     const sessionEndAt = new Date(latestMessageAt).toISOString();
     await this.generateAndSaveSummary(corpId, userId, sessionId, {
       facts: sessionFacts,
@@ -166,18 +173,6 @@ export class ConsolidationService {
     }
 
     return scanned;
-  }
-
-  private trimToLatestEpisode(
-    messages: Array<{ role: 'user' | 'assistant'; content: string; timestamp: number }>,
-  ): Array<{ role: 'user' | 'assistant'; content: string; timestamp: number }> {
-    const gapMs = this.config.consolidationGapSeconds * 1000;
-    for (let index = messages.length - 1; index > 0; index--) {
-      if (messages[index].timestamp - messages[index - 1].timestamp >= gapMs) {
-        return messages.slice(index);
-      }
-    }
-    return messages;
   }
 
   private async generateAndSaveSummary(

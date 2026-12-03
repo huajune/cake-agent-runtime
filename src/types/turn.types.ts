@@ -1,3 +1,4 @@
+import type { JobListQueryRecord } from '@memory/short-term/short-term.types';
 import type { StoredScheduleConstraint } from '@resolution/schedule/types';
 import type { TurnHints } from '@resolution/turn-hints/turn-hint.types';
 import type { BrandResolution } from '@resolution/brand/brand-resolution.types';
@@ -13,6 +14,8 @@ export interface GeocodeResolvedAnchor {
   latitude: number;
   areaLevelQuery: boolean;
   areaName: string | null;
+  /** 已解析到这组坐标的地名，供查岗范围对账。 */
+  referenceText?: string;
   city: string | null;
 }
 
@@ -102,8 +105,7 @@ export interface TurnJobsSnapshot {
    * 因焦点未知只能落 observe。同轮多次 precheck 取最后一次。
    */
   readonly attestedFocusJob: RecommendedJobSummary | null;
-  /** duliday_job_list 查询签名；去掉历史上的单字段对象包装。 */
-  readonly querySignature: string | undefined;
+  readonly lastQuery?: Pick<JobListQueryRecord, 'signature' | 'resultCount' | 'areaName'>;
   readonly invalidatedJobIds: readonly number[];
   /** 已通过本轮原话校验的班次条件，保留撤销值供同轮后续查询沿用。 */
   readonly scheduleConstraint?: StoredScheduleConstraint;
@@ -151,6 +153,8 @@ export interface TurnLedgerSnapshot {
  * 列表没有可写出口；所有变更都经 record* / mark*，轮末以 drain() 快照交档。
  */
 export interface TurnLedger extends TurnLedgerSnapshot {
+  /** 用开轮已加载的海绵品牌目录解释查岗签名中的 ID。 */
+  lookupBrandName(brandId: number): string | undefined;
   /** 只接收本会话新召回的真实业务文本；工具参数、教学及错误回显不得登记。 */
   recordMentionedBrands(texts: readonly string[]): void;
   recordVisualFacts(sheet: FinalizedVisualFactSheet, meta: { messageId: string }): void;
@@ -169,7 +173,7 @@ export interface TurnLedger extends TurnLedgerSnapshot {
   /** @internal 同上。写入按 CityAttestation 注释的证据强度优先级裁决。 */
   recordCityAttestation(attestation: CityAttestation): void;
   recordFetchedJobs(jobs: TurnFetchedJob[]): void;
-  recordJobListQuery(query: { signature: string }): void;
+  recordJobListQuery(query: NonNullable<TurnJobsSnapshot['lastQuery']>): void;
   recordScheduleConstraint(constraint: StoredScheduleConstraint): void;
   /** 原子替换同一岗位的答案，清空/更正/契约刷新不会留下旧引用。 */
   recordCollectionAnswers(jobId: number, answers: readonly VerifiedCollectionAnswer[]): void;

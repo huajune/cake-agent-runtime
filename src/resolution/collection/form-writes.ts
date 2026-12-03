@@ -982,14 +982,14 @@ export function reconcileScheduleDraft(
 
   if (
     previous?.selectedInterviewTime &&
-    selectedInterviewPeriodConflicts(
-      previous.selectedInterviewTime,
-      sourceText,
-      undefined,
-      [],
-      input.hasExplicitClockRequest ? findLiveSlot(previous.selectedInterviewTime) : undefined,
-      effectivePeriod,
-    )
+    selectedInterviewPeriodConflicts({
+      time: previous.selectedInterviewTime,
+      current: sourceText,
+      slot: input.hasExplicitClockRequest
+        ? findLiveSlot(previous.selectedInterviewTime)
+        : undefined,
+      explicitPeriod: effectivePeriod,
+    })
   ) {
     const { selectedInterviewTime: _superseded, ...dateOnly } = previous;
     previous = dateOnly;
@@ -1023,14 +1023,12 @@ export function reconcileScheduleDraft(
   }
 
   if (
-    selectedInterviewPeriodConflicts(
-      selectedInterviewTime,
-      sourceText,
-      undefined,
-      [],
-      input.hasExplicitClockRequest ? findLiveSlot(selectedInterviewTime) : undefined,
-      effectivePeriod,
-    )
+    selectedInterviewPeriodConflicts({
+      time: selectedInterviewTime,
+      current: sourceText,
+      slot: input.hasExplicitClockRequest ? findLiveSlot(selectedInterviewTime) : undefined,
+      explicitPeriod: effectivePeriod,
+    })
   )
     selectedInterviewTime = undefined;
 
@@ -1058,14 +1056,12 @@ function revalidateExistingScheduleDraft(
   const ongoing = resolveOngoingDraftWindow(draft.selectedInterviewTime, liveSlots);
   if (
     ongoing?.interviewTime &&
-    !selectedInterviewPeriodConflicts(
-      ongoing.interviewTime,
-      undefined,
-      draft.sourceText,
-      [],
-      undefined,
-      draft.requestedPeriod,
-    )
+    !selectedInterviewPeriodConflicts({
+      time: ongoing.interviewTime,
+      saved: draft.sourceText,
+      slot: ongoing,
+      explicitPeriod: draft.requestedPeriod,
+    })
   ) {
     return { ...draft, selectedInterviewTime: ongoing.interviewTime };
   }
