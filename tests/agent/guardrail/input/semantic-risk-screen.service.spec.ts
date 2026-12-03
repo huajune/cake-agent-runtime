@@ -94,7 +94,6 @@ describe('SemanticRiskScreenService', () => {
     const service = create();
     await expect(service.screen({ scanContent: '[引用 经理：好的]  ' })).resolves.toEqual({
       status: 'skipped',
-      skipReason: 'empty_input',
     });
     expect(client.systemOne).not.toHaveBeenCalled();
   });
@@ -108,16 +107,15 @@ describe('SemanticRiskScreenService', () => {
     expect(request.state.candidate_message).toBe('我是[候选人]，电话[手机号]，也可拨 [手机号]。');
   });
 
-  it('sends a full 1,000-character message after removing the quoted block', async () => {
-    const text = '好'.repeat(1_000);
-    await create().screen({ scanContent: `[引用 经理：${'旧'.repeat(200)}] ${text}` });
-    expect(client.systemOne.mock.calls[0][0].state.candidate_message).toBe(text);
-  });
-
-  it('uses the full keyword decision when a handoff trigger is beyond the outbound limit', async () => {
+  it('sends both lines of the current turn and acts on the request to speak to a recruiter', async () => {
+    client.systemOne.mockResolvedValue({
+      model: 'jev-1.14.0',
+      nouls: scores({ human_handoff_request: 0.97 }),
+      latencyMs: 280,
+    });
     const tracer = { emit: jest.fn() };
     const guard = new InputGuardrailService(new RiskInterceptService(), create(), tracer as never);
-    const scanContent = '好'.repeat(1_000) + '我要投诉';
+    const scanContent = '岗位介绍看了。\n想直接跟招聘的同事聊聊。';
     const result = await guard.evaluate({
       corpId: 'c',
       chatId: 's',
@@ -127,16 +125,17 @@ describe('SemanticRiskScreenService', () => {
     });
     expect(result).toMatchObject({
       decision: 'handoff',
-      riskType: 'complaint_risk',
-      sideEffects: [expect.objectContaining({ source: 'regex_intercept' })],
+      riskType: 'human_handoff_request',
+      sideEffects: [expect.objectContaining({ source: 'semantic_intercept' })],
     });
-    expect(client.systemOne).not.toHaveBeenCalled();
+    expect(client.systemOne).toHaveBeenCalledTimes(1);
+    expect(client.systemOne.mock.calls[0][0].state.candidate_message).toBe(scanContent);
     expect(tracer.emit).toHaveBeenCalledWith(
       expect.objectContaining({
-        status: 'skipped',
-        skipReason: 'input_too_long',
-        decisionSource: 'keyword',
-        finalRiskType: 'complaint_risk',
+        status: 'ok',
+        decisionSource: 'semantic',
+        keywordRiskType: null,
+        finalRiskType: 'human_handoff_request',
       }),
     );
   });

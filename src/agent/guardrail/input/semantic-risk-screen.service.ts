@@ -17,9 +17,6 @@ import { INPUT_RISK_RULE_ORDER } from './input-rule-catalog';
 import { SEMANTIC_SCREEN_CONTEXT, SEMANTIC_SCREEN_QUESTIONS } from './semantic-risk-questions';
 import { SemanticRiskConfig } from './semantic-risk.config';
 
-/** 超出单次请求上限的消息由完整原文的关键词结果处理。 */
-const MAX_SCREEN_CHARS = 1_000;
-
 export interface SemanticScreenInput {
   scanContent: string;
   contactName?: string;
@@ -37,7 +34,7 @@ export type SemanticScreenOutcome =
       riskScore: number | null;
       inputTokens?: number;
     }
-  | { status: 'skipped'; skipReason: 'empty_input' | 'input_too_long' }
+  | { status: 'skipped' }
   | { status: 'failed'; errorKind: TypesafeErrorKind; latencyMs: number };
 
 /**
@@ -71,8 +68,7 @@ export class SemanticRiskScreenService {
 
   async screen(input: SemanticScreenInput): Promise<SemanticScreenOutcome> {
     const text = this.prepareText(input);
-    if (!text) return { status: 'skipped', skipReason: 'empty_input' };
-    if (text.length > MAX_SCREEN_CHARS) return { status: 'skipped', skipReason: 'input_too_long' };
+    if (!text) return { status: 'skipped' };
     const startedAt = Date.now();
     try {
       const result = await this.client.systemOne(

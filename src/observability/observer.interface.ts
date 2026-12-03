@@ -413,7 +413,6 @@ export type AgentEvent = AgentEventContext &
         semanticRiskType?: string | null;
         keywordRiskType: string | null;
         finalRiskType: string | null;
-        skipReason?: string;
         errorKind?: string;
       }
   );

@@ -108,7 +108,7 @@ export class InputGuardrailService {
     keyword: RiskInterceptEvaluation,
   ): Promise<void> {
     const outcome = await screen.screen(input);
-    if (outcome.status === 'skipped' && outcome.skipReason === 'empty_input') return;
+    if (outcome.status === 'skipped') return;
     this.emitScreen(INPUT_SEMANTIC_GUARD_MODE.SHADOW, outcome, 'keyword', keyword, keyword);
   }
 
@@ -135,7 +135,6 @@ export class InputGuardrailService {
       semanticRiskType: outcome.status === 'ok' ? outcome.riskType : undefined,
       keywordRiskType: riskTypeOf(keyword),
       finalRiskType: riskTypeOf(final),
-      skipReason: outcome.status === 'skipped' ? outcome.skipReason : undefined,
       errorKind: outcome.status === 'failed' ? outcome.errorKind : undefined,
     });
   }

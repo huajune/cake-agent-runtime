@@ -119,7 +119,6 @@ function summarizeEvent(event: ExecutionEvent): string | undefined {
         `关键词=${keyword ?? '无'}`,
         latencyMs !== undefined ? formatDuration(latencyMs) : undefined,
         asString(payload.errorKind),
-        asString(payload.skipReason),
       ]
         .filter(Boolean)
         .join(' · ');
