@@ -1,6 +1,6 @@
 import { asRecord } from '@infra/utils/object.util';
 import type { GeneratorRunResult } from '../generator/generator.types';
-import { formatReply } from '../reply-text/format-reply';
+import { formatReply } from './format-reply';
 
 /** 采用守卫审过的正文时，回合结果、最后一条助手消息与记忆收尾使用同一文本。 */
 export function withReviewedReplyText(

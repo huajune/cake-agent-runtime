@@ -161,7 +161,7 @@ const AUXILIARY_PROMPTS: readonly PromptSurface[] = [
   })),
   {
     id: 'internal-info-feedback',
-    source: 'src/agent/reply-text/model-output-artifacts.ts',
+    source: 'src/agent/runner/model-output-artifacts.ts',
   },
 ];
 

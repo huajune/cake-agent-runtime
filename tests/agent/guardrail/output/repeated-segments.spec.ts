@@ -1,4 +1,4 @@
-import { pruneRepeatedSegments } from '@agent/reply-text/repeated-segments';
+import { pruneRepeatedSegments } from '@agent/guardrail/output/repeated-segments';
 
 describe('pruneRepeatedSegments - 精确分段去重', () => {
   const delivered = '这家门店目前有服务员岗位，工作地点在万象城一楼。';

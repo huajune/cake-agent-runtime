@@ -1,7 +1,7 @@
 /**
  * 入站语义判定评测集（全部为人工构造的合成文本，不含生产候选人数据）。
  *
- * 标签口径按 src/agent/guardrail/input/input-rule-catalog.ts 的业务定义：
+ * 标签口径按 src/agent/guardrail/input/handoff/risks.ts 的业务定义：
  * - abuse：对招募方的明显辱骂/攻击；转述他人脏话不算
  * - complaint_risk：明确投诉、举报、曝光、维权、报警、仲裁、起诉，或直指我方欺骗
  * - interview_result_inquiry：追问面试结果/是否通过/录取/结果何时出；流程咨询不算

@@ -29,7 +29,7 @@ function readSources(root: string): Map<string, string> {
 
 export async function checkBusinessRules(root = process.cwd()) {
   const catalogs = {
-    input: 'src/agent/guardrail/input/input-rule-catalog.ts',
+    input: 'src/agent/guardrail/input/handoff/risks.ts',
     tool: 'src/agent/guardrail/tool/tool-guardrail.catalog.ts',
   };
   const bindings: RuleBinding[] = [

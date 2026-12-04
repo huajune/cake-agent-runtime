@@ -125,7 +125,7 @@ agent/guardrail/output/
   output-rule-catalog.ts            # 由运行中的场景派生
   topics/                           # 七个主题，每个守卫各有一个 .jev.ts 或 .local.ts
   jev/                              # 证据脱敏、请求、响应验证与评分
-agent/reply-text/                   # 精确去重、协议解析和投递格式清理
+  repeated-segments.ts              # 审查前精确去重
 agent/reply-repair/
   reply-repair.agent.ts             # 无工具修复模型
   reply-repair-context.provider.ts  # 修复上下文读取与投影
@@ -133,6 +133,8 @@ agent/reply-repair/
   repair-evidence.types.ts          # RepairEvidencePacket 与证据类型
   repair-regression.util.ts         # 首版与修复版的确定性回归比较
 agent/runner/
+  format-reply.ts                   # 清理投递格式
+  model-output-artifacts.ts         # 提取结构化回复正文
   agent-runner.service.ts           # 修复预算、路径资格、恢复判据与理由码
 ```
 
@@ -151,7 +153,7 @@ Catalog 仅管理可独立识别与治理的规则。保留 Input、Tool、Outpu
 - Tool：从现有工具门禁清单聚合，执行仍在 tools / resolution；目录不声称枚举了工具内全部参数校验。
 
 修复回归直接看 `reply-repair/repair-regression.util.ts`，恢复分支直接看
-`runner/agent-runner.service.ts`，清洗直接看 `reply-text/format-reply.ts`，
+`runner/agent-runner.service.ts`，清洗直接看 `runner/format-reply.ts`，
 并结合各自行为测试理解。回归结果、恢复理由码和判据、清洗步骤均在所属实现中维护，不另设登记目录。
 
 Input 行为探针和 Output 源码/调度审计验证执行与定义的一致性；根目录测试验证三层聚合、
@@ -179,7 +181,7 @@ Input 行为探针和 Output 源码/调度审计验证执行与定义的一致�
 
 - [Output 审查门面](../../src/agent/guardrail/output/output-guardrail.service.ts)
 - [出站规则编排](../../src/agent/guardrail/output/output-guardrail.service.ts) / [规则目录](../../src/agent/guardrail/output/output-rule-catalog.ts)
-- [最终清洗](../../src/agent/reply-text/format-reply.ts)
+- [最终清洗](../../src/agent/runner/format-reply.ts)
 - [修复证据构建](../../src/agent/reply-repair/repair-evidence.builder.ts) / [证据契约](../../src/agent/reply-repair/repair-evidence.types.ts)
 - [修复模型](../../src/agent/reply-repair/reply-repair.agent.ts) / [修复上下文](../../src/agent/reply-repair/reply-repair-context.provider.ts) / [回归闸](../../src/agent/reply-repair/repair-regression.util.ts)
 - [Runner](../../src/agent/runner/agent-runner.service.ts) / [Outcome 分类](../../src/agent/runner/turn-outcome.ts)

@@ -4,11 +4,11 @@ import {
   type InputSemanticGuardMode,
 } from '@shared-types/guardrail.contract';
 import { AgentTracerService } from '@observability/agent-tracer.service';
-import { INPUT_RISK_RULES } from './input-rule-catalog';
+import { INPUT_RISK_RULES } from './handoff/risks';
 import {
   SemanticRiskScreenService,
   type SemanticScreenOutcome,
-} from './semantic-risk-screen.service';
+} from './handoff/jev-screen.service';
 import type {
   InputGuardrailDecision,
   InputGuardrailRequest,
@@ -38,7 +38,7 @@ export class InputGuardrailService {
     this.emitScreen(mode, outcome);
     if (outcome.status !== 'ok' || !outcome.riskType) return { decision: 'pass' };
 
-    const rule = INPUT_RISK_RULES[outcome.riskType];
+    const rule = INPUT_RISK_RULES[outcome.riskType].catalog;
     const reason = `语义判定命中：${rule.riskLabel} ${outcome.riskScore?.toFixed(2)}（${outcome.model}）`;
     return {
       decision: 'handoff',

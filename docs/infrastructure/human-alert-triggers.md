@@ -29,7 +29,7 @@
 
 ### 1. Input 守卫前置拦截
 
-- **语义判定**由入站守卫在生成前执行。[运行配置](../../src/agent/guardrail/input/semantic-risk.config.ts) · [判定服务](../../src/agent/guardrail/input/semantic-risk-screen.service.ts) · [入站编排](../../src/agent/guardrail/input/input-guard.service.ts)
+- **语义判定**由入站守卫在生成前执行。[运行配置](../../src/agent/guardrail/input/handoff/config.ts) · [判定服务](../../src/agent/guardrail/input/handoff/jev-screen.service.ts) · [入站编排](../../src/agent/guardrail/input/input-guard.service.ts)
 - **来源**：`guardrail.source=input_guardrail`；风险意图 `source=semantic_intercept`，底账 `origin=input_guardrail`。历史关键词拦截的来源为 `regex_intercept`
 - **转人工条件**为 Jev 对辱骂、投诉或举报、面试结果追问、明确转人工请求、残障披露任一项打分 ≥ 0.7。代码默认 `enforce`。未命中、缺少凭据、超时或调用异常时进入 Agent loop，按下述两种工具的适用场景处理。
 - **暂停时长**：所有人工介入统一进入「临时禁止托管」，次日零点（Asia/Shanghai）自动恢复，包括面试结果追问、入职流程对接、门店自招/已面试通过和在职事务（2026-10-10 用户调整）。面试后业务仍交给真人；手动永久禁止和候选人黑名单命中仍为永久暂停。

@@ -8,7 +8,7 @@ import {
   isSkipIntentEnvelope,
   isEmptyReplySlotEnvelope,
   tryUnwrapEnvelopeReply,
-} from '@agent/reply-text/model-output-artifacts';
+} from '@agent/runner/model-output-artifacts';
 
 describe('stripReasoningMarkup', () => {
   it.each(['think', 'antThinking', 'analysis', 'reasoning'])(

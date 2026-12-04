@@ -1,4 +1,4 @@
-import { PromptInjectionDetector } from '@agent/guardrail/input/prompt-injection-detector';
+import { PromptInjectionDetector } from '@agent/guardrail/input/prompt-injection/detector';
 
 describe('PromptInjectionDetector', () => {
   const detector = new PromptInjectionDetector();

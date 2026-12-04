@@ -1,4 +1,4 @@
-import { formatReply, stripTimeMarkers } from '@agent/reply-text/format-reply';
+import { formatReply, stripTimeMarkers } from '@agent/runner/format-reply';
 
 describe('formatReply', () => {
   describe('stripTimeMarkers - 守卫审查前的最小剥离', () => {

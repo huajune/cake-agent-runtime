@@ -1,16 +1,15 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as ts from 'typescript';
+import { INPUT_GUARDRAIL_CATALOG } from '@agent/guardrail/input/input-rule-catalog';
+import { INPUT_RISK_RULE_ORDER, INPUT_RISK_RULES } from '@agent/guardrail/input/handoff/risks';
+import { PROMPT_INJECTION_RULES } from '@agent/guardrail/input/prompt-injection/rules';
+import { PromptInjectionDetector } from '@agent/guardrail/input/prompt-injection/detector';
 import {
-  INPUT_GUARDRAIL_CATALOG,
-  INPUT_RISK_RULE_ORDER,
-  INPUT_RISK_RULES,
-  PROMPT_INJECTION_RULES,
-} from '@agent/guardrail/input/input-rule-catalog';
-import { PromptInjectionDetector } from '@agent/guardrail/input/prompt-injection-detector';
-import { SemanticRiskScreenService } from '@agent/guardrail/input/semantic-risk-screen.service';
-import { SemanticRiskConfig } from '@agent/guardrail/input/semantic-risk.config';
-import { SEMANTIC_SCREEN_QUESTIONS } from '@agent/guardrail/input/semantic-risk-questions';
+  SemanticRiskScreenService,
+  SEMANTIC_SCREEN_QUESTIONS,
+} from '@agent/guardrail/input/handoff/jev-screen.service';
+import { SemanticRiskConfig } from '@agent/guardrail/input/handoff/config';
 import { InputGuardrailService } from '@agent/guardrail/input/input-guard.service';
 import { INPUT_RISK_TYPES, type InputRiskType } from '@shared-types/guardrail.contract';
 
@@ -137,6 +136,7 @@ describe('input rule catalog execution coverage', () => {
     expect(observedRiskIds).toEqual(INPUT_RISK_TYPES);
     const observedIds = [...observedInjectionIds, ...observedRiskIds];
     expect(INPUT_GUARDRAIL_CATALOG.map((rule) => rule.id)).toEqual(observedIds);
+    for (const rule of INPUT_GUARDRAIL_CATALOG) expect(rule).not.toHaveProperty('question');
     expect(new Set(observedIds).size).toBe(observedIds.length);
     expect(INPUT_RISK_RULE_ORDER.map((rule) => rule.riskType)).toEqual(observedRiskIds);
   });
@@ -197,7 +197,7 @@ describe('input rule catalog execution coverage', () => {
         }),
         1500,
       );
-      expect(INPUT_RISK_RULES[probe.riskType]).toMatchObject({
+      expect(INPUT_RISK_RULES[probe.riskType].catalog).toMatchObject({
         id: probe.riskType,
         action: 'handoff',
       });
@@ -227,7 +227,7 @@ describe('input rule catalog execution coverage', () => {
   });
 
   it('has no private injection patterns or risk categories outside the executable catalog references', () => {
-    const detectorSource = parseSource('prompt-injection-detector.ts');
+    const detectorSource = parseSource('prompt-injection/detector.ts');
     const detectorClass = descendants(detectorSource).find(ts.isClassDeclaration)!;
     expect(descendants(detectorClass).filter(ts.isRegularExpressionLiteral)).toHaveLength(0);
     const detectorLoops = descendants(detectorClass).filter(ts.isForOfStatement);
@@ -235,7 +235,7 @@ describe('input rule catalog execution coverage', () => {
       'PROMPT_INJECTION_RULES',
     );
 
-    const riskSource = parseSource('semantic-risk-screen.service.ts');
+    const riskSource = parseSource('handoff/jev-screen.service.ts');
     const riskNodes = descendants(riskSource);
     const inlineRiskTypes = riskNodes
       .filter(ts.isStringLiteral)

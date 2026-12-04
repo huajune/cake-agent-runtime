@@ -1,9 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { redactCandidatePhones } from '@resolution/candidate/phone';
 
-import { PROMPT_INJECTION_RULES, type PromptInjectionCategory } from './input-rule-catalog';
+import { PROMPT_INJECTION_RULES, type PromptInjectionCategory } from './rules';
 
-export type { PromptInjectionCategory } from './input-rule-catalog';
+export type { PromptInjectionCategory } from './rules';
 
 export interface PromptInjectionAssessment {
   safe: boolean;

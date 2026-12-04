@@ -20,9 +20,9 @@
 
 ### 入站风险如何判定
 
-- **输入**取本轮候选人自己写的内容。剥离引用、遮盖联系人昵称和手机号后，将本轮有效文本完整发给 Jev，一次请求同答六道题。[判据定义](../../src/agent/guardrail/input/semantic-risk-questions.ts)
-- **转人工**覆盖辱骂、投诉、面试结果追问、主动要求人工、残障披露。五项中取达到阈值的最高分，同分按风险目录顺序。五项都低于阈值就放行。第六题记录提示注入分数，仅用于观测。[判定实现](../../src/agent/guardrail/input/semantic-risk-screen.service.ts)
-- **运行参数**在代码中直接设为 `enforce`、`jev-1.14.0`、阈值 `0.7`、超时 `1500 ms`。凭据来自 `TYPESAFE_API_KEY`。缺少凭据、请求超时、限流或返回无效时，本轮进入 Agent loop。[运行配置](../../src/agent/guardrail/input/semantic-risk.config.ts)
+- **输入**取本轮候选人自己写的内容。剥离引用、遮盖联系人昵称和手机号后，将本轮有效文本完整发给 Jev，一次请求同答六道题。[转人工判据](../../src/agent/guardrail/input/handoff/risks.ts) · [注入观测题](../../src/agent/guardrail/input/prompt-injection/rules.ts)
+- **转人工**覆盖辱骂、投诉、面试结果追问、主动要求人工、残障披露。五项中取达到阈值的最高分，同分按风险目录顺序。五项都低于阈值就放行。第六题记录提示注入分数，仅用于观测。[判定实现](../../src/agent/guardrail/input/handoff/jev-screen.service.ts)
+- **运行参数**在代码中直接设为 `enforce`、`jev-1.14.0`、阈值 `0.7`、超时 `1500 ms`。凭据来自 `TYPESAFE_API_KEY`。缺少凭据、请求超时、限流或返回无效时，本轮进入 Agent loop。[运行配置](../../src/agent/guardrail/input/handoff/config.ts)
 - **处置与观测**由入站守卫产生 `semantic_intercept` 介入意图，再由统一出口提交暂停与通知。消息处理详情记录 Jev 分数、故障类型及本轮去向。[入站编排](../../src/agent/guardrail/input/input-guard.service.ts) · [人工介入流程](../infrastructure/human-alert-triggers.md)
 
 五类旧关键词和正则已从入站预检删除。Jev 命中时本轮静默转人工。未命中或判定不可用时，主 Agent 根据对话上下文使用下表中的工具，正常咨询继续回复。
@@ -92,4 +92,4 @@
 
 代码固定 `jev-1.14.0`、阈值 0.7、每次请求预算 1500 毫秒。正文先做脱敏，成功预检表单逐行一致的字段在本地排除。按回复规范、候选人诚信、招聘沟通边界、岗位匹配、面试安排、报名与取消、薪资福利七个主题并行判定。复合规则分别给每个子问题评分，任一项达到阈值就按原规则处置一次。敏感三项只接收待发正文，其他组按问题取工具回执或有角色的会话证据。执行档问题无有效评分时走 `output_semantic_unavailable`；只涉及观察档的请求失败会记录日志。修复或重生成的草稿再次审查。[判定服务](../../src/agent/guardrail/output/jev/evaluator.service.ts) · [主题与证据入口](../../src/agent/guardrail/output/topics/index.ts) · [Runner](../../src/agent/runner/agent-runner.service.ts)
 
-出站清洗保留已经通过审查的排班问句等正文。仅命中内部泄漏时，整段模型独白转人工，独白与候选人正文混写时走无工具修复。推理标签、代码围栏及 JSON 回复字段有明确边界，可以机械剥离或拆封，再对提取的正文做二审。发送前统一规整时间标记、图片占位符和 Markdown 格式。[结构处理](../../src/agent/reply-text/model-output-artifacts.ts) · [发送前清洗](../../src/agent/reply-text/format-reply.ts)
+出站清洗保留已经通过审查的排班问句等正文。仅命中内部泄漏时，整段模型独白转人工，独白与候选人正文混写时走无工具修复。推理标签、代码围栏及 JSON 回复字段有明确边界，可以机械剥离或拆封，再对提取的正文做二审。发送前统一规整时间标记、图片占位符和 Markdown 格式。[结构处理](../../src/agent/runner/model-output-artifacts.ts) · [发送前清洗](../../src/agent/runner/format-reply.ts)

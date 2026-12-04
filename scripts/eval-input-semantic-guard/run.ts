@@ -9,8 +9,8 @@
  */
 import { writeFileSync } from 'node:fs';
 import { ConfigService } from '@nestjs/config';
-import { SemanticRiskScreenService } from '../../src/agent/guardrail/input/semantic-risk-screen.service';
-import { SemanticRiskConfig } from '../../src/agent/guardrail/input/semantic-risk.config';
+import { SemanticRiskScreenService } from '../../src/agent/guardrail/input/handoff/jev-screen.service';
+import { SemanticRiskConfig } from '../../src/agent/guardrail/input/handoff/config';
 import { TypesafeClientService } from '../../src/infra/typesafe/typesafe-client.service';
 import { toErrorStack } from '../../src/infra/utils/error.util';
 import { INPUT_RISK_TYPES } from '../../src/types/guardrail.contract';

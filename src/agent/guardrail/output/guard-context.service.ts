@@ -20,7 +20,7 @@ import { projectTurnHints } from '@resolution/turn-hints/reducer';
 import { BookingSnapshotService } from '@tools/booking/booking-snapshot.service';
 import { CollectionFormService } from '@tools/collection/collection-form.service';
 import { asRecord } from '@infra/utils/object.util';
-import { pruneRepeatedSegments } from '@agent/reply-text/repeated-segments';
+import { pruneRepeatedSegments } from './repeated-segments';
 import {
   buildStudentAcceptanceEvidence,
   type StudentAcceptanceEvidence,

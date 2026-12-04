@@ -6,7 +6,7 @@ import {
   isShortCircuitedToolCall,
 } from '../generator/tool-call-analysis';
 import type { OutputGuardDecision } from '../guardrail/output/types';
-import { formatReply } from '../reply-text/format-reply';
+import { formatReply } from './format-reply';
 import { STALE_INPUT_REASON_CODE } from '@tools/shared/tool-error-types';
 import { resolveEffectiveFocusJob } from '@tools/shared/turn-job-context';
 import { buildHandoffIdempotencyKey } from './handoff-idempotency';

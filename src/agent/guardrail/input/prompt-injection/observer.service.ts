@@ -6,7 +6,7 @@ import {
   PROMPT_ALERT_STATUS,
   type PromptInjectionAlertStatus,
 } from '@shared-types/guardrail.contract';
-import type { PromptInjectionAssessment } from './prompt-injection-detector';
+import type { PromptInjectionAssessment } from './detector';
 
 export type { PromptInjectionAlertStatus } from '@shared-types/guardrail.contract';
 

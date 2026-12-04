@@ -46,8 +46,8 @@ import {
   stripReasoningMarkup,
   stripMarkdownCodeFences,
   tryUnwrapEnvelopeReply,
-} from '../reply-text/model-output-artifacts';
-import { stripTimeMarkers } from '../reply-text/format-reply';
+} from './model-output-artifacts';
+import { stripTimeMarkers } from './format-reply';
 import { detectRepairRegression } from '../reply-repair/repair-regression.util';
 import { OutputGuardrailService } from '../guardrail/output/output-guardrail.service';
 import { OUTPUT_SEMANTIC_UNAVAILABLE, type OutputGuardDecision } from '../guardrail/output/types';

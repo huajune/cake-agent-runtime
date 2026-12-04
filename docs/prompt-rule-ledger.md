@@ -1018,9 +1018,9 @@ b1ccff8f3 / 2d29d2a76 / cdd065947）；同批删除「真人手打过就停」�
 
 ## 九、入站风险语义判定问题（TypeSafe Jev，独立判定器）
 
-载体：`src/agent/guardrail/input/semantic-risk-questions.ts`（问题与 true/false 判据唯一居所），由
-`semantic-risk-screen.service.ts` 在生成前发送。运行参数在 `semantic-risk.config.ts`，默认 `enforce`。不经主 generator，
-本节问题**不得**写进手册、final-check 或工具 description。业务口径归 HO-04 与 `input-rule-catalog.ts`。2026-12-04 删除五类旧关键词与正则。
+五类转人工问题与判据在 `src/agent/guardrail/input/handoff/risks.ts`，第六道注入观测题在 `src/agent/guardrail/input/prompt-injection/rules.ts`。六题由
+`handoff/jev-screen.service.ts` 在生成前发送。运行参数在 `handoff/config.ts`，默认 `enforce`。不经主 generator，
+本节问题**不得**写进手册、final-check 或工具 description。业务口径归 HO-04 与 `handoff/risks.ts`。2026-12-04 删除五类旧关键词与正则。
 未命中或判定失败时进入 Agent loop。辱骂、投诉由 `raise_risk_alert` 接续，面试结果追问、主动要真人和残障披露由 `request_handoff` 接续。判据只写口径与反例类别，不放评测样本原句；改动须重跑
 `pnpm run eval:input-semantic-guard` 并重新标定阈值。建立于 2026-12-03（用户裁定，见
 `docs/technical/jev-input-guard-eval-2026-12-03.md`）。

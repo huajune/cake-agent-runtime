@@ -64,9 +64,9 @@
 - 落点：`src/tools/request-handoff.tool.ts#buildRequestHandoffTool`
 - 验证：`tests/tools/request-handoff.tool.spec.ts`
 
-- 落点：`src/agent/guardrail/input/input-rule-catalog.ts#defineInputRiskRule`
+- 落点：`src/agent/guardrail/input/handoff/risks.ts#defineInputRiskRule`
 - 验证：`tests/agent/guardrail/input/input-rule-catalog.spec.ts`
-- 落点：`src/agent/guardrail/input/semantic-risk-questions.ts#SEMANTIC_RISK_QUESTIONS`（五类入站风险由 Jev 判定，默认 enforce，未命中、缺少凭据或调用失败时进入 Agent loop）
+- 落点：`src/agent/guardrail/input/handoff/risks.ts#SEMANTIC_RISK_QUESTIONS`（五类入站风险由 Jev 判定，默认 enforce，未命中、缺少凭据或调用失败时进入 Agent loop）
 - 验证：`tests/agent/guardrail/input/input-guard.service.spec.ts`、`scripts/eval-input-semantic-guard`
 - 落点：`src/tools/raise-risk-alert.tool.ts#buildRaiseRiskAlertTool`（辱骂、投诉由 Agent 按当前对话判断并告警）
 - 验证：`tests/agent/runner/agent-runner.service.spec.ts`

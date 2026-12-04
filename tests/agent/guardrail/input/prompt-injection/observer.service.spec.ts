@@ -1,4 +1,4 @@
-import { PromptSecurityObserverService } from '@agent/guardrail/input/prompt-security-observer.service';
+import { PromptSecurityObserverService } from '@agent/guardrail/input/prompt-injection/observer.service';
 
 describe('PromptSecurityObserverService', () => {
   it('does nothing for a safe assessment', async () => {

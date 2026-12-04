@@ -1,10 +1,10 @@
-import { SemanticRiskScreenService } from '@agent/guardrail/input/semantic-risk-screen.service';
-import { SemanticRiskConfig } from '@agent/guardrail/input/semantic-risk.config';
-import { InputGuardrailService } from '@agent/guardrail/input/input-guard.service';
 import {
-  SEMANTIC_RISK_QUESTIONS,
+  SemanticRiskScreenService,
   SEMANTIC_SCREEN_QUESTIONS,
-} from '@agent/guardrail/input/semantic-risk-questions';
+} from '@agent/guardrail/input/handoff/jev-screen.service';
+import { SemanticRiskConfig } from '@agent/guardrail/input/handoff/config';
+import { InputGuardrailService } from '@agent/guardrail/input/input-guard.service';
+import { SEMANTIC_RISK_QUESTIONS } from '@agent/guardrail/input/handoff/risks';
 import { INPUT_RISK_TYPES } from '@shared-types/guardrail.contract';
 import { TYPESAFE_ERROR_KIND, TypesafeRequestError } from '@infra/typesafe/typesafe.types';
 

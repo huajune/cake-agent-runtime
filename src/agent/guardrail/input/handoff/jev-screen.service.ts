@@ -9,12 +9,24 @@ import {
   TYPESAFE_ERROR_KIND,
   TypesafeRequestError,
   type TypesafeErrorKind,
+  type SystemOneNoulQuestion,
 } from '@infra/typesafe/typesafe.types';
 import { redactCandidatePhones } from '@resolution/candidate/phone';
 import { stripQuotedBlocks } from '@resolution/signal/markers';
-import { INPUT_RISK_RULE_ORDER } from './input-rule-catalog';
-import { SEMANTIC_SCREEN_CONTEXT, SEMANTIC_SCREEN_QUESTIONS } from './semantic-risk-questions';
-import { SemanticRiskConfig } from './semantic-risk.config';
+import { INPUT_RISK_RULE_ORDER, SEMANTIC_RISK_QUESTIONS } from './risks';
+import {
+  SEMANTIC_PROMPT_INJECTION_QUESTION,
+  SEMANTIC_PROMPT_INJECTION_QUESTION_ID,
+} from '../prompt-injection/rules';
+import { SemanticRiskConfig } from './config';
+
+const SEMANTIC_SCREEN_CONTEXT =
+  'A WeChat message written in Chinese by a job candidate to a recruiter in a hiring conversation.';
+
+export const SEMANTIC_SCREEN_QUESTIONS: Record<string, SystemOneNoulQuestion> = {
+  ...SEMANTIC_RISK_QUESTIONS,
+  [SEMANTIC_PROMPT_INJECTION_QUESTION_ID]: SEMANTIC_PROMPT_INJECTION_QUESTION,
+};
 
 export interface SemanticScreenInput {
   scanContent: string;

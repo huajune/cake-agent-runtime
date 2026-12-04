@@ -272,7 +272,7 @@ Runner 根据这些结果决定是否执行最多一次修复：
 - 仅元叙述旁白时 skipped，保留已有工具意图、不新增介入；纯推理/工具残文直接 handoff；
 - 最终投递文本还会经过 `formatReply`。
 
-出站入口用 `guard-context.service.ts` 准备事实，从 `topics/` 调度各场景，再用 `decision.ts` 计算处置。`output-rule-catalog.ts` 派生场景目录，`reply-text/` 负责确定性文本处理。
+出站入口用 `guard-context.service.ts` 准备事实，从 `topics/` 调度各场景，再用 `decision.ts` 计算处置。`output-rule-catalog.ts` 派生场景目录，`output/repeated-segments.ts` 在审查前精确去重，Runner 负责正文提取和发送格式。
 `reply-repair/` 拥有修复模型、上下文 provider、
 `RepairEvidenceBuilder` / `RepairEvidencePacket` 和 `repair-regression.util.ts`；
 证据构建器的输入契约为 `BuildRepairEvidenceInput`，由 `AgentModule` 注册，
@@ -280,7 +280,7 @@ Runner 根据这些结果决定是否执行最多一次修复：
 
 代码入口：[Output 门面](../../src/agent/guardrail/output/output-guardrail.service.ts)、
 [规则编排](../../src/agent/guardrail/output/output-guardrail.service.ts)、
-[最终清洗](../../src/agent/reply-text/format-reply.ts)、
+[最终清洗](../../src/agent/runner/format-reply.ts)、
 [修复证据构建](../../src/agent/reply-repair/repair-evidence.builder.ts)、
 [回归闸](../../src/agent/reply-repair/repair-regression.util.ts)。
 

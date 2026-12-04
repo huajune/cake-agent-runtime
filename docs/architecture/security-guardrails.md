@@ -56,8 +56,7 @@ HTTP 请求
 
 ## 3. Input 守卫
 
-统一入口是 `InputGuardrailService`。`input/input-rule-catalog.ts` 逐项定义 20 个注入模式与 5 类风险，
-检测器直接消费模式、风险元数据和顺序，不再仅登记两个服务级条目。Input 审查只返回 `pass | handoff`。
+`InputGuardrailService` 对五类转人工风险返回 `pass | handoff`，判据与优先级在 `input/handoff/risks.ts`。生成准备阶段用 `input/prompt-injection/rules.ts` 的 20 个本地模式识别提示注入。`input/input-rule-catalog.ts` 汇总两处定义，供守卫目录展示。
 
 ### 3.1 高危入站短路
 
@@ -185,7 +184,7 @@ Runner 用 `resolution: { outcome: reply | handoff | skipped, reasonCode? }` 收
 `formatReply` 规整时间标记和投递格式。审查前由 `pruneRepeatedSegments` 精确比对近期已投递的长段落。
 
 代码入口：[Output 门面](../../src/agent/guardrail/output/output-guardrail.service.ts)、
-[场景定义](../../src/agent/guardrail/output/topics/)、[回复文本处理](../../src/agent/reply-text/)、
+[场景定义](../../src/agent/guardrail/output/topics/)、[审查前去重](../../src/agent/guardrail/output/repeated-segments.ts)、[投递格式](../../src/agent/runner/format-reply.ts)、
 [修复证据](../../src/agent/reply-repair/repair-evidence.builder.ts)、
 [修复回归闸](../../src/agent/reply-repair/repair-regression.util.ts)。
 
@@ -245,7 +244,8 @@ Input 行为探针与 Output 源码/调度审计核对规则注册关系，并�
 
 - `src/agent/generator/preparation/preparation.service.ts`、`src/agent/generator/context/` — Prompt 编译
 - `src/agent/guardrail/catalog.ts` — Input / Tool / Output 三层规则的聚合审计视图
-- `src/agent/guardrail/input/` — 入站判定与注入检测
+- `src/agent/guardrail/input/handoff/` — 五类转人工风险的判据与 Jev 评分
+- `src/agent/guardrail/input/prompt-injection/` — 本地注入检测、安全告警与 Jev 观测题
 - `src/agent/guardrail/tool/tool-guardrail.catalog.ts` — Tool 守卫登记
 - `src/agent/guardrail/output/` — 出站本地对账、Jev 判定与清洗
 - `src/agent/reply-repair/repair-regression.util.ts` — 修复回归判据与结果类型
