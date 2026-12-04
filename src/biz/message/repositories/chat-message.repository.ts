@@ -1,3 +1,4 @@
+import type { ChatHistoryReadOptions, MemoryChatHistoryMessage } from '@memory/memory.ports';
 import { businessTenant } from '@infra/supabase/business-tenant';
 import type { QueryModifier } from '@infra/supabase/base.repository';
 import { Injectable } from '@nestjs/common';
@@ -42,11 +43,18 @@ export class ChatMessageRepository extends BaseRepository {
     super(supabaseService);
   }
 
-  protected override select<T>(columns?: string, modifier?: QueryModifier): Promise<T[]> {
+  protected override async select<T>(columns?: string, modifier?: QueryModifier): Promise<T[]> {
+    return (await this.selectVisibleMessagesOrNull<T>(columns, modifier)) ?? [];
+  }
+
+  private selectVisibleMessagesOrNull<T>(
+    columns?: string,
+    modifier?: QueryModifier,
+  ): Promise<T[] | null> {
     const tenant = businessTenant();
-    if (tenant === undefined) return super.select<T>(columns, modifier);
-    if (!tenant) return Promise.resolve([]);
-    return this.selectFrom<T>('tenant_visible_chat_messages', columns, (q) => {
+    if (tenant === undefined) return this.selectFromOrNull<T>(this.tableName, columns, modifier);
+    if (!tenant) return Promise.resolve(null);
+    return this.selectFromOrNull<T>('tenant_visible_chat_messages', columns, (q) => {
       const scoped = q.eq('tenant_id', tenant);
       return modifier ? modifier(scoped) : scoped;
     });
@@ -160,30 +168,15 @@ export class ChatMessageRepository extends BaseRepository {
   async getChatHistory(
     chatId: string,
     limit: number = 60,
-    options?: { startTimeInclusive?: number; endTimeInclusive?: number },
-  ): Promise<
-    Array<{
-      messageId: string;
-      role: 'user' | 'assistant';
-      content: string;
-      timestamp: number;
-      source?: StorageMessageSource;
-      messageType?: StorageMessageType;
-      isSelf?: boolean;
-      payloadSource?: string;
-    }>
-  > {
-    if (!this.isAvailable()) {
-      return [];
-    }
-
+    options?: ChatHistoryReadOptions,
+  ): Promise<MemoryChatHistoryMessage[]> {
     try {
       const startTime = options?.startTimeInclusive
         ? new Date(options.startTimeInclusive)
         : undefined;
       const endTime = options?.endTimeInclusive ? new Date(options.endTimeInclusive) : undefined;
 
-      const results = await this.select<{
+      const results = await this.selectVisibleMessagesOrNull<{
         message_id: string;
         role: string;
         content: string;
@@ -202,6 +195,10 @@ export class ChatMessageRepository extends BaseRepository {
         },
       );
 
+      if (results === null) {
+        if (options?.requireAvailable) throw new Error('会话历史不可用');
+        return [];
+      }
       // 返回时反转顺序（从旧到新）
       return results.reverse().map((m) => ({
         messageId: m.message_id,
@@ -214,6 +211,7 @@ export class ChatMessageRepository extends BaseRepository {
         payloadSource: m.payload_source,
       }));
     } catch (error) {
+      if (options?.requireAvailable) throw error;
       this.logger.error(`获取会话历史失败 [${chatId}]:`, error);
       return [];
     }

@@ -1,3 +1,4 @@
+import type { PromptInjectionAlertStatus } from '@shared-types/guardrail.contract';
 import type { AgentToolCallStatus } from '@shared-types/agent-telemetry.types';
 import type {
   BrandIntentPolarity,
@@ -171,7 +172,7 @@ export type AgentEvent = AgentEventContext &
         userId?: string;
         category?: string;
         ruleId?: string;
-        alertStatus: 'sent' | 'failed' | 'skipped';
+        alertStatus: PromptInjectionAlertStatus;
         /** 只允许写已脱敏、已限长的证据摘要。 */
         evidencePreview?: string;
       }

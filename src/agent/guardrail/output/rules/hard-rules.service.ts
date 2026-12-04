@@ -69,6 +69,8 @@ interface RuleCheckInput {
   replyText: string;
   toolCalls: AgentToolCall[] | undefined;
   chatId?: string;
+  /** 只有成功读到会话窗口（包括空窗口）才足以判定岗位数字缺少出处。 */
+  historyAvailable?: boolean;
   userId?: string;
   traceId?: string;
   contactName?: string;
@@ -367,9 +369,8 @@ export class HardRulesService {
     if (jobQueryClaim) {
       contradictions.push(jobQueryClaim);
     }
-    // 出处对账依赖会话历史：调用方没带 chatId（advisory 流、debug）时读不到历史，
-    // "无法判出处"不等于"无出处"，跳过而不是误拦。
-    const jobFactWithoutProvenance = params.chatId
+    // 历史读取成功（包括空窗口）后才有证据断言数字缺少出处。
+    const jobFactWithoutProvenance = params.historyAvailable
       ? detectJobFactWithoutProvenance(
           text,
           toolCalls,

@@ -81,7 +81,7 @@ TurnOutcome.guardrail.source = input_guardrail
 
 - 不直接拦截候选人消息；
 - 由显式 `InputSecuritySection` 在本轮 system prompt 生成防护 block；
-- 异步发送 `prompt_injection` 安全告警。
+- 异步发送 `prompt_injection` 安全告警。事件 `prompt_injection_detected.alertStatus` 记录投递回执。通知服务确认发送时记 `sent`，返回未送达时记 `not_delivered`（可能被节流、关闭或发送失败），调用抛错时记 `failed`。
 
 检测属于 Input，追加的 system 内容属于 Prompt 防线；这是跨作用位协作，不是把 Prompt 层省略掉。
 

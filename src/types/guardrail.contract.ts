@@ -156,6 +156,16 @@ const _outputDecisionParity: [_AssertOutputDecisionsCover, _AssertOutputDecision
 ];
 void _outputDecisionParity;
 
+/** 注入告警的投递回执。未确认送达可能来自节流、关闭通知或渠道拒收。 */
+export const PROMPT_ALERT_STATUS = {
+  SENT: 'sent',
+  NOT_DELIVERED: 'not_delivered',
+  FAILED: 'failed',
+  SKIPPED: 'skipped',
+} as const;
+export type PromptInjectionAlertStatus =
+  (typeof PROMPT_ALERT_STATUS)[keyof typeof PROMPT_ALERT_STATUS];
+
 /** Input 层风险类型码（Jev 生成前判定的分类）。 */
 export const INPUT_RISK_TYPE = {
   ABUSE: 'abuse',

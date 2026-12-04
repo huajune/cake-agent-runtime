@@ -412,7 +412,9 @@ function sanitizeResponseMessages(
     if (Array.isArray(message.parts)) {
       next.parts = message.parts.map((part) => sanitizeTextPart(part));
     }
-    if (Array.isArray(message.content)) {
+    if (message.role === 'assistant' && typeof message.content === 'string') {
+      next.content = OutboundReplySanitizer.sanitize(message.content);
+    } else if (Array.isArray(message.content)) {
       next.content = message.content.map((part) => sanitizeTextPart(part));
     }
     return next;

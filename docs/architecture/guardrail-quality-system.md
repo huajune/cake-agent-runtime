@@ -54,6 +54,8 @@ Prompt 生成首版
 聚合顺序为 `replan > repair > observe > pass`。规则动作包括 observe / repair / replan；`job_query_claim_without_query`、`job_fact_without_provenance` 与 `booking_done_claim_no_work_order` 为当前三项
 replan 档——它们的问题不是文案而是"该发生的查询没发生"。
 
+`job_fact_without_provenance` 只在成功读到会话窗口后核对出处。查到空窗口时仍核对本轮工具、候选人原话和岗位记忆。历史不可用时跳过这项判断，其余出站检查照常执行。Redis 回填失败时仍可使用本次从数据库读到的历史。
+
 旧审查值 revise / block 均对应当前 repair；原 block 的严格拒发属性独立保存为 `allowFailOpen: false`，
 `recoverability` 仅供旧记录解释，不参与运行时判定。旧记录保留原值，按审查阶段与最终处置分别读取。
 
@@ -75,6 +77,7 @@ repair 是 Output 裁决后的有界收敛；回归检查和 Runner 恢复分支
 - 无工具重写不得新增证据未覆盖的岗位、薪资、门店、地址、时间、预约状态或政策事实；
 - 修复证据渲染 `RepairEvidencePacket` 的全部七类事实；群邀请与定位按实际送达状态渲染，视觉字段按归属分组，`unknown` 按第三方处理；
 - rewrite 版使用首版工具轨迹二审；replan 版使用重生成版自己的工具轨迹二审；
+- 首审和二审都采用守卫精确去重后的正文，回归检查和审查档案读取同一版本。投递和记忆收尾使用最终采用的回复。二审删除整段重复内容后若正文为空，本轮静默。若剩下的只有“我帮你查一下”这样的悬空承诺，按首版风险决定回退或转人工。
 - regression gate 保留结构坍缩、岗位极性反转、日期星期改错和已完成 booking 被降级为待办的检查；
 - 机械剥离/拆封仍须二审，但逐字保留或提取正文，跳过回归比较；
 - rewrite 仍有 P0 高风险或 `allowFailOpen: false` 的违规时转人工；只剩允许 fail-open 的 P1/P2 且二审未要求 replan 时，才按既有规则留档放行；即使首版走 rewrite，二审 `repairMode=replan` 也禁止作为低风险残留放行。

@@ -47,7 +47,7 @@ describe('MessageWindowService', () => {
     const result = await service.getMessages('chat_1');
 
     expect(result).toEqual([]);
-    expect(mockRepo.getChatHistory).toHaveBeenCalledWith('chat_1', 60);
+    expect(mockRepo.getChatHistory).toHaveBeenCalledWith('chat_1', 60, { requireAvailable: true });
   });
 
   it('should inject time context into messages', async () => {
@@ -93,7 +93,6 @@ describe('MessageWindowService', () => {
     const result = await service.getMessages('chat_1');
 
     expect(result).toEqual([]);
-    expect(service.lastLoadError).toBe('db error');
   });
 
   it('should prefer redis cache over db history', async () => {
@@ -165,7 +164,7 @@ describe('MessageWindowService', () => {
     });
 
     // 边界与滚动窗口都不下推到 SQL（SQL 无法区分角色），DB 只按条数封顶
-    expect(mockRepo.getChatHistory).toHaveBeenCalledWith('chat_1', 60);
+    expect(mockRepo.getChatHistory).toHaveBeenCalledWith('chat_1', 60, { requireAvailable: true });
 
     // 边界后的 assistant 保留（插到触发块之前），边界后的 user 裁掉
     expect(result.map((m) => m.role)).toEqual(['assistant', 'user']);
@@ -239,7 +238,9 @@ describe('MessageWindowService', () => {
     await service.getMessages('chat_custom');
 
     expect(mockRepo.getChatHistory).toHaveBeenCalledTimes(1);
-    expect(mockRepo.getChatHistory).toHaveBeenCalledWith('chat_custom', 60);
+    expect(mockRepo.getChatHistory).toHaveBeenCalledWith('chat_custom', 60, {
+      requireAvailable: true,
+    });
   });
 
   it('should preserve provenance from DB history through time injection and cache backfill', async () => {
@@ -479,14 +480,21 @@ describe('MessageWindowService', () => {
     });
   });
 
-  it('should clear lastLoadError after a successful reload', async () => {
+  it('distinguishes a failed history read from a successful empty read', async () => {
     mockRedis.lrange.mockResolvedValue([]);
     mockRepo.getChatHistory.mockRejectedValueOnce(new Error('db error')).mockResolvedValueOnce([]);
+    await expect(service.readMessages('chat_1')).rejects.toThrow('db error');
+    await expect(service.readMessages('chat_1')).resolves.toEqual([]);
+  });
 
-    await service.getMessages('chat_1');
-    expect(service.lastLoadError).toBe('db error');
-
-    await service.getMessages('chat_1');
-    expect(service.lastLoadError).toBeNull();
+  it('uses the loaded history if Redis cannot cache it', async () => {
+    mockRedis.lrange.mockRejectedValueOnce(new Error('redis offline'));
+    mockRedis.eval.mockRejectedValueOnce(new Error('redis offline'));
+    mockRepo.getChatHistory.mockResolvedValueOnce([
+      { messageId: 'm1', role: 'assistant', content: '时薪25元/时', timestamp: BASE },
+    ]);
+    const history = await service.readMessages('chat_1');
+    expect(history).toHaveLength(1);
+    expect(history[0].content).toContain('时薪25元/时');
   });
 });

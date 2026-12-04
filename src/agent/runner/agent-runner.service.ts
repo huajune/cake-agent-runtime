@@ -18,6 +18,7 @@ import {
   isToolSuccess,
 } from '../generator/tool-call-analysis';
 import {
+  GUARDRAIL_DECISION,
   GUARDRAIL_REPAIR_MODE,
   type GuardrailReviewStepTrace,
   type GuardrailTurnTrace,
@@ -33,6 +34,7 @@ import {
   classifyReviewedOutcome,
   resolveReviewedResolution,
 } from './turn-outcome';
+import { withReviewedReplyText } from './reviewed-reply';
 import { isDanglingCheckReply } from './dangling-reply';
 import {
   detectOutputLeak,
@@ -77,6 +79,13 @@ export type {
   InputGuardrailRequest as RiskInterceptInput,
   PreAgentRiskPrecheckResult,
 } from '../guardrail/input/types';
+
+function requiresOutputRepair(decision: OutputGuardDecision): boolean {
+  return (
+    decision.decision === GUARDRAIL_DECISION.REPAIR ||
+    decision.decision === GUARDRAIL_DECISION.REPLAN
+  );
+}
 
 /** 未过守卫（短路/空文本）时的默认放行裁决。 */
 const PASS_DECISION: OutputGuardDecision = {
@@ -289,19 +298,8 @@ export class AgentRunnerService {
 
     const decision = await this.outputGuard.check(this.buildGuardInput(first, ctx));
     if (decision.deterministicReply !== undefined) {
-      first.text = decision.deterministicReply;
-      firstText = OutboundReplySanitizer.stripTimeMarkers(decision.deterministicReply.trim());
-      const originalRunTurnEnd = first.runTurnEnd;
-      if (originalRunTurnEnd) {
-        first.runTurnEnd = (options) =>
-          originalRunTurnEnd({
-            ...options,
-            assistantTextOverride:
-              options && 'assistantTextOverride' in options
-                ? options.assistantTextOverride
-                : decision.deterministicReply,
-          });
-      }
+      first = withReviewedReplyText(first, decision.deterministicReply);
+      firstText = OutboundReplySanitizer.stripTimeMarkers(first.text.trim());
     }
     const firstStep = this.toGuardrailStep('first', decision);
 
@@ -334,9 +332,7 @@ export class AgentRunnerService {
     }
 
     const shouldRepair =
-      RUNTIME_RETRY_LIMITS.outputRepairRetries > 0 &&
-      decision.decision !== 'pass' &&
-      decision.decision !== 'observe';
+      RUNTIME_RETRY_LIMITS.outputRepairRetries > 0 && requiresOutputRepair(decision);
     if (!shouldRepair) {
       const resolution: OutputResolution = { outcome: 'reply', reasonCode: decision.reasonCode };
       this.persistReviewRecord(ctx, {
@@ -414,11 +410,11 @@ export class AgentRunnerService {
         (reasoningStrippedText !== null ? '，推理独白命中走确定性剥离，跳过 LLM 重写' : '') +
         (envelopeUnwrappedText !== null ? '，JSON 信封命中走确定性拆封，跳过 LLM 重写' : ''),
     );
-    const revised = replan
+    let revised = replan
       ? retainGeneration(this.attachDiscardedGeneration(first, await this.generator.invoke(params)))
       : deterministicRepairText !== null
-        ? this.buildRepairedResult(first, deterministicRepairText)
-        : this.buildRepairedResult(
+        ? withReviewedReplyText(first, deterministicRepairText)
+        : withReviewedReplyText(
             first,
             await this.replyRepairAgent.repair({
               replyModelRoute: params.replyModelRoute,
@@ -440,7 +436,7 @@ export class AgentRunnerService {
             }),
           );
 
-    const revisedText = OutboundReplySanitizer.stripTimeMarkers((revised.text ?? '').trim());
+    let revisedText = OutboundReplySanitizer.stripTimeMarkers((revised.text ?? '').trim());
     // replan 是完整 Agent 回合，可能已通过工具转人工或主动跳过回复。
     // 这些终态不需要可投递正文，也不能把它们误作空修复再追加守卫介入。
     if (replan) {
@@ -466,48 +462,54 @@ export class AgentRunnerService {
         );
       }
     }
-    // 悬空承接句 = repair 失败：repair 是本轮最后一次生成，"我帮你查下 X"式的将来时
-    // 承诺不可能兑现，投递即空头承诺。与空文本同样由 Runner 决定回退或转人工，
-    // 不送二审——二审只查规则违规，会放行。
-    const danglingRepair = revisedText !== '' && isDanglingCheckReply(revisedText);
-    if (!revisedText || danglingRepair) {
-      if (danglingRepair) {
-        this.logger.warn(
-          `[invokeReviewed] repair 产物为悬空承接句，不能采用: text="${revisedText}"`,
-        );
-      }
-      const resolution: OutputResolution = firstFailOpenEligible
-        ? { outcome: 'reply', reasonCode: 'repair_unusable_fail_open' }
-        : {
-            outcome: 'handoff',
-            source: 'output_guardrail',
-            reasonCode: danglingRepair ? 'revise_dangling' : 'revise_empty',
-          };
-      // 空文本/悬空话术由 Runner 判定不可采用，未调用守卫二审，不能伪造审查步骤。
+    // 原始修复为空或只剩悬空承诺时，不发起二审。可送审时以守卫实际审过的正文继续。
+    const reviewedToolCalls = replan ? (revised.toolCalls ?? []) : (first.toolCalls ?? []);
+    const decision2 =
+      revisedText && !isDanglingCheckReply(revisedText)
+        ? await this.outputGuard.check(this.buildGuardInput(revised, ctx, reviewedToolCalls))
+        : undefined;
+    const reviewSteps = decision2
+      ? [firstStep, this.toGuardrailStep('revised', decision2)]
+      : [firstStep];
+    if (decision2?.deterministicReply !== undefined) {
+      revised = withReviewedReplyText(revised, decision2.deterministicReply);
+      revisedText = OutboundReplySanitizer.stripTimeMarkers(revised.text.trim());
+    }
+    // 若去重删光了已投递段落，本轮自然静默；删段后只剩悬空承诺，仍执行修复失败策略。
+    const prunedPass =
+      decision2?.deterministicReply !== undefined && !requiresOutputRepair(decision2);
+    const repeatedOnly = prunedPass && !revisedText;
+    if (!decision2 || repeatedOnly || (prunedPass && isDanglingCheckReply(revisedText))) {
+      const revert = !repeatedOnly && firstFailOpenEligible;
+      const resolution: OutputResolution = repeatedOnly
+        ? { outcome: 'skipped' }
+        : revert
+          ? { outcome: 'reply', reasonCode: 'repair_unusable_fail_open' }
+          : {
+              outcome: 'handoff',
+              source: 'output_guardrail',
+              reasonCode: revisedText ? 'revise_dangling' : 'revise_empty',
+            };
+      const result = revert ? first : revised;
       this.persistReviewRecord(ctx, {
-        result: firstFailOpenEligible ? first : revised,
+        result,
         firstReply: firstText,
         firstDecision: decision,
         resolution,
         repaired: true,
         revisedReply: revisedText,
+        revisedDecision: decision2,
         committedSideEffects: committed || undefined,
       });
       return this.finalizeReviewed(
-        firstFailOpenEligible ? first : revised,
-        decision,
+        result,
+        revert ? decision : (decision2 ?? decision),
         resolution,
-        !firstFailOpenEligible,
-        this.buildGuardrailTrace([firstStep], true, resolution),
+        !revert,
+        this.buildGuardrailTrace(reviewSteps, true, resolution),
       );
     }
 
-    // rewrite/剥围栏均不产生新工具调用，二审对账对象就是首版工具轨迹；
-    // replan 有自己的工具轨迹（真实查岗后再答），二审与回归闸都以它为准。
-    const reviewedToolCalls = replan ? (revised.toolCalls ?? []) : (first.toolCalls ?? []);
-    const decision2 = await this.outputGuard.check(
-      this.buildGuardInput(revised, ctx, reviewedToolCalls),
-    );
     const semanticUnavailable = decision2.reasonCode === OUTPUT_SEMANTIC_UNAVAILABLE;
     if (
       !semanticUnavailable &&
@@ -534,11 +536,7 @@ export class AgentRunnerService {
         decision,
         resolution,
         false,
-        this.buildGuardrailTrace(
-          [firstStep, this.toGuardrailStep('revised', decision2)],
-          true,
-          resolution,
-        ),
+        this.buildGuardrailTrace(reviewSteps, true, resolution),
       );
     }
     // §9：repair 死循环硬上限 1 —— 二次仍需修复 时按风险分级收敛：
@@ -548,7 +546,7 @@ export class AgentRunnerService {
     //   回复），P1 级假阳的代价应是"多一条告警"而不是丢单。
     //   注意 repair 档规则本就定义为"可改写修复"的口径问题，修复版即使仍有残留，
     //   其风险也低于关键转化节点的整轮静默。
-    const wantsRepairAgain = decision2.decision !== 'pass' && decision2.decision !== 'observe';
+    const wantsRepairAgain = requiresOutputRepair(decision2);
     // replan 档不 fail-open：重生成后仍不通过，或二审新要求查证，都不能作为低风险残留放行。
     const failOpenEligible =
       wantsRepairAgain &&
@@ -649,11 +647,7 @@ export class AgentRunnerService {
       finalResult === first ? decision : decision2,
       resolution,
       finalRevised,
-      this.buildGuardrailTrace(
-        [firstStep, this.toGuardrailStep('revised', decision2)],
-        true,
-        resolution,
-      ),
+      this.buildGuardrailTrace(reviewSteps, true, resolution),
     );
   }
 
@@ -1074,45 +1068,6 @@ export class AgentRunnerService {
             : (first.usage.cachedInputTokens ?? 0) + (revised.usage.cachedInputTokens ?? 0),
       },
     };
-  }
-
-  private buildRepairedResult(result: GeneratorRunResult, text: string): GeneratorRunResult {
-    const previousRunTurnEnd = result.runTurnEnd;
-    return {
-      ...result,
-      text,
-      responseMessages: this.repairAssistantResponseMessages(result.responseMessages, text),
-      runTurnEnd: previousRunTurnEnd
-        ? (options) =>
-            previousRunTurnEnd({
-              ...options,
-              assistantTextOverride: options?.assistantTextOverride ?? text,
-            })
-        : undefined,
-    };
-  }
-
-  private repairAssistantResponseMessages(
-    responseMessages: Array<Record<string, unknown>> | undefined,
-    text: string,
-  ): Array<Record<string, unknown>> | undefined {
-    if (!responseMessages) return undefined;
-    let replaced = false;
-    return responseMessages.map((message) => {
-      if (message.role !== 'assistant') return message;
-      const parts = Array.isArray(message.parts) ? message.parts : undefined;
-      if (!parts) return message;
-      return {
-        ...message,
-        parts: parts.map((part) => {
-          if (replaced || !part || typeof part !== 'object' || Array.isArray(part)) return part;
-          const record = part as Record<string, unknown>;
-          if (record.type !== 'text') return part;
-          replaced = true;
-          return { ...record, text };
-        }),
-      };
-    });
   }
 
   /** 把本轮已成功的副作用工具压成一句既成事实提示（喂给 repair 重写，防"声称未发生/重复执行"）。 */

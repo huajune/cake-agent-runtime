@@ -63,6 +63,7 @@ export async function evaluateRuntime(out: string | undefined, validateOnly: boo
     const result = await guard.check({
       ...sample.input,
       chatId: 'offline-synthetic',
+      historyAvailable: true,
       silent: true,
     });
     const hits = result.contradictions.map((c) => c.ruleId);

@@ -17,7 +17,7 @@ describe('OutputGuardrailService', () => {
     check: jest.fn().mockReturnValue({ hit: false, contradictions: [] }),
   };
   const shortTerm = {
-    getMessages: jest.fn().mockResolvedValue([]),
+    readMessages: jest.fn().mockResolvedValue([]),
   };
   let service: OutputGuardrailService;
   const semantic = { assess: jest.fn().mockResolvedValue({ status: 'ok', scores: {} }) };
@@ -48,7 +48,7 @@ describe('OutputGuardrailService', () => {
     jest.clearAllMocks();
     systemConfig.getAgentReplyConfig.mockResolvedValue({ hardRuleOverrides: {} });
     ruleGuard.check.mockReturnValue({ hit: false, contradictions: [] });
-    shortTerm.getMessages.mockResolvedValue([]);
+    shortTerm.readMessages.mockResolvedValue([]);
     service = new OutputGuardrailService(
       systemConfig as never,
       ruleGuard as never,
@@ -56,9 +56,25 @@ describe('OutputGuardrailService', () => {
     );
   });
 
+  it('distinguishes unavailable history from a confirmed empty window for salary provenance', async () => {
+    useActualRules();
+    const input = {
+      chatId: 'chat',
+      userMessage: '工资多少？',
+      reply: '时薪25元/时，我帮你转人工',
+      toolCalls: [],
+    };
+    shortTerm.readMessages.mockRejectedValueOnce(new Error('history unavailable'));
+    const unknown = await service.check(input);
+    expect(unknown.ruleIds).not.toContain('job_fact_without_provenance');
+    expect(unknown.ruleIds).toContain('human_service_phrase_leak');
+    shortTerm.readMessages.mockResolvedValueOnce([]);
+    expect((await service.check(input)).ruleIds).toContain('job_fact_without_provenance');
+  });
+
   it('新会话不能使用上段的薪资、社保提问和助手重复文本', async () => {
     useActualRules();
-    shortTerm.getMessages.mockResolvedValue(
+    shortTerm.readMessages.mockResolvedValue(
       await readEpisodeWindow([
         { role: 'user', content: '有社保吗？\n[消息发送时间：2026-09-01 09:59]' },
         { role: 'assistant', content: '时薪25元/时\n[消息发送时间：2026-09-01 10:00]' },
@@ -85,7 +101,7 @@ describe('OutputGuardrailService', () => {
   it('回访回调尚未写入且下一批已入库时，守卫仍只采信本批可见消息', async () => {
     const cutoff = Date.parse('2026-11-20T09:00:00+08:00');
     useActualRules();
-    shortTerm.getMessages.mockImplementation((_chatId, options) =>
+    shortTerm.readMessages.mockImplementation((_chatId, options) =>
       readEpisodeWindow(
         [
           { role: 'assistant', content: '时薪25元/时', timestamp: cutoff - 19 * 86_400_000 },
@@ -275,7 +291,7 @@ describe('OutputGuardrailService', () => {
       shortTerm as never,
       longTerm as never,
     );
-    shortTerm.getMessages.mockResolvedValue([{ role: 'assistant', content: '肯德基 2.7km' }]);
+    shortTerm.readMessages.mockResolvedValue([{ role: 'assistant', content: '肯德基 2.7km' }]);
 
     await withLongTerm.check({
       reply: '已经帮你约好了',
@@ -295,7 +311,7 @@ describe('OutputGuardrailService', () => {
   });
 
   it('真人招聘经理手动消息不进 Agent 历史出处，单独作为 humanRecruiterTexts 传给规则层', async () => {
-    shortTerm.getMessages.mockResolvedValue([
+    shortTerm.readMessages.mockResolvedValue([
       {
         role: 'assistant',
         content: '塔克贝尔值班经理，25.5元/时',
@@ -370,7 +386,7 @@ describe('OutputGuardrailService', () => {
       undefined,
       sessionFacts as never,
     );
-    shortTerm.getMessages.mockResolvedValue([
+    shortTerm.readMessages.mockResolvedValue([
       {
         role: 'assistant',
         content: '值班经理这个综合下来3000-4000元/月',
@@ -429,7 +445,7 @@ describe('OutputGuardrailService', () => {
       undefined,
       bookingSnapshot as never,
     );
-    shortTerm.getMessages.mockResolvedValue([]);
+    shortTerm.readMessages.mockResolvedValue([]);
 
     await withSnapshot.check({
       reply: '已经帮你约好了',
@@ -614,7 +630,7 @@ describe('OutputGuardrailService', () => {
   });
 
   it('只运行确定性规则并透传历史、记忆和工具回执', async () => {
-    shortTerm.getMessages.mockResolvedValue([
+    shortTerm.readMessages.mockResolvedValue([
       { role: 'user', content: '我是学生' },
       { role: 'assistant', content: '你想看哪个岗位？' },
     ]);
@@ -644,7 +660,7 @@ describe('OutputGuardrailService', () => {
 
   it('机械删除与近期已投递文本全等的长分段，再审查剩余文本', async () => {
     const delivered = '这家门店目前有服务员岗位，工作地点在万象城一楼。';
-    shortTerm.getMessages.mockResolvedValue([{ role: 'assistant', content: delivered }]);
+    shortTerm.readMessages.mockResolvedValue([{ role: 'assistant', content: delivered }]);
 
     const decision = await service.check({
       reply: `${delivered}\n\n你更关心班次还是距离？`,
@@ -662,7 +678,7 @@ describe('OutputGuardrailService', () => {
 
   it('候选人明确要求重发时保留全等分段', async () => {
     const delivered = '这家门店目前有服务员岗位，工作地点在万象城一楼。';
-    shortTerm.getMessages.mockResolvedValue([{ role: 'assistant', content: delivered }]);
+    shortTerm.readMessages.mockResolvedValue([{ role: 'assistant', content: delivered }]);
 
     const decision = await service.check({
       reply: delivered,
@@ -838,7 +854,7 @@ describe('OutputGuardrailService', () => {
   });
 
   it('历史读取失败时按无历史继续，不引入额外评审路径', async () => {
-    shortTerm.getMessages.mockRejectedValue(new Error('redis unavailable'));
+    shortTerm.readMessages.mockRejectedValue(new Error('redis unavailable'));
 
     await expect(
       service.check({ reply: '你好，需要帮你看看附近岗位吗？', toolCalls: [], chatId: 'chat-1' }),

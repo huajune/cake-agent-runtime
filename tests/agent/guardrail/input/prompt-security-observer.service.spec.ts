@@ -19,7 +19,7 @@ describe('PromptSecurityObserverService', () => {
   it('records a detected assessment with a bounded preview', async () => {
     const alerts = {
       createPromptInjectionAlert: jest.fn((input) => input),
-      sendAlert: jest.fn().mockResolvedValue(undefined),
+      sendAlert: jest.fn().mockResolvedValue(true),
     };
     const observer = new PromptSecurityObserverService(alerts as never);
     await observer.record('user-1', {
@@ -38,6 +38,21 @@ describe('PromptSecurityObserverService', () => {
       }),
     );
     expect(alerts.sendAlert).toHaveBeenCalledTimes(1);
+  });
+
+  it('records an unconfirmed delivery when the notifier returns false', async () => {
+    const alerts = {
+      createPromptInjectionAlert: jest.fn(),
+      sendAlert: jest.fn().mockResolvedValue(false),
+    };
+    const tracer = { emit: jest.fn() };
+    const observer = new PromptSecurityObserverService(alerts as never, tracer as never);
+    await expect(observer.record('user-1', { safe: false, detected: true })).resolves.toBe(
+      'not_delivered',
+    );
+    expect(tracer.emit).toHaveBeenCalledWith(
+      expect.objectContaining({ alertStatus: 'not_delivered' }),
+    );
   });
 
   it('does not throw when the alert channel fails', async () => {

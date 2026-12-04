@@ -205,7 +205,7 @@ describe('OutputGuardrailService 接入', () => {
         { sendAlert: jest.fn().mockResolvedValue(undefined) } as never,
         { assess: async () => ({ status: 'ok', scores: {} }) } as never,
       ),
-      { getMessages: jest.fn().mockResolvedValue([]) } as never,
+      { readMessages: jest.fn().mockResolvedValue([]) } as never,
       undefined,
       sessionFacts as never,
     );
@@ -252,7 +252,7 @@ describe('OutputGuardrailService 接入', () => {
         { sendAlert: jest.fn().mockResolvedValue(undefined) } as never,
         { assess: async () => ({ status: 'ok', scores: {} }) } as never,
       ),
-      { getMessages: jest.fn().mockResolvedValue([]) } as never,
+      { readMessages: jest.fn().mockResolvedValue([]) } as never,
       undefined,
       sessionFacts as never,
     );

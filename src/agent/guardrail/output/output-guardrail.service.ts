@@ -76,6 +76,7 @@ export class OutputGuardrailService {
     'chatId' | 'shortTermEndTimeInclusive' | 'userMessage'
   >): Promise<RecentTexts> {
     const empty: RecentTexts = {
+      historyAvailable: false,
       assistantTexts: [],
       agentAssistantTexts: [],
       humanRecruiterTexts: [],
@@ -84,7 +85,7 @@ export class OutputGuardrailService {
     };
     if (!chatId) return empty;
     try {
-      const messages = await this.shortTerm.getMessages(chatId, {
+      const messages = await this.shortTerm.readMessages(chatId, {
         endTimeInclusive: shortTermEndTimeInclusive,
         currentUserMessage: userMessage,
       });
@@ -93,6 +94,7 @@ export class OutputGuardrailService {
       );
       const isHuman = (message: ShortTermMessage) => isHumanAgentTextMessage(message);
       return {
+        historyAvailable: true,
         assistantTexts: assistantMessages.map((message) => message.content),
         agentAssistantTexts: assistantMessages
           .filter((message) => !isHuman(message))
@@ -106,7 +108,7 @@ export class OutputGuardrailService {
       };
     } catch (error: unknown) {
       this.logger.warn(
-        `[OutputGuardrail] 读取会话历史失败，按无历史继续确定性审查: ${toErrorMessage(error)}`,
+        `[OutputGuardrail] 读取会话历史失败，跳过岗位事实出处对账: ${toErrorMessage(error)}`,
       );
       return empty;
     }
@@ -306,6 +308,7 @@ export class OutputGuardrailService {
       recentUserTexts: recent.userTexts,
       recentMessages: recent.messages,
       memorySnapshot: input.memorySnapshot,
+      historyAvailable: recent.historyAvailable,
       priorAssistantTexts: recent.agentAssistantTexts,
       humanRecruiterTexts: recent.humanRecruiterTexts,
       sessionJobFactTexts,
@@ -426,6 +429,7 @@ export class OutputGuardrailService {
 }
 
 interface RecentTexts {
+  historyAvailable: boolean;
   /** 全部经理侧文本（Agent + 真人），供精确重复去重。 */
   assistantTexts: string[];
   /** Agent 自己发出的回复，供岗位事实出处对账。 */

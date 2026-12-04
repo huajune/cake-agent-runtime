@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ChatMessageRepository } from '@biz/message/repositories/chat-message.repository';
+import { runForTenant } from '@infra/supabase/business-tenant';
 import { SupabaseService } from '@infra/supabase/supabase.service';
 import { StorageMessageSource, StorageMessageType } from '@enums/storage-message.enum';
 import { FilterReason } from '@enums/message-filter.enum';
@@ -336,6 +337,42 @@ describe('ChatMessageRepository', () => {
       const result = await repository.getChatHistory('chat_001');
 
       expect(result).toEqual([]);
+    });
+
+    it('propagates unavailability for evidence reads and recognizes a confirmed empty query', async () => {
+      const options = { requireAvailable: true };
+      mockSupabaseService.isClientInitialized.mockReturnValue(false);
+      await expect(repository.getChatHistory('chat', 10, options)).rejects.toThrow(
+        '会话历史不可用',
+      );
+      mockSupabaseService.isClientInitialized.mockReturnValue(true);
+      mockSupabaseClient.from.mockReturnValueOnce(
+        makeQueryMock({ data: null, error: { message: 'read failed', code: '42P01' } }),
+      );
+      await expect(repository.getChatHistory('chat', 10, options)).rejects.toThrow(
+        '会话历史不可用',
+      );
+      mockSupabaseClient.from.mockReturnValueOnce(makeQueryMock({ data: [], error: null }));
+      await expect(repository.getChatHistory('chat', 10, options)).resolves.toEqual([]);
+    });
+
+    it('reads only the tenant-visible history and marks unresolved ownership unavailable', async () => {
+      mockSupabaseService.isClientInitialized.mockReturnValue(true);
+      const scope = { requireAvailable: true };
+      const query = makeQueryMock({ data: [], error: null });
+      mockSupabaseClient.from.mockReturnValueOnce(query);
+      await expect(
+        runForTenant('org-a', () => repository.getChatHistory('chat', 10, scope)),
+      ).resolves.toEqual([]);
+      expect(mockSupabaseClient.from).toHaveBeenCalledWith('tenant_visible_chat_messages');
+      expect(query.eq).toHaveBeenCalledWith('tenant_id', 'org-a');
+      await expect(
+        runForTenant(null, () => repository.getChatHistory('chat', 10, scope)),
+      ).rejects.toThrow('会话历史不可用');
+      await expect(
+        runForTenant(null, () => repository.getChatHistory('chat', 10)),
+      ).resolves.toEqual([]);
+      expect(mockSupabaseClient.from).toHaveBeenCalledTimes(1);
     });
 
     it('should return chat history in chronological order', async () => {

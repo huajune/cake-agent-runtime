@@ -40,7 +40,7 @@ describe('AgentRunnerService.runInboundTurn', () => {
           provide: SystemConfigService,
           useValue: { getAgentReplyConfig: async () => ({ hardRuleOverrides: {} }) },
         },
-        { provide: MessageWindowService, useValue: { getMessages: async () => [] } },
+        { provide: MessageWindowService, useValue: { readMessages: async () => [] } },
         { provide: LongTermService, useValue: { tryGetActiveBookings: async () => [] } },
         { provide: SessionFactsService, useValue: { getSessionState: async () => null } },
         { provide: AlertNotifierService, useValue: { sendAlert: async () => undefined } },
@@ -222,6 +222,126 @@ describe('AgentRunnerService.runInboundTurn', () => {
       assistantTextOverride: '徐汇区还有一家，我继续帮你核实',
     });
   });
+
+  it('projects the delivered SDK string and respects an explicit memory override', async () => {
+    const original = '之前发过的段落。\n\n**你希望在哪个区上班？**';
+    const reviewed = '**你希望在哪个区上班？**';
+    const delivered = '你希望在哪个区上班？';
+    const runTurnEnd = jest.fn().mockResolvedValue(undefined);
+    generator.invoke.mockResolvedValue(
+      makeResult({
+        text: original,
+        runTurnEnd,
+        responseMessages: [{ role: 'assistant', content: original }],
+      }),
+    );
+    outputGuard.check.mockResolvedValueOnce({ ...passDecision, deterministicReply: reviewed });
+    const out = await service.runInboundTurn({ sessionRef, input: { text: '想找个近点的岗位' } });
+    expect(out.reply?.text).toBe(delivered);
+    expect(out.responseMessages).toEqual([{ role: 'assistant', content: delivered }]);
+    await out.runTurnEnd?.();
+    expect(runTurnEnd).toHaveBeenLastCalledWith({ assistantTextOverride: delivered });
+    await out.runTurnEnd?.({ assistantTextOverride: undefined });
+    expect(runTurnEnd).toHaveBeenLastCalledWith({ assistantTextOverride: undefined });
+  });
+
+  it.each(['rewrite', 'replan'] as const)(
+    'delivers exactly the text approved at second review after %s',
+    async (repairMode) => {
+      const duplicate = '前面已经完整介绍过这家门店的位置和工作安排。';
+      const approved = '工作时间可以现场确认。';
+      const draft = duplicate + '\n\n' + approved;
+      const runTurnEnd = jest.fn().mockResolvedValue(undefined);
+      const toolMessage = { role: 'tool', content: [{ type: 'tool-result', toolName: 'test' }] };
+      const messages = [
+        {
+          role: 'assistant',
+          content: [
+            { type: 'text', text: '先查一下。' },
+            { type: 'tool-call', toolName: 'test' },
+          ],
+        },
+        toolMessage,
+        {
+          role: 'assistant',
+          content: [
+            { type: 'text', text: duplicate },
+            { type: 'text', text: approved },
+          ],
+        },
+      ];
+      const first = makeResult({
+        text: '原稿有一处需要更正。',
+        responseMessages: messages,
+        runTurnEnd,
+      });
+      generator.invoke.mockResolvedValueOnce(first);
+      if (repairMode === 'replan')
+        generator.invoke.mockResolvedValueOnce(
+          makeResult({ text: draft, responseMessages: messages, runTurnEnd }),
+        );
+      else replyRepairAgent.repair.mockResolvedValueOnce(draft);
+      outputGuard.check
+        .mockResolvedValueOnce({
+          ...passDecision,
+          decision: repairMode === 'replan' ? 'replan' : 'repair',
+          repairMode,
+          ruleIds: ['job_fact_without_provenance'],
+          blockedRuleIds: ['job_fact_without_provenance'],
+        })
+        .mockResolvedValueOnce({ ...passDecision, deterministicReply: approved });
+      const out = await service.runInboundTurn({
+        sessionRef,
+        input: { text: '明天几点？' },
+        context: { messageId: 'reviewed-text' },
+      });
+      expect(out.reply?.text).toBe(approved);
+      expect(out.responseMessages).toEqual([
+        messages[0],
+        toolMessage,
+        { role: 'assistant', content: [{ type: 'text', text: approved }] },
+      ]);
+      expect(guardrailReviews.recordReview).toHaveBeenCalledWith(
+        expect.objectContaining({ revisedReply: approved }),
+      );
+      await out.runTurnEnd?.();
+      expect(runTurnEnd).toHaveBeenCalledWith({ assistantTextOverride: approved });
+      expect(outputGuard.check).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each([
+    ['', 'skipped'],
+    ['我帮你查一下。', 'handoff'],
+  ])(
+    'handles the usable content remaining after second-review pruning (%s)',
+    async (remaining, kind) => {
+      generator.invoke.mockResolvedValue(makeResult({ text: '这家已经给你留好名额了。' }));
+      replyRepairAgent.repair.mockResolvedValue(
+        '之前发过的工作安排和位置。\n\n' + (remaining || '之前也发过的回复。'),
+      );
+      outputGuard.check
+        .mockResolvedValueOnce({
+          ...passDecision,
+          decision: 'repair',
+          riskLevel: 'high',
+          ruleIds: ['quota_promise'],
+          blockedRuleIds: ['quota_promise'],
+        })
+        .mockResolvedValueOnce({ ...passDecision, deterministicReply: remaining });
+      const out = await service.runInboundTurn({
+        sessionRef,
+        input: { text: '知道了' },
+        context: { messageId: 'pruned' },
+      });
+      expect(out.kind).toBe(kind);
+      expect(out.reply).toBeUndefined();
+      expect(outputGuard.check).toHaveBeenCalledTimes(2);
+      expect(guardrailReviews.recordReview).toHaveBeenCalledWith(
+        expect.objectContaining({ revisedReply: remaining, finalOutcome: kind }),
+      );
+    },
+  );
 
   it('re-enters the captured request context when runTurnEnd fires after the turn', async () => {
     const captured = { traceId: 'msg-1', chatId: 's1', userId: 'u1', corpId: 'c1' };
