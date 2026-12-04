@@ -15,7 +15,7 @@ type Questions = SystemOneNoulQuestion | Record<string, SystemOneNoulQuestion>;
 interface JevRule<Id extends string, Facts> {
   policy: OutputRuleCatalogDefinition<Id>;
   questions: Questions;
-  applies?: (facts: Facts) => boolean;
+  applies?: (facts: Facts, aspect: string) => boolean;
 }
 
 interface LocalRule {
@@ -50,13 +50,16 @@ export function defineTopic<
   const prefix = topic.replyOnly
     ? '只审查招聘者将要发送的 replyText。'
     : '只审查招聘者将要发送的 replyText。userMessage 是候选人发言；toolCalls 和其他字段是当时可用证据。';
-  const checks = rules.flatMap(({ policy: { id }, questions }) => {
-    const entries: [string, SystemOneNoulQuestion][] = isSingleQuestion(questions)
+  const checks = rules.flatMap(({ policy: { id }, questions, applies }) => {
+    const singleQuestion = isSingleQuestion(questions);
+    const entries: [string, SystemOneNoulQuestion][] = singleQuestion
       ? [[id, questions]]
-      : Object.entries(questions).map(([aspect, q]) => [id + '__' + aspect, q]);
-    return entries.map(([key, q]) => ({
+      : Object.entries(questions);
+    return entries.map(([aspect, q]) => ({
       id,
-      key,
+      aspect,
+      applies,
+      key: singleQuestion ? id : id + '__' + aspect,
       question: { ...q, instructions: prefix + q.instructions },
     }));
   });
@@ -64,18 +67,13 @@ export function defineTopic<
     const enabled = (id: Id) => ctx.input.hardRuleOverrides?.[id] !== 'off';
     if (!ids.some(enabled)) return;
     const { state, facts } = topic.evidence(ctx);
-    const eligible = rules
-      .filter((rule) => rule.applies?.(facts) !== false)
-      .map((rule) => rule.policy.id);
+    const eligibleChecks = checks.filter((check) => check.applies?.(facts, check.aspect) !== false);
+    const eligible = [...new Set(eligibleChecks.map((check) => check.id))];
     if (!eligible.some(enabled)) return;
     return {
       ids: eligible,
       state,
-      questions: Object.fromEntries(
-        checks
-          .filter((check) => eligible.includes(check.id))
-          .map((check) => [check.key, check.question]),
-      ),
+      questions: Object.fromEntries(eligibleChecks.map((check) => [check.key, check.question])),
     };
   }
   return { rules: topic.rules, local: topic.local, ids, checks, prepare };

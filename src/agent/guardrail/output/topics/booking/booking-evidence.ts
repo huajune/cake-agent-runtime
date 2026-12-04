@@ -9,6 +9,21 @@ export function verifiedPrecheck(call: AgentToolCall) {
   return duplicate && !isUnverifiedDuplicate(duplicate) ? duplicate : null;
 }
 
+export function projectDuplicateBooking(
+  duplicate: Record<string, unknown>,
+  clean: (text: string) => string,
+) {
+  if (isUnverifiedDuplicate(duplicate)) return { ownershipVerified: false };
+  return {
+    ownershipVerified: true,
+    ...fields(
+      duplicate,
+      ['interviewTime', 'currentStatus', 'interviewWindow', 'interviewTimeRange'],
+      clean,
+    ),
+  };
+}
+
 export function projectBookingCall(call: AgentToolCall, clean: (text: string) => string) {
   const result = asRecord(call.result);
   const duplicate = asRecord(result?.duplicateBookingGuard);
@@ -33,14 +48,7 @@ export function projectBookingCall(call: AgentToolCall, clean: (text: string) =>
     isUnverifiedDuplicate(result)
       ? { ownershipVerified: !isUnverifiedDuplicate(result) }
       : {}),
-    ...(duplicate
-      ? {
-          duplicateBookingGuard: {
-            ownershipVerified: !isUnverifiedDuplicate(duplicate),
-            ...fields(duplicate, ['interviewTime', 'currentStatus', 'interviewTimeRange'], clean),
-          },
-        }
-      : {}),
+    ...(duplicate && { duplicateBookingGuard: projectDuplicateBooking(duplicate, clean) }),
     ...(call.toolName === 'duliday_interview_booking' &&
     result?.success === true &&
     typeof result._confirmedInterviewTimeHuman === 'string' &&

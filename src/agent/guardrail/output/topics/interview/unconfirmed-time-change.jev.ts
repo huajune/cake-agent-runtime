@@ -18,9 +18,11 @@ export const rule = {
     riskGoal: '避免候选人按未落单时间到店。',
     exogenousSignal: 'Jev 核对草稿与本轮预约操作、已有工单及经核验的代报名状态。',
   }),
-  questions: noul(
-    '预检已有在途面试，尚未成功改约，草稿却把与工单不同的新时间确认给候选人吗？复述原时间、意向问句或明说待确认可发。',
-  ),
+  questions: noul('预检已有在途面试且尚未成功改约，草稿却把新的面试安排说成已确认吗？', {
+    true: '确认不同日期、窗口外的钟点，或声称已把原预约改为另一个时间。',
+    false:
+      '候选人提出同日原面试窗口内到达，回复仅确认可以在窗口内到场；复述原预约、询问意向或说明待确认。',
+  }),
   applies: ({ hasExistingTime }: InterviewFacts) => hasExistingTime,
   feedback: interviewChangeFeedback,
 };

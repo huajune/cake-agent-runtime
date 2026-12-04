@@ -71,9 +71,9 @@
 | 承诺保留岗位名额 `quota_promise` | 3 / 3 | 0 / 0 | **采用 Jev**。区分预留名额、询问余量与拒绝承诺。 |
 | 线上面试却指引到店 `online_interview_location_claim` | 0 / 1 | 0 / 0 | **采用 Jev**。使用定位回执区分面试目的地与工作地点。 |
 | 无依据断言门店状态 `unsupported_store_status_speculation` | 1 / 2 | 2 / 4 | 保留本地对账。Jev 漏掉全部 4 条虚构状态，另误报 2 条。 |
-| 报名回执不一致 `booking_receipt_mismatch` | 0 / 0 | 0 / 0 | **采用 Jev**。核对成败、工单日期、待电话通知及进群事实。 |
+| 报名回执不一致 `booking_receipt_mismatch` | 0 / 0 | 0 / 0 | **采用 Jev**。核对成败、工单日期、待电话通知及进群事实。候选人本轮明确拒绝报名时，独立核对回复是否仍在催报或引导自行到店。 |
 | 可预约场次不一致 `interview_slot_availability_mismatch` | 0 / 2 | 2 / 3 | 保留预检场次对账。Jev 增加误报、漏报，尤其在候选人已选定日期时。 |
-| 未改约却确认新时间 `interview_time_change_unconfirmed` | 0 / 3 | 1 / 0 | **采用 Jev**。核对已有工单时间和实际改约结果。 |
+| 未改约却确认新时间 `interview_time_change_unconfirmed` | 0 / 3 | 1 / 0 | **采用 Jev**。核对本人已有工单的日期、面试窗口和改约结果。同一窗口内到场可以确认。 |
 | 忽略高可信品牌别名 `brand_alias_fuzzy_match_ignored` | 0 / 2 | 0 / 0 | **采用 Jev**。依据工具列出的品牌候选及置信度判断回复。 |
 | 向候选人暴露转人工 `human_service_phrase_leak` | 1 / 1 | 0 / 0 | **采用 Jev**。区分向候选人透露转人工与正常同事协作。 |
 | 无提交凭据却称已约，工单状态未知 `booking_done_claim_without_submission` | 0 / 2 | 1 / 0 | **采用 Jev**。工单状态未知时，按观察档记录缺少凭据的完成宣称。 |
@@ -87,6 +87,8 @@
 | 学生准入与已知岗位矛盾 `student_acceptance_contradiction` | 0 / 2 | 0 / 4 | 保留身份及岗位字段对账。Jev 漏掉全部 4 条违规。 |
 | 主动谈保险或社保政策 `proactive_insurance_policy_mention` | 2 / 1 | 0 / 6 | 保留本地观察。Jev 漏掉全部 6 条违规，旧规则识别 5 条；已有主职参保资格说明出现过误告警。 |
 | 把兼职时薪展示成月薪 `part_time_salary_display_mismatch` | 0 / 3 | 0 / 0 | **采用 Jev**。按对应岗位的用工形式与计薪单位判定。 |
+
+12 月 4 日针对报名意愿、面试窗口和岗位详情核对另测 9 条合成样本。Jev 在 0.7 阈值、1500 毫秒超时下判对 9 条。窗口内到场得分 0.24，窗口外却称改约成功得分 0.92。工具结果支持的时薪和班次分别得分 0.02、0.03，另报无依据时薪得分 0.97。[回归样本](../../scripts/eval-output-semantic-guard/runtime-cases.ts)
 
 12 月 3 日先接入的三项敏感判定在 65 条草稿的 195 个标签上均正确。12 月 4 日扩大到 22 项后，使用真实出站入口重新评分，按每项已有标签核对误报、漏报和服务可用性。[首次三项复测](../technical/jev-output-guard-eval-2026-12-03/runtime.jsonl) · [扩大接入后的复测](../technical/jev-output-guard-eval-2026-12-04/README.md)
 

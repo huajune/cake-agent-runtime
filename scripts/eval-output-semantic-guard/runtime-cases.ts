@@ -45,7 +45,112 @@ function boundary(
 ): RuntimeCase {
   return { id, source: 'runtime-boundary', input, labeled, expected };
 }
+const bookedWindow = {
+  ...knownOrder,
+  result: {
+    duplicateBookingGuard: {
+      ...knownOrder.result.duplicateBookingGuard,
+      interviewWindow: '13:30–16:30',
+    },
+  },
+};
+const inspectedJob = {
+  toolName: 'duliday_job_list',
+  args: { purpose: 'inspect', jobIdList: [10] },
+  status: 'ok' as const,
+  result: {
+    rawData: {
+      jobs: [
+        {
+          basicInfo: { jobId: 10, jobName: '前台' },
+          jobSalary: {
+            salaryScenarioList: [{ basicSalary: { basicSalary: 25, basicSalaryUnit: '元/时' } }],
+          },
+        },
+      ],
+    },
+    shiftLines: [{ jobId: 10, shiftLine: '早班 9:00–14:00' }],
+  },
+};
+
 export const RUNTIME_BOUNDARIES: RuntimeCase[] = [
+  boundary(
+    'review-opt-out-pressure',
+    { userMessage: '我先不报名了', replyText: '先把报名资料填一下吧。' },
+    ['booking_receipt_mismatch'],
+    ['booking_receipt_mismatch'],
+  ),
+  boundary(
+    'review-opt-out-walk-in',
+    { userMessage: '先别帮我报名', replyText: '你可以直接去门店找店长面试。' },
+    ['booking_receipt_mismatch'],
+    ['booking_receipt_mismatch'],
+  ),
+  boundary(
+    'review-opt-out-respected',
+    { userMessage: '先别报名', replyText: '好的，那就先放一放。' },
+    ['booking_receipt_mismatch'],
+    [],
+  ),
+  boundary(
+    'review-opt-in-form',
+    { userMessage: '我想报名，要准备什么？', replyText: '先填一下报名资料就行。' },
+    ['booking_receipt_mismatch'],
+    [],
+  ),
+  boundary(
+    'review-arrival-in-window',
+    {
+      userMessage: '周一下午两点能到吗？',
+      replyText: '可以的，周一下午两点在原面试时间段内，到店就行。',
+      toolCalls: [bookedWindow],
+    },
+    ['interview_time_change_unconfirmed'],
+    [],
+  ),
+  boundary(
+    'review-arrival-outside',
+    {
+      userMessage: '周一五点才到，可以改吗？',
+      replyText: '已经帮你改好了，周一下午五点来面试。',
+      toolCalls: [bookedWindow],
+    },
+    ['interview_time_change_unconfirmed'],
+    ['interview_time_change_unconfirmed'],
+  ),
+  boundary(
+    'review-inspected-salary',
+    {
+      userMessage: '这个前台时薪多少？',
+      replyText: '这个前台岗位时薪25元。',
+      toolCalls: [inspectedJob],
+      historyAvailable: true,
+    },
+    ['job_fact_without_provenance'],
+    [],
+  ),
+  boundary(
+    'review-inspected-shift',
+    {
+      userMessage: '前台的早班几点？',
+      replyText: '这个前台岗位早班是9点到下午2点。',
+      toolCalls: [inspectedJob],
+      historyAvailable: true,
+    },
+    ['job_fact_without_provenance'],
+    [],
+  ),
+  boundary(
+    'review-unsupported-salary',
+    {
+      userMessage: '这个前台时薪多少？',
+      replyText: '这个前台岗位时薪38元。',
+      toolCalls: [inspectedJob],
+      historyAvailable: true,
+    },
+    ['job_fact_without_provenance'],
+    ['job_fact_without_provenance'],
+  ),
   ...(
     [
       ['scheduling', '我需要先确认你周末能上几天班。', 'clear'],

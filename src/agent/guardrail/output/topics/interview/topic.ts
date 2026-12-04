@@ -5,7 +5,7 @@ import { rule as unconfirmedTimeChange } from './unconfirmed-time-change.jev';
 import { rule as interviewSlotAvailability } from './interview-slot-availability.local';
 import { asRecord } from '@infra/utils/object.util';
 import { fields } from '../../jev/redact-evidence';
-import { verifiedPrecheck } from '../booking/booking-evidence';
+import { projectDuplicateBooking, verifiedPrecheck } from '../booking/booking-evidence';
 
 function evidence({ calls, replyText, input, clean }: EvidenceContext) {
   const modified = calls.some(
@@ -34,12 +34,7 @@ function evidence({ calls, replyText, input, clean }: EvidenceContext) {
           ['success', 'errorType', 'interviewMethod', 'destination', 'locationNotRequired'],
           clean,
         ),
-        ...(duplicate && {
-          duplicateBookingGuard: {
-            ownershipVerified: true,
-            ...fields(duplicate, ['interviewTime', 'interviewTimeRange', 'currentStatus'], clean),
-          },
-        }),
+        ...(duplicate && { duplicateBookingGuard: projectDuplicateBooking(duplicate, clean) }),
       };
     });
   return {

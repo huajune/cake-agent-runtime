@@ -38,6 +38,8 @@
 - 状态：现行基线
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/generator/context/sections/procedural/rules/ib.md#IB-03`
+- 落点：`src/agent/guardrail/output/topics/booking/booking-receipt.jev.ts#rule`（本轮明确拒绝报名后的回复）
+- 验证：`tests/agent/guardrail/output/jev/evaluator.service.spec.ts`
 - 落点：`src/tools/send-store-location.tool.ts#buildSendStoreLocationTool`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/tool/send-store-location.tool.spec.ts`

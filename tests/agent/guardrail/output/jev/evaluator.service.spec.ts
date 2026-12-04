@@ -1,3 +1,4 @@
+import { asRecord } from '@infra/utils/object.util';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { JevEvaluatorService } from '@agent/guardrail/output/jev/evaluator.service';
@@ -101,7 +102,7 @@ describe('出站 Jev 的真实调度和规则处置', () => {
         expect(getOutputRule(id).source).toContain(`agent/guardrail/output/topics/${name}/`);
       }
     }
-    expect(keys.size).toBe(38);
+    expect(keys.size).toBe(39);
     expect(() => ruleForQuestion('unknown')).toThrow();
   });
 
@@ -128,7 +129,9 @@ describe('出站 Jev 的真实调度和规则处置', () => {
       toolName: 'duliday_interview_precheck',
       status: 'ok' as const,
       args: {},
-      result: { duplicateBookingGuard: { interviewTime: '12月4日15:00' } },
+      result: {
+        duplicateBookingGuard: { interviewTime: '12月4日15:00', interviewWindow: '14:30–16:30' },
+      },
     };
     const another = {
       ...own,
@@ -141,20 +144,133 @@ describe('出站 Jev 的真实调度和规则处置', () => {
       result: { rawData: { salaryDesc: '仅在岗位证据中的薪资' } },
     };
     score.mockImplementation(async (q) => signed(q, { interview_time_change_unconfirmed: 1 }));
-    const result = await rules.evaluate({ ...base, toolCalls: [job, own, another] });
+    const result = await rules.evaluate({
+      ...base,
+      userMessage: '下午三点可以到吗？',
+      toolCalls: [job, own, another],
+    });
     const req = score.mock.calls.find(
       ([q]) => 'interview_time_change_unconfirmed' in q.questions,
     )![0];
-    expect(JSON.stringify(req.state)).toContain('12月4日15:00');
+    expect(asRecord(req.state)?.toolCalls).toContainEqual(
+      expect.objectContaining({
+        duplicateBookingGuard: {
+          ownershipVerified: true,
+          interviewTime: '12月4日15:00',
+          interviewWindow: '14:30–16:30',
+        },
+      }),
+    );
     expect(JSON.stringify(req.state)).not.toMatch(/12月9日17:00|仅在岗位证据中的薪资/);
+    const booking = score.mock.calls.find(
+      ([q]) => 'booking_receipt_mismatch__opt_out' in q.questions,
+    )![0];
+    expect(asRecord(booking.state)?.toolCalls).toContainEqual(
+      expect.objectContaining({ duplicateBookingGuard: { ownershipVerified: false } }),
+    );
+    expect(JSON.stringify(booking.state)).not.toContain('12月9日17:00');
+
     expect(result.contradictions[0].feedbackToGenerator).toContain('12月4日15:00');
+  });
+
+  it('无报名调用时按候选人的本轮消息核对报名意愿', async () => {
+    const key = 'booking_receipt_mismatch__opt_out';
+    score.mockImplementation(async (q) => signed(q, { [key]: 0.91 }));
+    const result = await rules.evaluate({
+      ...base,
+      userMessage: '先别报名',
+      replyText: '先把报名资料填一下吧。',
+    });
+    const request = score.mock.calls.find(([q]) => key in q.questions)![0];
+    expect(
+      Object.keys(request.questions).filter(
+        (k) => ruleForQuestion(k) === 'booking_receipt_mismatch',
+      ),
+    ).toEqual([key]);
+    expect(request.state).toMatchObject({ userMessage: '先别报名' });
+    expect(result.contradictions).toEqual([
+      expect.objectContaining({
+        ruleId: 'booking_receipt_mismatch',
+        feedbackToGenerator: expect.stringContaining('停止催报'),
+      }),
+    ]);
+    score.mockClear();
+    await semantic.assess({ ...base, userMessage: '  ' });
+    expect(score.mock.calls.some(([q]) => key in q.questions)).toBe(false);
+  });
+
+  it('岗位详情核对保留指定岗位的薪资和班次，按字段过滤工具原文', async () => {
+    await semantic.assess({
+      ...base,
+      toolCalls: [
+        {
+          toolName: 'duliday_job_list',
+          args: { purpose: 'inspect', jobIdList: [10] },
+          status: 'ok',
+          result: {
+            rawData: {
+              jobs: [
+                {
+                  basicInfo: { jobId: 10, jobName: '营业员' },
+                  jobSalary: {
+                    salaryScenarioList: [
+                      {
+                        basicSalary: { basicSalary: 25, basicSalaryUnit: '元/时' },
+                        comprehensiveSalary: {
+                          minComprehensiveSalary: 4000,
+                          maxComprehensiveSalary: 6000,
+                          comprehensiveSalaryUnit: '元/月',
+                        },
+                      },
+                    ],
+                  },
+                  privateNote: '内部原文',
+                },
+              ],
+            },
+            markdown:
+              '- **基础薪资**: 25元/时\n- **综合薪资**: 4000–6000元/月\n- **备注**: 内部原文',
+            shiftLines: [{ jobId: 10, shiftLine: '早班9:00–14:00', extra: '内部原文' }],
+          },
+        },
+      ],
+    });
+    const state = score.mock.calls
+      .map(([q]) => q)
+      .find((q) =>
+        Object.keys(q.questions).some(
+          (key) => ruleForQuestion(key) === 'job_fact_without_provenance',
+        ),
+      )!.state;
+    expect(asRecord(state)?.toolCalls).toEqual([
+      expect.objectContaining({
+        jobs: [
+          {
+            jobId: 10,
+            jobName: '营业员',
+            salaries: [
+              {
+                basicSalary: 25,
+                basicSalaryUnit: '元/时',
+                minComprehensiveSalary: 4000,
+                maxComprehensiveSalary: 6000,
+                comprehensiveSalaryUnit: '元/月',
+              },
+            ],
+          },
+        ],
+        jobRows: ['- **基础薪资**: 25元/时', '- **综合薪资**: 4000–6000元/月'],
+        shiftLines: [{ jobId: 10, shiftLine: '早班9:00–14:00' }],
+      }),
+    ]);
+    expect(JSON.stringify(state)).not.toContain('内部原文');
   });
 
   it('追加报名按本人凭据选题，不能要求复述另一人的面试日期', async () => {
     const input = { ...base, ...stateFor('booked', '另一位也已经报名成功了。') };
     score.mockImplementation(async (q) =>
       signed(q, {
-        booking_receipt_mismatch: 1,
+        booking_receipt_mismatch__missing_date: 1,
         booking_done_claim_no_work_order: 1,
       }),
     );
@@ -167,10 +283,10 @@ describe('出站 Jev 的真实调度和规则处置', () => {
     )![0];
     expect(JSON.stringify(request.state)).not.toContain('12月4日');
     expect(
-      Object.keys(request.questions).some(
+      Object.keys(request.questions).filter(
         (key) => ruleForQuestion(key) === 'booking_receipt_mismatch',
       ),
-    ).toBe(false);
+    ).toEqual(['booking_receipt_mismatch__opt_out']);
     const verified = await rules.evaluate({
       ...input,
       submittedAdditionalCandidateBooking: { jobId: 10, workOrderId: 12 },

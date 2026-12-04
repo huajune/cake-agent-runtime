@@ -43,7 +43,14 @@ function evidence({ input, calls, clean, replyText }: EvidenceContext) {
     'invite_to_group',
   ];
   return {
-    facts: { hasBooking, pending, witnessed, knownMissing, modifications },
+    facts: {
+      hasBooking,
+      hasCandidateMessage: Boolean(input.userMessage?.trim()),
+      pending,
+      witnessed,
+      knownMissing,
+      modifications,
+    },
     state: {
       replyText,
       userMessage: input.userMessage && clean(input.userMessage),
