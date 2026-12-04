@@ -1,4 +1,4 @@
-import { detectUnwrappedMetaNarration } from '@agent/guardrail/output/rules/unwrapped-meta-narration.rule';
+import { detectUnwrappedMetaNarration } from '@agent/guardrail/output/rules/reply/unwrapped-meta-narration.rule';
 
 describe('detectUnwrappedMetaNarration — observe sentinel for third-person self-narration', () => {
   it.each([

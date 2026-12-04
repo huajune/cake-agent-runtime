@@ -1,5 +1,5 @@
 // business-rules: ID-06
-import { createOutputRuleFinding } from '../output-rule-catalog';
+import { createOutputRuleFinding } from '../../output-rule-catalog';
 import type { AgentToolCall } from '@agent/generator/generator.types';
 import {
   unwrapSessionFactValue,
@@ -8,7 +8,7 @@ import {
 import { classifyStudentEligibility, type JobStudentTier } from '@resolution/job';
 import { getTurnHintValue } from '@resolution/turn-hints/reducer';
 import type { TurnHints } from '@resolution/turn-hints/turn-hint.types';
-import type { RuleContradiction } from '../output-rule.types';
+import type { RuleContradiction } from '../../output-rule.types';
 
 /**
  * 学生身份 ↔ 已推荐岗位对账（observe 哨兵 `student_acceptance_contradiction`）。

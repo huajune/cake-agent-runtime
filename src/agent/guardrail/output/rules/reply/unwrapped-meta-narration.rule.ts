@@ -1,5 +1,5 @@
-import { createOutputRuleFinding } from '../output-rule-catalog';
-import type { RuleContradiction } from '../output-rule.types';
+import { createOutputRuleFinding } from '../../output-rule-catalog';
+import type { RuleContradiction } from '../../output-rule.types';
 
 const META_NARRATION_WRAPPED_PATTERN = /^[（(][^（()）]*[）)]$/;
 /**

@@ -13,8 +13,7 @@
 - 落点：`src/agent/generator/context/sections/procedural/rules/gp.md#GP-01`
 - 落点：`src/tools/duliday-job-list.tool.ts#buildJobListTool`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#job_query_claim_without_query`
-- 落点：`src/agent/guardrail/output/rules/semantic-output.rule.ts#detectSemanticOutputFindings`
-- 落点：`src/agent/guardrail/output/semantic-output-evidence.ts#prepareSemanticOutputRequests`
+- 落点：`src/agent/guardrail/output/rules/jobs/topic.ts#job_query_claim_without_query`
 - 落点：`src/memory/short-term/message-window.service.ts#getMessages`
 - 验证：`tests/agent/generator/preparation/turn-context-resolver.spec.ts`
 - 验证：`tests/agent/generator/preparation/preparation.service.spec.ts`
@@ -59,8 +58,8 @@ R8 的配置变更见[定向迁移](../../supabase/migrations/20261110080000_rem
 - 验证：`tests/tools/tool/send-store-location.tool.spec.ts`
 - 落点：`src/tools/duliday-job-list.tool.ts#buildJobListTool`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#brand_alias_fuzzy_match_ignored`
-- 落点：`src/agent/guardrail/output/rules/semantic-output.rule.ts#detectSemanticOutputFindings`
-- 落点：`src/agent/guardrail/output/semantic-output-evidence.ts#prepareSemanticOutputRequests`
+- 落点：`src/agent/guardrail/output/rules/jobs/topic.ts#brand_alias_fuzzy_match_ignored`
+- 落点：`src/agent/guardrail/output/rules/jobs/topic.ts#requested_brand_mismatch`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#requested_brand_mismatch`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/job-list/candidate-card.util.spec.ts`
@@ -78,8 +77,7 @@ R8 的配置变更见[定向迁移](../../supabase/migrations/20261110080000_rem
 - 落点：`src/agent/generator/context/sections/procedural/rules/gp.md#GP-04`
 - 落点：`src/tools/duliday-job-list.tool.ts#buildJobListTool`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#job_fact_without_provenance`
-- 落点：`src/agent/guardrail/output/rules/semantic-output.rule.ts#detectSemanticOutputFindings`
-- 落点：`src/agent/guardrail/output/semantic-output-evidence.ts#prepareSemanticOutputRequests`
+- 落点：`src/agent/guardrail/output/rules/jobs/topic.ts#job_fact_without_provenance`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/job-list/candidate-card.util.spec.ts`
 - 验证：`tests/agent/guardrail/output/semantic-output-guard.service.spec.ts`

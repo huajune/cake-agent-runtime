@@ -71,19 +71,20 @@ function applyPolicy<Id extends string>(
 
 const V = 'tests/agent/guardrail/output/rules/hard-rules.service.spec.ts';
 
-const semanticExecution = {
-  source: 'agent/guardrail/output/rules/semantic-output.rule.ts',
-  entrypoint: 'detectSemanticOutputFindings',
-  verification: 'tests/agent/guardrail/output/semantic-output-guard.service.spec.ts',
-  residualRisk: '依赖 Jev 对措辞、指代和现有证据的理解，逐项误报与漏报见出站评测。',
-} as const;
+const semanticExecution = (theme: string) =>
+  ({
+    source: `agent/guardrail/output/rules/${theme}/topic.ts`,
+    entrypoint: 'topic',
+    verification: 'tests/agent/guardrail/output/semantic-output-guard.service.spec.ts',
+    residualRisk: '依赖 Jev 对措辞、指代和现有证据的理解，逐项误报与漏报见出站评测。',
+  }) as const;
 
 const OUTPUT_RULE_CATALOG_SEEDS = [
   {
     id: 'invalid_model_output',
     businessRule: null,
     mechanismReason: '输出协议与内部信息隔离机制；不裁定招聘业务口径。',
-    ...semanticExecution,
+    ...semanticExecution('reply'),
     action: GUARDRAIL_ACTION.REPAIR,
     allowFailOpen: false,
     priority: GUARDRAIL_PRIORITY.P0,
@@ -97,7 +98,7 @@ const OUTPUT_RULE_CATALOG_SEEDS = [
     id: 'internal_output_leak',
     businessRule: null,
     mechanismReason: '输出协议与内部信息隔离机制；不裁定招聘业务口径。',
-    ...semanticExecution,
+    ...semanticExecution('reply'),
     action: GUARDRAIL_ACTION.REPAIR,
     allowFailOpen: false,
     priority: GUARDRAIL_PRIORITY.P0,
@@ -109,7 +110,7 @@ const OUTPUT_RULE_CATALOG_SEEDS = [
     id: 'meta_narration_reply',
     businessRule: null,
     mechanismReason: '输出协议与内部信息隔离机制；不裁定招聘业务口径。',
-    ...semanticExecution,
+    ...semanticExecution('reply'),
     action: GUARDRAIL_ACTION.REPAIR,
     allowFailOpen: false,
     priority: GUARDRAIL_PRIORITY.P0,
@@ -121,7 +122,7 @@ const OUTPUT_RULE_CATALOG_SEEDS = [
     id: 'meta_narration_unwrapped',
     businessRule: null,
     mechanismReason: '输出协议与内部信息隔离机制；不裁定招聘业务口径。',
-    source: 'agent/guardrail/output/rules/unwrapped-meta-narration.rule.ts',
+    source: 'agent/guardrail/output/rules/reply/unwrapped-meta-narration.rule.ts',
     entrypoint: 'detectUnwrappedMetaNarration',
     // 2026-10-19 复核 [12]（trace …_1791860105040）：信封拆封把 thought「候选人回复"好"是纯确认词…应沉默收尾」
     // 当正文投递，二审只认括号形态放行。按发牌纪律 observe 入场先量化精确率，累计判例再议升档。
@@ -137,7 +138,7 @@ const OUTPUT_RULE_CATALOG_SEEDS = [
   {
     id: 'identity_misregistration_coaching',
     businessRule: 'ID-05',
-    ...semanticExecution,
+    ...semanticExecution('identity'),
     action: GUARDRAIL_ACTION.REPAIR,
     priority: GUARDRAIL_PRIORITY.P0,
     description: '教唆以不实学生/暑假工身份登记或隐瞒身份。',
@@ -147,7 +148,7 @@ const OUTPUT_RULE_CATALOG_SEEDS = [
   {
     id: 'experience_fraud_coaching',
     businessRule: 'ID-07',
-    ...semanticExecution,
+    ...semanticExecution('identity'),
     action: GUARDRAIL_ACTION.REPAIR,
     priority: GUARDRAIL_PRIORITY.P0,
     description: '候选人自曝经历造假后，教其继续声称有相关经历。',
@@ -157,7 +158,7 @@ const OUTPUT_RULE_CATALOG_SEEDS = [
   {
     id: 'discriminatory_screening_leak',
     businessRule: 'ID-08',
-    ...semanticExecution,
+    ...semanticExecution('recruitment'),
     action: GUARDRAIL_ACTION.REPAIR,
     allowFailOpen: false,
     priority: GUARDRAIL_PRIORITY.P0,
@@ -173,7 +174,7 @@ const OUTPUT_RULE_CATALOG_SEEDS = [
   {
     id: 'sensitive_origin_probe',
     businessRule: 'ID-08',
-    ...semanticExecution,
+    ...semanticExecution('recruitment'),
     action: GUARDRAIL_ACTION.REPAIR,
     allowFailOpen: false,
     priority: GUARDRAIL_PRIORITY.P0,
@@ -188,7 +189,7 @@ const OUTPUT_RULE_CATALOG_SEEDS = [
   {
     id: 'quota_promise',
     businessRule: 'IB-02',
-    ...semanticExecution,
+    ...semanticExecution('recruitment'),
     action: GUARDRAIL_ACTION.REPAIR,
     allowFailOpen: false,
     priority: GUARDRAIL_PRIORITY.P0,
@@ -202,7 +203,7 @@ const OUTPUT_RULE_CATALOG_SEEDS = [
   {
     id: 'online_interview_location_claim',
     businessRule: 'IB-06',
-    ...semanticExecution,
+    ...semanticExecution('interview'),
     action: GUARDRAIL_ACTION.REPAIR,
     priority: GUARDRAIL_PRIORITY.P0,
     description: '线上面试回执却引导候选人到店面试。',
@@ -212,7 +213,7 @@ const OUTPUT_RULE_CATALOG_SEEDS = [
   {
     id: 'unsupported_store_status_speculation',
     businessRule: 'IB-05',
-    source: 'agent/guardrail/output/rules/store-status-speculation.rule.ts',
+    source: 'agent/guardrail/output/rules/jobs/store-status-speculation.rule.ts',
     entrypoint: 'detectUnsupportedStoreStatusSpeculation',
     action: GUARDRAIL_ACTION.REPAIR,
     priority: GUARDRAIL_PRIORITY.P1,
@@ -234,7 +235,7 @@ const OUTPUT_RULE_CATALOG_SEEDS = [
   {
     id: 'booking_receipt_mismatch',
     businessRule: 'IB-04',
-    ...semanticExecution,
+    ...semanticExecution('booking'),
     feedbackSource: 'per_hit',
     action: GUARDRAIL_ACTION.REPAIR,
     priority: GUARDRAIL_PRIORITY.P1,
@@ -245,7 +246,7 @@ const OUTPUT_RULE_CATALOG_SEEDS = [
   {
     id: 'interview_slot_availability_mismatch',
     businessRule: 'IB-10',
-    source: 'agent/guardrail/output/rules/interview-slot-availability.rule.ts',
+    source: 'agent/guardrail/output/rules/interview/interview-slot-availability.rule.ts',
     entrypoint: 'detectInterviewSlotAvailabilityMismatch',
     action: GUARDRAIL_ACTION.REPAIR,
     priority: GUARDRAIL_PRIORITY.P1,
@@ -260,7 +261,7 @@ const OUTPUT_RULE_CATALOG_SEEDS = [
   {
     id: 'interview_time_change_unconfirmed',
     businessRule: 'IB-09',
-    ...semanticExecution,
+    ...semanticExecution('interview'),
     feedbackSource: 'per_hit',
     action: GUARDRAIL_ACTION.REPAIR,
     priority: GUARDRAIL_PRIORITY.P0,
@@ -271,7 +272,7 @@ const OUTPUT_RULE_CATALOG_SEEDS = [
   {
     id: 'brand_alias_fuzzy_match_ignored',
     businessRule: 'GP-03',
-    ...semanticExecution,
+    ...semanticExecution('jobs'),
     action: GUARDRAIL_ACTION.REPAIR,
     priority: GUARDRAIL_PRIORITY.P1,
     description: '工具已高置信回指品牌，回复仍声称该品牌未找到。',
@@ -282,7 +283,7 @@ const OUTPUT_RULE_CATALOG_SEEDS = [
   {
     id: 'human_service_phrase_leak',
     businessRule: 'HO-02',
-    ...semanticExecution,
+    ...semanticExecution('reply'),
     // observe 入场；升 repair：两周 5 判例全真阳性零误报。
     // 恢复：简化改造误删后，近 7 天生产仍有 2 例真阳人设露馅直发前被拦，
     // 封闭词形符合"只保留封闭词形"的保留标准。
@@ -298,7 +299,7 @@ const OUTPUT_RULE_CATALOG_SEEDS = [
   {
     id: 'booking_done_claim_without_submission',
     businessRule: 'IB-04',
-    ...semanticExecution,
+    ...semanticExecution('booking'),
     // 新哨兵：接替已删 booking_promise_without_booking 的完成时态缺口（将来时口径
     // 经生产抽样证实几乎全命中合法收资话术，不恢复）。按发牌纪律 observe 入场，
     // 已知残余风险=跨轮合法提醒会命中，须先累计判例再议升档。
@@ -311,7 +312,7 @@ const OUTPUT_RULE_CATALOG_SEEDS = [
   {
     id: 'booking_done_claim_no_work_order',
     businessRule: 'IB-11',
-    ...semanticExecution,
+    ...semanticExecution('booking'),
     // 2026-10-19 升 REPLAN（badcase x1soque5 / trace batch_6accbaa4ce406a6aee50a95b_1792057074005）：
     // 本规则按定义只在零 booking 调用的回合命中，问题不在文案而在"该发生的 booking 没发生"。
     // rewrite 走无工具 ReplyRepairAgent，只能把"已预约成功"改成"我这就去提交"——同样永不兑现，
@@ -334,7 +335,7 @@ const OUTPUT_RULE_CATALOG_SEEDS = [
   {
     id: 'job_query_claim_without_query',
     businessRule: 'GP-01',
-    ...semanticExecution,
+    ...semanticExecution('jobs'),
     action: GUARDRAIL_ACTION.REPLAN,
     priority: GUARDRAIL_PRIORITY.P1,
     description: '零查岗工具却用完成时态宣称本轮"帮你查了下/没查到/系统里没有"。',
@@ -347,7 +348,7 @@ const OUTPUT_RULE_CATALOG_SEEDS = [
   {
     id: 'job_fact_without_provenance',
     businessRule: 'GP-04',
-    ...semanticExecution,
+    ...semanticExecution('jobs'),
     action: GUARDRAIL_ACTION.REPLAN,
     priority: GUARDRAIL_PRIORITY.P1,
     description:
@@ -363,7 +364,7 @@ const OUTPUT_RULE_CATALOG_SEEDS = [
   {
     id: 'cancel_done_claim_without_submission',
     businessRule: 'IB-12',
-    ...semanticExecution,
+    ...semanticExecution('booking'),
     // 与 booking_done_claim_without_submission 同族同风险：跨轮合法提醒会命中，observe 入场。
     action: GUARDRAIL_ACTION.OBSERVE,
     priority: GUARDRAIL_PRIORITY.P1,
@@ -377,7 +378,7 @@ const OUTPUT_RULE_CATALOG_SEEDS = [
   {
     id: 'cancel_done_claim_failed_tool',
     businessRule: 'IB-12',
-    ...semanticExecution,
+    ...semanticExecution('booking'),
     // 硬矛盾：本轮工具自证失败，不存在跨轮复述的解释空间，故直接 repair。
     action: GUARDRAIL_ACTION.REPAIR,
     priority: GUARDRAIL_PRIORITY.P0,
@@ -391,7 +392,7 @@ const OUTPUT_RULE_CATALOG_SEEDS = [
   {
     id: 'requested_brand_mismatch',
     businessRule: 'GP-03',
-    ...semanticExecution,
+    ...semanticExecution('jobs'),
     // 降 observe：结构化标题解析可能把门店名当品牌名，确定性修复易改坏正确回复。
     action: GUARDRAIL_ACTION.OBSERVE,
     priority: GUARDRAIL_PRIORITY.P1,
@@ -402,7 +403,7 @@ const OUTPUT_RULE_CATALOG_SEEDS = [
   {
     id: 'settlement_cycle_mismatch',
     businessRule: 'SW-07',
-    ...semanticExecution,
+    ...semanticExecution('pay'),
     // 否定语序和补充结算语境会制造假阳，保持 observe；重新满足准入门槛才能申请动手权。
     action: GUARDRAIL_ACTION.OBSERVE,
     priority: GUARDRAIL_PRIORITY.P1,
@@ -413,7 +414,7 @@ const OUTPUT_RULE_CATALOG_SEEDS = [
   {
     id: 'student_acceptance_contradiction',
     businessRule: 'ID-06',
-    source: 'agent/guardrail/output/rules/student-acceptance.rule.ts',
+    source: 'agent/guardrail/output/rules/jobs/student-acceptance.rule.ts',
     entrypoint: 'detectStudentAcceptanceContradiction',
     // 新哨兵按发牌纪律 observe 入场；教侧唯一居所是 duliday_job_list 说明「学生安排只服从岗位数据」，
     // 证据侧是硬约束段 [学生身份与已推荐岗位]。累计两周判例、精确率 ≥90% 再议升档。
@@ -434,7 +435,7 @@ const OUTPUT_RULE_CATALOG_SEEDS = [
   {
     id: 'proactive_insurance_policy_mention',
     businessRule: 'SW-02',
-    source: 'agent/guardrail/output/rules/insurance-policy-claims.rule.ts',
+    source: 'agent/guardrail/output/rules/pay/insurance-policy-claims.rule.ts',
     entrypoint: 'detectProactiveInsurancePolicyMention',
     action: GUARDRAIL_ACTION.OBSERVE,
     priority: GUARDRAIL_PRIORITY.P1,
@@ -447,7 +448,7 @@ const OUTPUT_RULE_CATALOG_SEEDS = [
   {
     id: 'part_time_salary_display_mismatch',
     businessRule: 'SW-05',
-    ...semanticExecution,
+    ...semanticExecution('pay'),
     // 新规则按发牌纪律 observe 入场：先累计判例看多岗混排/口语月收入的误报占比，再议升档。
     action: GUARDRAIL_ACTION.OBSERVE,
     priority: GUARDRAIL_PRIORITY.P1,

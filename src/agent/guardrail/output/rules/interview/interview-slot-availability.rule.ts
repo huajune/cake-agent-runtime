@@ -1,7 +1,7 @@
 // business-rules: IB-10
-import { createOutputRuleFinding } from '../output-rule-catalog';
+import { createOutputRuleFinding } from '../../output-rule-catalog';
 import type { AgentToolCall } from '@shared-types/agent-telemetry.types';
-import { asRecord, type RuleContradiction } from '../output-rule.types';
+import { asRecord, type RuleContradiction } from '../../output-rule.types';
 import { isToolSuccess } from '@agent/generator/tool-call-analysis';
 
 type AuthoritativeSlot = {
@@ -84,49 +84,49 @@ function isSameDayDeadline(slot: AuthoritativeSlot): boolean {
   return slot.registrationDeadline?.slice(0, 10) === slot.date;
 }
 
-/**
- * precheck 已对完整日期时间和报名截止时间做过一次确定性裁决，生成模型只能渲染结果：
- * - 不得把 bookingAllowed=true 的日期说成已过截止；
- * - 候选人未指定日期时，不得展示后续日期却漏掉最早可约日期；
- * - 同日截止不得改写为“提前一天报名”。
- */
+function expiredAvailableSlot(text: string, slots: AuthoritativeSlot[]): string | undefined {
+  const slot = slots.find(({ date }) => {
+    const clause = clauseContainingDate(text, date);
+    return clause !== null && EXPIRED_CLAIM_PATTERN.test(clause);
+  });
+  if (slot) return `precheck 判定 ${slot.date} 可约，回复却在同一分句声称已过截止或不可约`;
+}
+
+function wrongRegistrationDeadline(text: string, slots: AuthoritativeSlot[]): string | undefined {
+  if (
+    PREVIOUS_DAY_DEADLINE_PATTERN.test(text) &&
+    slots.some((slot) => isSameDayDeadline(slot) && mentionsDate(text, slot.date))
+  ) {
+    return 'precheck 返回的报名截止日在面试当天，回复却改写为“提前一天报名”';
+  }
+}
+
+function missingEarliestSlot(
+  text: string,
+  slots: AuthoritativeSlot[],
+  hasRequestedDate: boolean,
+): string | undefined {
+  const [earliest, ...later] = slots;
+  if (
+    !hasRequestedDate &&
+    earliest &&
+    !mentionsDate(text, earliest.date) &&
+    later.some((slot) => mentionsDate(text, slot.date))
+  ) {
+    return `候选人未指定日期，回复展示了后续时段却漏掉 precheck 返回的最早可约日期 ${earliest.date}`;
+  }
+}
+
 export function detectInterviewSlotAvailabilityMismatch(
   replyText: string,
   toolCalls: readonly AgentToolCall[],
 ): RuleContradiction | null {
   const authority = readLatestAuthoritativeSlots(toolCalls);
-  if (!authority || authority.slots.length === 0) return null;
-
-  for (const slot of authority.slots) {
-    const clause = clauseContainingDate(replyText, slot.date);
-    if (clause && EXPIRED_CLAIM_PATTERN.test(clause)) {
-      return createOutputRuleFinding(
-        'interview_slot_availability_mismatch',
-        `precheck 判定 ${slot.date} 可约，回复却在同一分句声称已过截止或不可约`,
-      );
-    }
-  }
-
-  const mentionedSlots = authority.slots.filter((slot) => mentionsDate(replyText, slot.date));
-  if (PREVIOUS_DAY_DEADLINE_PATTERN.test(replyText) && mentionedSlots.some(isSameDayDeadline)) {
-    return createOutputRuleFinding(
-      'interview_slot_availability_mismatch',
-      'precheck 返回的报名截止日在面试当天，回复却改写为“提前一天报名”',
-    );
-  }
-
-  const earliest = authority.slots[0];
-  if (
-    !authority.hasRequestedDate &&
-    earliest &&
-    !mentionsDate(replyText, earliest.date) &&
-    authority.slots.slice(1).some((slot) => mentionsDate(replyText, slot.date))
-  ) {
-    return createOutputRuleFinding(
-      'interview_slot_availability_mismatch',
-      `候选人未指定日期，回复展示了后续时段却漏掉 precheck 返回的最早可约日期 ${earliest.date}`,
-    );
-  }
-
-  return null;
+  if (!authority?.slots.length) return null;
+  const { slots, hasRequestedDate } = authority;
+  const reason =
+    expiredAvailableSlot(replyText, slots) ??
+    wrongRegistrationDeadline(replyText, slots) ??
+    missingEarliestSlot(replyText, slots, hasRequestedDate);
+  return reason ? createOutputRuleFinding('interview_slot_availability_mismatch', reason) : null;
 }

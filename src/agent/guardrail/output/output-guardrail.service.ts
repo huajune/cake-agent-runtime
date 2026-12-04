@@ -38,7 +38,7 @@ import { OUTPUT_SEMANTIC_UNAVAILABLE } from './semantic-output-guard.service';
 import {
   buildStudentAcceptanceEvidence,
   type StudentAcceptanceEvidence,
-} from './rules/student-acceptance.rule';
+} from './rules/jobs/student-acceptance.rule';
 import { asRecord, type RuleContradiction } from './output-rule.types';
 import { OutboundReplySanitizer } from './sanitizer/outbound-reply-sanitizer';
 

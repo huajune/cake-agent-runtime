@@ -1,4 +1,4 @@
-import { detectInterviewSlotAvailabilityMismatch } from '@agent/guardrail/output/rules/interview-slot-availability.rule';
+import { detectInterviewSlotAvailabilityMismatch } from '@agent/guardrail/output/rules/interview/interview-slot-availability.rule';
 import type { AgentToolCall } from '@agent/generator/generator.types';
 
 function precheckCall(requestedDate?: string): AgentToolCall {

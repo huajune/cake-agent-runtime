@@ -1,6 +1,8 @@
 import type { RuleCheckInput } from '@agent/guardrail/output/rules/hard-rules.service';
-import type { SemanticOutputRuleId } from '@agent/guardrail/output/rules/semantic-output.rule';
-import { prepareSemanticOutputRequests } from '@agent/guardrail/output/semantic-output-evidence';
+import {
+  prepareSemanticOutputRequests,
+  type SemanticOutputRuleId,
+} from '@agent/guardrail/output/rules/topics';
 
 export function evidenceFor(
   id: SemanticOutputRuleId,

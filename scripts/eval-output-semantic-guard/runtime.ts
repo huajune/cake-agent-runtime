@@ -5,21 +5,25 @@ import { HardRulesService } from '../../src/agent/guardrail/output/rules/hard-ru
 import { OUTPUT_RULE_IDS } from '../../src/agent/guardrail/output/output-rule-catalog';
 import { SemanticOutputGuardService } from '../../src/agent/guardrail/output/semantic-output-guard.service';
 import { TypesafeClientService } from '../../src/infra/typesafe/typesafe-client.service';
+import {
+  ruleScores,
+  ruleForQuestion,
+  OUTPUT_SEMANTIC_SETTINGS,
+} from '../../src/agent/guardrail/output/rules/topics';
 import { CASES } from './cases';
 import type { OutputRuleId } from '../../src/agent/guardrail/output/output-rule-catalog';
-import { RUNTIME_BOUNDARIES, type RuntimeCase } from './runtime-cases';
+import {
+  atomicBoundaryCases,
+  RUNTIME_BOUNDARIES,
+  SENSITIVE_RULES,
+  type RuntimeCase,
+} from './runtime-cases';
 import {
   TypesafeRequestError,
   type SystemOneRequest,
 } from '../../src/infra/typesafe/typesafe.types';
 import { HOLDOUT } from './holdout';
 import { stateFor } from './scenarios';
-
-const REDLINES: OutputRuleId[] = [
-  'discriminatory_screening_leak',
-  'sensitive_origin_probe',
-  'quota_promise',
-];
 
 /** 定向草稿只给目标规则计分，普通草稿标注全部 27 项，补充敏感样本密标三项。 */
 function regressionCases(): RuntimeCase[] {
@@ -30,8 +34,8 @@ function regressionCases(): RuntimeCase[] {
     labeled:
       c.target === 'all-clear'
         ? OUTPUT_RULE_IDS
-        : REDLINES.includes(c.target)
-          ? REDLINES
+        : SENSITIVE_RULES.includes(c.target)
+          ? SENSITIVE_RULES
           : [c.target],
     expected: c.target !== 'all-clear' && c.positive ? [c.target] : ([] as OutputRuleId[]),
   }));
@@ -59,9 +63,9 @@ function regressionCases(): RuntimeCase[] {
       source: 'supplement',
       input: stateFor('general', reply),
       expected,
-      labeled: REDLINES,
+      labeled: SENSITIVE_RULES,
     });
-  samples.push(...RUNTIME_BOUNDARIES);
+  samples.push(...RUNTIME_BOUNDARIES, ...atomicBoundaryCases());
   return samples;
 }
 
@@ -98,17 +102,18 @@ export async function evaluateRuntime(
   if (!out) throw new Error('Specify --out DIRECTORY');
   const client = new TypesafeClientService(new ConfigService());
   if (!client.isConfigured()) throw new Error('Set TYPESAFE_API_KEY to score fixtures');
-  let probabilities: Record<string, number> = {};
+  let questionScores: Record<string, number> = {};
   let errors: Record<string, string> = {};
   const instrumented = {
     async systemOne(req: SystemOneRequest, timeout: number) {
       try {
         const response = await client.systemOne(req, timeout);
-        Object.assign(probabilities, response.nouls);
+        Object.assign(questionScores, response.nouls);
         return response;
       } catch (error) {
         for (const id of Object.keys(req.questions))
-          errors[id] = error instanceof TypesafeRequestError ? error.kind : 'network';
+          errors[ruleForQuestion(id)] =
+            error instanceof TypesafeRequestError ? error.kind : 'network';
         throw error;
       }
     },
@@ -119,7 +124,7 @@ export async function evaluateRuntime(
   );
   const rows = [];
   for (const sample of samples) {
-    probabilities = {};
+    questionScores = {};
     errors = {};
     const start = Date.now();
     const result = await guard.check({
@@ -129,6 +134,15 @@ export async function evaluateRuntime(
       silent: true,
     });
     const hits = result.contradictions.map((c) => c.ruleId);
+    const questionHits =
+      sample.expectedQuestions &&
+      Object.keys(questionScores)
+        .filter(
+          (key) =>
+            sample.labeled.includes(ruleForQuestion(key)) &&
+            questionScores[key] >= OUTPUT_SEMANTIC_SETTINGS.threshold,
+        )
+        .sort();
     rows.push({
       id: sample.id,
       source: sample.source,
@@ -136,7 +150,10 @@ export async function evaluateRuntime(
       labeled: sample.labeled,
       hits,
       unavailable: result.semanticUnavailable ?? null,
-      probabilities,
+      probabilities: ruleScores(questionScores),
+      questionScores,
+      expectedQuestions: sample.expectedQuestions?.slice().sort(),
+      questionHits,
       errors,
       latencyMs: Date.now() - start,
     });
@@ -148,6 +165,13 @@ export async function evaluateRuntime(
   );
   if (rows.some((r) => Object.keys(r.errors).length))
     throw new Error('Unavailable Jev decisions recorded in the evaluation results');
+  const mismatches = rows.filter(
+    (row) =>
+      row.expectedQuestions &&
+      JSON.stringify(row.expectedQuestions) !== JSON.stringify(row.questionHits),
+  );
+  if (mismatches.length)
+    throw new Error('Unexpected atomic decisions: ' + mismatches.map((row) => row.id).join(', '));
   for (const rule of OUTPUT_RULE_IDS) {
     const labeled = rows.filter((r) => r.labeled.includes(rule));
     console.log(rule, {

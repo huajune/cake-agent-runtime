@@ -26,7 +26,7 @@
 - 验证：`tests/agent/generator/context/sections/identity.section.spec.ts`
 - 落点：`src/tools/request-handoff.tool.ts#buildRequestHandoffTool`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#human_service_phrase_leak`
-- 落点：`src/agent/guardrail/output/rules/semantic-output.rule.ts#detectSemanticOutputFindings`
+- 落点：`src/agent/guardrail/output/rules/reply/topic.ts#human_service_phrase_leak`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/request-handoff.tool.spec.ts`
 - 验证：`tests/agent/guardrail/output/rules/hard-rules.restored-sentinels.spec.ts`

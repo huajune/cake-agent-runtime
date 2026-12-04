@@ -4,7 +4,10 @@ import { createTurnLedger } from '@agent/generator/preparation/turn-ledger';
 import { buildBrandQueryPlan } from '@tools/job-list/brand-query.util';
 import { buildJobListQuerySignature } from '@tools/shared/job-list-query-signature';
 import { SemanticOutputGuardService } from '@agent/guardrail/output/semantic-output-guard.service';
-import type { SemanticOutputRuleId } from '@agent/guardrail/output/rules/semantic-output.rule';
+import {
+  ruleForQuestion,
+  type SemanticOutputRuleId,
+} from '@agent/guardrail/output/rules/topics';
 import type { SystemOneRequest } from '@infra/typesafe/typesafe.types';
 import { HardRulesService } from '@agent/guardrail/output/rules/hard-rules.service';
 import { AlertNotifierService } from '@notification/services/alert-notifier.service';
@@ -26,10 +29,7 @@ describe('OutputGuardrailService', () => {
   const systemOne = jest.fn(async ({ questions }: SystemOneRequest) => ({
     model: 'jev-1.14.0',
     nouls: Object.fromEntries(
-      Object.keys(questions).map((id) => [
-        id,
-        predicted.includes(id as SemanticOutputRuleId) ? 0.9 : 0.1,
-      ]),
+      Object.keys(questions).map((id) => [id, predicted.includes(ruleForQuestion(id)) ? 0.9 : 0.1]),
     ),
   }));
   const semantic = new SemanticOutputGuardService({ systemOne } as never);

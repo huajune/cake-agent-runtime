@@ -150,8 +150,12 @@ const AUXILIARY_PROMPTS: readonly PromptSurface[] = [
   { id: 'repeat-query-guidance', source: 'src/tools/shared/job-list-query-signature.ts' },
   { id: 'guardrail-catalog', source: 'src/agent/guardrail/output/output-rule-catalog.ts' },
   {
-    id: 'semantic-output-feedback',
-    source: 'src/agent/guardrail/output/rules/semantic-output.rule.ts',
+    id: 'booking-receipt-feedback',
+    source: 'src/agent/guardrail/output/rules/booking/topic.ts',
+  },
+  {
+    id: 'interview-change-feedback',
+    source: 'src/agent/guardrail/output/rules/interview/topic.ts',
   },
   {
     id: 'internal-info-feedback',
@@ -287,7 +291,7 @@ describe('prompt example shape CI guard', () => {
     expect(PROMPT_SECTION_BUILDERS).toHaveLength(13);
     expect(TOOL_DESCRIPTION_BUILDERS.length).toBeGreaterThanOrEqual(13);
     expect(EXTRACTION_PROMPTS).toHaveLength(1);
-    expect(AUXILIARY_PROMPTS).toHaveLength(16);
+    expect(AUXILIARY_PROMPTS).toHaveLength(17);
     expect(new Set(ALL_SURFACES.map((surface) => surface.id)).size).toBe(ALL_SURFACES.length);
   });
 

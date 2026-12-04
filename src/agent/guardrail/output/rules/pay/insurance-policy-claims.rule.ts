@@ -1,5 +1,5 @@
 // business-rules: SW-02
-import { createOutputRuleFinding } from '../output-rule-catalog';
+import { createOutputRuleFinding } from '../../output-rule-catalog';
 import type { AgentToolCall } from '@shared-types/agent-telemetry.types';
 import { asRecord } from '@infra/utils/object.util';
 

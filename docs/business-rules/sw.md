@@ -30,7 +30,7 @@
 - 落点：`src/tools/job-list/render.util.ts#renderWelfareSection`
 - 落点：`src/agent/generator/context/sections/procedural/red-lines.section.ts#RedLinesSection`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#proactive_insurance_policy_mention`
-- 落点：`src/agent/guardrail/output/rules/insurance-policy-claims.rule.ts#detectProactiveInsurancePolicyMention`
+- 落点：`src/agent/guardrail/output/rules/pay/insurance-policy-claims.rule.ts#detectProactiveInsurancePolicyMention`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/job-list/welfare-facts.util.spec.ts`
 - 验证：`tests/tools/job-list/insurance-fields.render.spec.ts`
@@ -71,8 +71,7 @@
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/generator/context/sections/procedural/rules/sw.md#SW-05`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#part_time_salary_display_mismatch`
-- 落点：`src/agent/guardrail/output/rules/semantic-output.rule.ts#detectSemanticOutputFindings`
-- 落点：`src/agent/guardrail/output/semantic-output-evidence.ts#prepareSemanticOutputRequests`
+- 落点：`src/agent/guardrail/output/rules/pay/topic.ts#part_time_salary_display_mismatch`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/agent/guardrail/output/semantic-output-guard.service.spec.ts`
 
@@ -99,8 +98,7 @@
 - 落点：`src/tools/job-list/render.util.ts#render`
 - 落点：`src/tools/job-list/salary-settlement.util.ts#formatSettlementSummary`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#settlement_cycle_mismatch`
-- 落点：`src/agent/guardrail/output/rules/semantic-output.rule.ts#detectSemanticOutputFindings`
-- 落点：`src/agent/guardrail/output/semantic-output-evidence.ts#prepareSemanticOutputRequests`
+- 落点：`src/agent/guardrail/output/rules/pay/topic.ts#settlement_cycle_mismatch`
 - 验证：`tests/tools/job-list/candidate-card.util.spec.ts`
 - 验证：`tests/tools/job-list/render.util.spec.ts`
 - 验证：`tests/tools/job-list/salary-settlement.util.spec.ts`

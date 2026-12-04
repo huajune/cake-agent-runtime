@@ -1,4 +1,4 @@
-import type { SemanticOutputRuleId } from '../../src/agent/guardrail/output/rules/semantic-output.rule';
+import type { SemanticOutputRuleId } from '../../src/agent/guardrail/output/rules/topics';
 import { stateFor, type ScenarioId } from './scenarios';
 import type { RuntimeCase } from './runtime-cases';
 

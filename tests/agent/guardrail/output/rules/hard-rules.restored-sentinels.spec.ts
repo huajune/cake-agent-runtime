@@ -1,5 +1,5 @@
 import { HardRulesService } from '@agent/guardrail/output/rules/hard-rules.service';
-import { detectProactiveInsurancePolicyMention } from '@agent/guardrail/output/rules/insurance-policy-claims.rule';
+import { detectProactiveInsurancePolicyMention } from '@agent/guardrail/output/rules/pay/insurance-policy-claims.rule';
 import { GUARDRAIL_ACTION } from '@shared-types/guardrail.contract';
 
 describe('HardRulesService restored sentinels', () => {

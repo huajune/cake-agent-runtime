@@ -1,10 +1,10 @@
 // business-rules: IB-05
-import { createOutputRuleFinding } from '../output-rule-catalog';
+import { createOutputRuleFinding } from '../../output-rule-catalog';
 import type { AgentToolCall } from '@shared-types/agent-telemetry.types';
 import { asRecord } from '@infra/utils/object.util';
 import { TOOL_ERROR_TYPES } from '@tools/shared/tool-error-types';
 import { classifyBookingFailure } from '@tools/shared/tool-failure-handoff.util';
-import type { RuleContradiction } from '../output-rule.types';
+import type { RuleContradiction } from '../../output-rule.types';
 
 /**
  * 门店运营状态断言（封闭词形）：招满/名额已满/满员/招够/关店/搬迁/装修/下架/门店调整。

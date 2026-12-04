@@ -54,7 +54,7 @@
 
 ### 出站守卫逐场景替换结论
 
-27 项出站守卫中，22 项由 Jev 直接判定，5 项由本地规则判定。选择标准是 12 月 3 日同一批定向样本上分组提问的判断正确数，21 项提高，报名回执核对持平。工单、查岗和薪资仍取自真实工具与会话记忆。每项沿用原有编号及观察、修复或重规划处置。[规则目录](../../src/agent/guardrail/output/output-rule-catalog.ts) · [22 项问题](../../src/agent/guardrail/output/rules/semantic-output.rule.ts) · [当前接线逐项复测](../technical/jev-output-guard-eval-2026-12-04/README.md)
+27 项出站守卫中，22 项由 Jev 直接判定，5 项由本地规则判定。选择标准是 12 月 3 日同一批定向样本上分组提问的判断正确数，21 项提高，报名回执核对持平。工单、查岗和薪资仍取自真实工具与会话记忆。每项沿用原有编号及观察、修复或重规划处置。[规则目录](../../src/agent/guardrail/output/output-rule-catalog.ts) · [出站守卫主题入口](../../src/agent/guardrail/output/rules/topics.ts) · [当前接线逐项复测](../technical/jev-output-guard-eval-2026-12-04/README.md)
 
 下表逐项对照 244 条定向样本。两列数字均为**误报数 / 漏报数**，误报包括观察档的误告警。旧规则使用切换前的代码，Jev 使用相同样本、分组提问、固定阈值 0.7。多数场景只有 4 条违规、4 条合规，表内精度只描述这批样本。另有 12 条普通回复在全部 27 项下均获两种方法正确放行。[完整精确率、召回率及生产误报复核](../technical/jev-output-guard-eval-2026-12-03/README.md)
 
@@ -90,4 +90,4 @@
 
 12 月 3 日先接入的三项敏感判定在 65 条草稿的 195 个标签上均正确。12 月 4 日扩大到 22 项后，使用真实出站入口重新评分，按每项已有标签核对误报、漏报和服务可用性。[首次三项复测](../technical/jev-output-guard-eval-2026-12-03/runtime.jsonl) · [扩大接入后的复测](../technical/jev-output-guard-eval-2026-12-04/README.md)
 
-代码固定 `jev-1.14.0`、阈值 0.7、每次请求预算 1500 毫秒。正文先做脱敏，成功预检表单逐行一致的字段在本地排除。按需要并行提交格式、诚信、敏感业务、岗位、预约和薪资问题。敏感三项只接收待发正文，其他组按问题取工具回执或有角色的会话证据。执行档问题无有效评分时走 `output_semantic_unavailable`；只涉及观察档的请求失败会记录日志。修复或重生成的草稿再次审查。[判定服务](../../src/agent/guardrail/output/semantic-output-guard.service.ts) · [分组证据](../../src/agent/guardrail/output/semantic-output-evidence.ts) · [Runner](../../src/agent/runner/agent-runner.service.ts)
+代码固定 `jev-1.14.0`、阈值 0.7、每次请求预算 1500 毫秒。正文先做脱敏，成功预检表单逐行一致的字段在本地排除。按回复规范、候选人诚信、招聘沟通边界、岗位匹配、面试安排、报名与取消、薪资福利七个主题并行判定。复合规则分别给每个子问题评分，任一项达到阈值就按原规则处置一次。敏感三项只接收待发正文，其他组按问题取工具回执或有角色的会话证据。执行档问题无有效评分时走 `output_semantic_unavailable`；只涉及观察档的请求失败会记录日志。修复或重生成的草稿再次审查。[判定服务](../../src/agent/guardrail/output/semantic-output-guard.service.ts) · [主题与证据入口](../../src/agent/guardrail/output/rules/topics.ts) · [Runner](../../src/agent/runner/agent-runner.service.ts)

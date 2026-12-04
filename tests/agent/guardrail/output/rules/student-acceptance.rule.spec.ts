@@ -6,7 +6,7 @@ import {
   detectStudentAcceptanceContradiction,
   findStudentAcceptanceClaim,
   type StudentAcceptanceEvidence,
-} from '@agent/guardrail/output/rules/student-acceptance.rule';
+} from '@agent/guardrail/output/rules/jobs/student-acceptance.rule';
 import type { RecommendedJobSummary } from '@resolution/job/types';
 import { createTurnLedger } from '@agent/generator/preparation/turn-ledger';
 import { sessionFactsOf } from '../../../../helpers/session-facts.fixture';

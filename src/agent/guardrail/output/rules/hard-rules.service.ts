@@ -16,16 +16,9 @@ import {
   GUARDRAIL_DATA_SENSITIVITY,
 } from '@shared-types/guardrail.contract';
 import { SemanticOutputGuardService } from '../semantic-output-guard.service';
-import { detectSemanticOutputFindings } from './semantic-output.rule';
+import { detectLocalOutputFindings, detectSemanticOutputFindings } from './topics';
 import type { TypesafeErrorKind } from '@infra/typesafe/typesafe.types';
-import { detectInterviewSlotAvailabilityMismatch } from './interview-slot-availability.rule';
-import { detectProactiveInsurancePolicyMention } from './insurance-policy-claims.rule';
-import { detectUnwrappedMetaNarration } from './unwrapped-meta-narration.rule';
-import {
-  detectStudentAcceptanceContradiction,
-  type StudentAcceptanceEvidence,
-} from './student-acceptance.rule';
-import { detectUnsupportedStoreStatusSpeculation } from './store-status-speculation.rule';
+import type { StudentAcceptanceEvidence } from './jobs/student-acceptance.rule';
 import { deriveRulePolicy, type RuleContradiction } from '../output-rule.types';
 import { isOutputRuleId, type OutputRuleId } from '../output-rule-catalog';
 
@@ -105,7 +98,7 @@ interface RuleCheckResult {
  * 既有运行时 override 仍可把规则临时降为 observe 或关闭。catalog 还登记少量 observe 哨兵：只记录不拦截，
  * 供 badcase 发现与升档判例累计。
  *
- * 规则维护：检测器按领域拆在 `output/rules/*.rule.ts`，本 service 只负责调度和告警。
+ * 规则维护：检测器按领域拆在 `output/rules/<主题>/topic.ts`，本 service 只负责调度和告警。
  */
 @Injectable()
 export class HardRulesService {
@@ -132,18 +125,7 @@ export class HardRulesService {
     const text = params.replyText?.trim();
     if (!text) return this.resolve(params, []);
     const toolCalls = params.toolCalls ?? [];
-    const local = [
-      detectUnwrappedMetaNarration(text),
-      detectUnsupportedStoreStatusSpeculation(text, toolCalls),
-      detectInterviewSlotAvailabilityMismatch(text, toolCalls),
-      detectStudentAcceptanceContradiction(text, toolCalls, params.studentAcceptance),
-      detectProactiveInsurancePolicyMention(
-        text,
-        params.userMessage,
-        params.recentUserTexts,
-        toolCalls,
-      ),
-    ].filter((rule): rule is RuleContradiction => rule !== null);
+    const local = detectLocalOutputFindings(params, text);
     const semantic = await this.semanticGuard.assess(params);
     const result = this.resolve(params, [
       ...local,

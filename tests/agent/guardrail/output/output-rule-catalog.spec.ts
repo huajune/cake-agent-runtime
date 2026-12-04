@@ -1,4 +1,3 @@
-import { OUTPUT_SEMANTIC_RULE_IDS } from '@agent/guardrail/output/rules/semantic-output.rule';
 import { existsSync, readFileSync, readdirSync } from 'fs';
 import { dirname, join, posix, resolve } from 'path';
 import * as ts from 'typescript';
@@ -32,18 +31,24 @@ function validateExecutionCatalog(sources: Sources, catalog: readonly Registrati
     ]),
   );
   const service = parsed.get(SERVICE)!;
-  const imports = new Map<string, string>();
-  for (const statement of service.statements) {
-    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier))
-      continue;
-    const bindings = statement.importClause?.namedBindings;
-    if (!bindings || !ts.isNamedImports(bindings)) continue;
-    const source = posix.normalize(join(dirname(SERVICE), `${statement.moduleSpecifier.text}.ts`));
-    for (const binding of bindings.elements) {
-      imports.set(binding.name.text, `${source}#${(binding.propertyName ?? binding.name).text}`);
+  function importsFor(file: ts.SourceFile) {
+    const imports = new Map<string, string>();
+    for (const statement of file.statements) {
+      if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier))
+        continue;
+      const bindings = statement.importClause?.namedBindings;
+      if (!bindings || !ts.isNamedImports(bindings)) continue;
+      const source = posix.normalize(
+        join(dirname(file.fileName), `${statement.moduleSpecifier.text}.ts`),
+      );
+      for (const binding of bindings.elements) {
+        imports.set(binding.name.text, `${source}#${(binding.propertyName ?? binding.name).text}`);
+      }
     }
-  }
 
+    return imports;
+  }
+  const imports = importsFor(service);
   const wired = new Set<string>();
   const methods = new Map<string, ts.Block>();
   visit(service, (node) => {
@@ -71,6 +76,24 @@ function validateExecutionCatalog(sources: Sources, catalog: readonly Registrati
   }
   walkMethod('check');
 
+  const dispatch = `${RULES}/topics.ts`;
+  const registry = parsed.get(dispatch)!;
+  const topicImports = importsFor(registry);
+  const registeredTopics = new Set<string>();
+  visit(registry, (node) => {
+    if (
+      !ts.isVariableDeclaration(node) ||
+      node.name.getText() !== 'OUTPUT_TOPICS' ||
+      !node.initializer ||
+      !ts.isObjectLiteralExpression(node.initializer)
+    )
+      return;
+    for (const field of node.initializer.properties) {
+      if (!ts.isShorthandPropertyAssignment(field)) continue;
+      const symbol = topicImports.get(field.name.text);
+      if (symbol) registeredTopics.add(symbol);
+    }
+  });
   const declarations = new Map<string, Set<string>>();
   const register = (id: string, source: string, node: ts.Node) => {
     let owner: ts.Node = node;
@@ -90,6 +113,40 @@ function validateExecutionCatalog(sources: Sources, catalog: readonly Registrati
 
   for (const [source, file] of parsed) {
     if (source === SERVICE) continue;
+    const topicKey = `${source}#topic`;
+    const enabled = registeredTopics.has(topicKey);
+    const detectors = importsFor(file);
+    visit(file, (node) => {
+      if (!ts.isVariableDeclaration(node) || node.name.getText() !== 'topic') return;
+      const init = node.initializer;
+      if (!init || !ts.isCallExpression(init) || init.expression.getText() !== 'defineTopic')
+        return;
+      const definition = init.arguments[0];
+      if (!definition || !ts.isObjectLiteralExpression(definition)) return;
+      for (const field of definition.properties) {
+        if (!ts.isPropertyAssignment(field)) continue;
+        if (field.name.getText() === 'rules' && ts.isObjectLiteralExpression(field.initializer)) {
+          if (enabled && wired.has(dispatch + '#detectSemanticOutputFindings')) wired.add(topicKey);
+          for (const rule of field.initializer.properties) {
+            if (ts.isPropertyAssignment(rule)) register(rule.name.getText(), source, node);
+          }
+        }
+        if (
+          field.name.getText() === 'local' &&
+          enabled &&
+          wired.has(dispatch + '#detectLocalOutputFindings')
+        ) {
+          visit(field.initializer, (call) => {
+            if (!ts.isCallExpression(call)) return;
+            const symbol = detectors.get(call.expression.getText());
+            if (symbol) wired.add(symbol);
+          });
+        }
+      }
+    });
+  }
+  for (const [source, file] of parsed) {
+    if (source === SERVICE) continue;
     visit(file, (node) => {
       if (
         ts.isCallExpression(node) &&
@@ -97,10 +154,8 @@ function validateExecutionCatalog(sources: Sources, catalog: readonly Registrati
       ) {
         const id = node.arguments[0];
         if (id && ts.isStringLiteral(id)) register(id.text, source, node);
-        else if (source === `${RULES}/semantic-output.rule.ts` && id?.getText() === 'id') {
-          // 该入口只迭代生产问题表。作用域或实际调度变化仍会被 register 捕获。
-          for (const semanticId of OUTPUT_SEMANTIC_RULE_IDS) register(semanticId, source, node);
-        } else errors.push(`Non-literal detector rule ID: ${source}`);
+        else if (source !== dispatch || id?.getText() !== 'id')
+          errors.push(`Non-literal detector rule ID: ${source}`);
       }
       if (!ts.isObjectLiteralExpression(node)) return;
       const fields = new Map(
@@ -194,7 +249,7 @@ describe('output catalog binds actual rule execution', () => {
       SERVICE,
       sources
         .get(SERVICE)!
-        .replace('detectUnwrappedMetaNarration(text)', 'null')
+        .replace('detectLocalOutputFindings(params, text)', '[]')
         .replace('detectSemanticOutputFindings(semantic.scores, toolCalls)', '[]'),
     );
     const errors = validateExecutionCatalog(altered, OUTPUT_RULE_CATALOG);
@@ -202,6 +257,18 @@ describe('output catalog binds actual rule execution', () => {
       expect.arrayContaining([
         expect.stringContaining('Unwired output rule: meta_narration_unwrapped'),
         expect.stringContaining('Unwired output rule: quota_promise'),
+      ]),
+    );
+  });
+
+  it('rejects a theme removed from runtime registration, including its local detectors', () => {
+    const altered = new Map(sources);
+    const path = `${RULES}/topics.ts`;
+    altered.set(path, sources.get(path)!.replace(/(OUTPUT_TOPICS = \{\s*)reply,/, '$1'));
+    expect(validateExecutionCatalog(altered, OUTPUT_RULE_CATALOG)).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('Unwired output rule: invalid_model_output'),
+        expect.stringContaining('Unwired output rule: meta_narration_unwrapped'),
       ]),
     );
   });

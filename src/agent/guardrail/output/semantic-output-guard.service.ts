@@ -6,14 +6,15 @@ import {
   type TypesafeErrorKind,
 } from '@infra/typesafe/typesafe.types';
 import { asRecord } from '@infra/utils/object.util';
-import {
-  prepareSemanticOutputRequests,
-  type SemanticOutputRequest,
-} from './semantic-output-evidence';
+import type { SemanticOutputRequest } from './rules/define-topic';
 import type { RuleCheckInput } from './rules/hard-rules.service';
 import { getOutputRule } from './output-rule-catalog';
 import type { AgentToolCall } from '@shared-types/agent-telemetry.types';
-import { OUTPUT_SEMANTIC_QUESTIONS, OUTPUT_SEMANTIC_SETTINGS } from './rules/semantic-output.rule';
+import {
+  prepareSemanticOutputRequests,
+  ruleScores,
+  OUTPUT_SEMANTIC_SETTINGS,
+} from './rules/topics';
 
 export const OUTPUT_SEMANTIC_UNAVAILABLE = 'output_semantic_unavailable';
 type OutputSemanticAssessment =
@@ -77,12 +78,15 @@ export class SemanticOutputGuardService {
       : { status: 'ok', scores };
   }
 
-  private async score({ ids, state }: SemanticOutputRequest): Promise<Record<string, number>> {
+  private async score({
+    questions,
+    state,
+  }: SemanticOutputRequest): Promise<Record<string, number>> {
     const result = await this.client.systemOne(
       {
         model: OUTPUT_SEMANTIC_SETTINGS.model,
         state,
-        questions: Object.fromEntries(ids.map((id) => [id, OUTPUT_SEMANTIC_QUESTIONS[id]])),
+        questions,
       },
       OUTPUT_SEMANTIC_SETTINGS.timeoutMs,
     );
@@ -91,6 +95,6 @@ export class SemanticOutputGuardService {
         TYPESAFE_ERROR_KIND.INVALID_RESPONSE,
         '出站 Jev 返回的模型版本与请求不符',
       );
-    return Object.fromEntries(ids.map((id) => [id, result.nouls[id]]));
+    return ruleScores(result.nouls);
   }
 }

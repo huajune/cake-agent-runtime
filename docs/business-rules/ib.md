@@ -25,7 +25,7 @@
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/generator/context/sections/procedural/rules/ib.md#IB-02`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#quota_promise`
-- 落点：`src/agent/guardrail/output/rules/semantic-output.rule.ts#detectSemanticOutputFindings`
+- 落点：`src/agent/guardrail/output/rules/recruitment/topic.ts#quota_promise`
 - 验证：`tests/agent/guardrail/output/semantic-output-guard.service.spec.ts`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/agent/guardrail/output/rules/hard-rules.service.spec.ts`
@@ -65,8 +65,8 @@
 - 落点：`src/agent/runner/handoff-receipt.ts#buildPreHandoffReceipt`
 - 验证：`tests/agent/runner/handoff-receipt.spec.ts`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#booking_receipt_mismatch`
-- 落点：`src/agent/guardrail/output/rules/semantic-output.rule.ts#detectSemanticOutputFindings`
-- 落点：`src/agent/guardrail/output/semantic-output-evidence.ts#prepareSemanticOutputRequests`
+- 落点：`src/agent/guardrail/output/rules/booking/topic.ts#booking_receipt_mismatch`
+- 落点：`src/agent/guardrail/output/rules/booking/topic.ts#booking_done_claim_without_submission`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#booking_done_claim_without_submission`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/tool/duliday-interview-booking.tool.spec.ts`
@@ -84,7 +84,7 @@
 - 落点：`src/agent/generator/context/sections/procedural/rules/ib.md#IB-05`
 - 落点：`src/tools/send-store-location.tool.ts#buildSendStoreLocationTool`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#unsupported_store_status_speculation`
-- 落点：`src/agent/guardrail/output/rules/store-status-speculation.rule.ts#detectUnsupportedStoreStatusSpeculation`
+- 落点：`src/agent/guardrail/output/rules/jobs/store-status-speculation.rule.ts#detectUnsupportedStoreStatusSpeculation`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/tool/send-store-location.tool.spec.ts`
 - 验证：`tests/agent/guardrail/output/rules/hard-rules.service.spec.ts`
@@ -105,8 +105,7 @@
 - 落点：`src/sponge/interview-method.ts#parseInterviewMethod`
 - 落点：`src/tools/send-store-location.tool.ts#buildSendStoreLocationTool`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#online_interview_location_claim`
-- 落点：`src/agent/guardrail/output/rules/semantic-output.rule.ts#detectSemanticOutputFindings`
-- 落点：`src/agent/guardrail/output/semantic-output-evidence.ts#prepareSemanticOutputRequests`
+- 落点：`src/agent/guardrail/output/rules/interview/topic.ts#online_interview_location_claim`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/sponge/interview-method.spec.ts`
 - 验证：`tests/tools/tool/send-store-location.tool.spec.ts`
@@ -165,8 +164,7 @@
 - 落点：`src/tools/duliday-modify-interview-time.tool.ts#buildModifyInterviewTimeTool`
 - 落点：`src/tools/request-handoff.tool.ts#buildRequestHandoffTool`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#interview_time_change_unconfirmed`
-- 落点：`src/agent/guardrail/output/rules/semantic-output.rule.ts#detectSemanticOutputFindings`
-- 落点：`src/agent/guardrail/output/semantic-output-evidence.ts#prepareSemanticOutputRequests`
+- 落点：`src/agent/guardrail/output/rules/interview/topic.ts#interview_time_change_unconfirmed`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/duliday-modify-interview-time.tool.spec.ts`
 - 验证：`tests/tools/request-handoff.tool.spec.ts`
@@ -188,7 +186,7 @@
 - 落点：`src/tools/duliday-interview-booking.tool.ts#buildInterviewBookingTool`
 - 落点：`src/tools/booking/interview-window.util.ts#findSameDayCutoffViolation`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#interview_slot_availability_mismatch`
-- 落点：`src/agent/guardrail/output/rules/interview-slot-availability.rule.ts#detectInterviewSlotAvailabilityMismatch`
+- 落点：`src/agent/guardrail/output/rules/interview/interview-slot-availability.rule.ts#detectInterviewSlotAvailabilityMismatch`
 - 验证：`tests/tools/tool/duliday-interview-precheck.tool.spec.ts`
 - 验证：`tests/tools/tool/duliday-interview-booking.tool.spec.ts`
 - 验证：`tests/tools/booking/interview-window.util.spec.ts`
@@ -208,8 +206,7 @@
 - 落点：`src/tools/duliday-interview-precheck.tool.ts#buildInterviewPrecheckTool`
 - 落点：`src/tools/duliday-interview-booking.tool.ts#buildInterviewBookingTool`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#booking_done_claim_no_work_order`
-- 落点：`src/agent/guardrail/output/rules/semantic-output.rule.ts#detectSemanticOutputFindings`
-- 落点：`src/agent/guardrail/output/semantic-output-evidence.ts#prepareSemanticOutputRequests`
+- 落点：`src/agent/guardrail/output/rules/booking/topic.ts#booking_done_claim_no_work_order`
 - 验证：`tests/tools/tool/duliday-interview-precheck.tool.spec.ts`
 - 验证：`tests/tools/tool/duliday-interview-booking.tool.spec.ts`
 - 验证：`tests/agent/guardrail/output/semantic-output-guard.service.spec.ts`
@@ -225,8 +222,8 @@
 - 落点：`src/tools/duliday-modify-interview-time.tool.ts#buildModifyInterviewTimeTool`
 - 落点：`src/tools/duliday-cancel-work-order.tool.ts#buildCancelWorkOrderTool`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#cancel_done_claim_without_submission`
-- 落点：`src/agent/guardrail/output/rules/semantic-output.rule.ts#detectSemanticOutputFindings`
-- 落点：`src/agent/guardrail/output/semantic-output-evidence.ts#prepareSemanticOutputRequests`
+- 落点：`src/agent/guardrail/output/rules/booking/topic.ts#cancel_done_claim_without_submission`
+- 落点：`src/agent/guardrail/output/rules/booking/topic.ts#cancel_done_claim_failed_tool`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#cancel_done_claim_failed_tool`
 - 验证：`tests/tools/duliday-modify-interview-time.tool.spec.ts`
 - 验证：`tests/tools/duliday-cancel-work-order.tool.spec.ts`
