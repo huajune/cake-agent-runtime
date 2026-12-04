@@ -1,6 +1,6 @@
 # 语义判定与 Jev
 
-**最后更新** 2026-12-03
+**最后更新** 2026-12-04
 
 当业务需要把一段自然语言独立判为有限个结果时，首选 TypeSafe Jev。调用方把业务口径写成可独立回答的问题，Jev 一次返回各题分数，代码按已验证的阈值作出决定。入站风险是第一个接入点，候选人发来消息后，系统可以在主 Agent 生成回复前决定是否转人工。
 
@@ -22,10 +22,22 @@
 
 - **输入**取本轮候选人自己写的内容。剥离引用、遮盖联系人昵称和手机号后，将本轮有效文本完整发给 Jev，一次请求同答六道题。[判据定义](../../src/agent/guardrail/input/semantic-risk-questions.ts)
 - **转人工**覆盖辱骂、投诉、面试结果追问、主动要求人工、残障披露。五项中取达到阈值的最高分，同分按风险目录顺序。五项都低于阈值就放行。第六题记录提示注入分数，仅用于观测。[判定实现](../../src/agent/guardrail/input/semantic-risk-screen.service.ts)
-- **运行参数**在代码中直接设为 `enforce`、`jev-1.14.0`、阈值 `0.7`、超时 `1500 ms`。凭据来自 `TYPESAFE_API_KEY`。缺少凭据时走关键词规则，超时、限流、响应异常时本轮也走关键词规则。[运行配置](../../src/agent/guardrail/input/semantic-risk.config.ts)
-- **处置与观测**由入站守卫产生 `semantic_intercept` 介入意图，再由统一出口提交暂停与通知。消息处理详情可对照 Jev 分数、关键词结论、最终取值及回退原因。[入站编排](../../src/agent/guardrail/input/input-guard.service.ts) · [人工介入流程](../infrastructure/human-alert-triggers.md)
+- **运行参数**在代码中直接设为 `enforce`、`jev-1.14.0`、阈值 `0.7`、超时 `1500 ms`。凭据来自 `TYPESAFE_API_KEY`。缺少凭据、请求超时、限流或返回无效时，本轮进入 Agent loop。[运行配置](../../src/agent/guardrail/input/semantic-risk.config.ts)
+- **处置与观测**由入站守卫产生 `semantic_intercept` 介入意图，再由统一出口提交暂停与通知。消息处理详情记录 Jev 分数、故障类型及本轮去向。[入站编排](../../src/agent/guardrail/input/input-guard.service.ts) · [人工介入流程](../infrastructure/human-alert-triggers.md)
 
-在 150 条主集和 56 条留出集的计分样本上，关键词召回率分别为 48.6% 和 24.0%。同一批样本用 Jev 各判两次，均无误转或漏转。97 条应转人工的样本中有 1 条投诉归为辱骂，转人工动作正确，介入卡片上的原因分类有误。[评测与逐条结果](../technical/jev-input-guard-eval-2026-12-03.md)
+五类旧关键词和正则已从入站预检删除。Jev 命中时本轮静默转人工。未命中或判定不可用时，主 Agent 根据对话上下文使用下表中的工具，正常咨询继续回复。
+
+| 入站场景 | Agent loop 识别该风险时的动作 |
+| --- | --- |
+| 针对招募方的辱骂、人身攻击 | 调用 `raise_risk_alert(abuse)`，可回复一句安抚，投递成功后提交介入 |
+| 明确投诉、举报或指称招聘欺骗 | 调用 `raise_risk_alert(complaint_risk)`，按风险告警流程接手 |
+| 追问本人面试结果 | 调用 `request_handoff(interview_result_inquiry)` 静默接手。已确认通过并进入入职对接时沿用相应的入职原因 |
+| 明确要求真人接手 | 调用 `request_handoff(human_handoff_request)` 静默接手，无需预约记录 |
+| 本人披露残障或询问残障者应聘资格 | 调用 `request_handoff(disability_disclosure)` 静默接手，无需预约记录，岗位适配由真人沟通 |
+
+两种工具都通过既有介入出口提交。Agent 生成的回复仍要通过出站守卫。提示注入使用独立的防护流程。[风险告警工具](../../src/tools/raise-risk-alert.tool.ts) · [静默转人工工具](../../src/tools/request-handoff.tool.ts)
+
+退役前，在 150 条主集和 56 条留出集的计分样本上，关键词召回率分别为 48.6% 和 24.0%。同一批样本用 Jev 各判两次，均无误转或漏转。97 条应转人工的样本中有 1 条投诉归为辱骂，转人工动作正确，介入卡片上的原因分类有误。[评测与逐条结果](../technical/jev-input-guard-eval-2026-12-03.md)
 
 ## 3. 写入候选人档案的事实需要原文证据
 

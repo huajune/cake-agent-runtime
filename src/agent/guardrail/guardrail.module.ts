@@ -12,7 +12,6 @@ import { TypesafeModule } from '@infra/typesafe/typesafe.module';
 import { InputGuardrailService } from './input/input-guard.service';
 import { PromptInjectionDetector } from './input/prompt-injection-detector';
 import { PromptSecurityObserverService } from './input/prompt-security-observer.service';
-import { RiskInterceptService } from './input/risk-intercept.service';
 import { SemanticRiskScreenService } from './input/semantic-risk-screen.service';
 import { SemanticRiskConfig } from './input/semantic-risk.config';
 import { OutputGuardrailService } from './output/output-guardrail.service';
@@ -37,7 +36,6 @@ import { HardRulesService } from './output/rules/hard-rules.service';
     InputGuardrailService,
     PromptInjectionDetector,
     PromptSecurityObserverService,
-    RiskInterceptService,
     SemanticRiskConfig,
     SemanticRiskScreenService,
     SemanticOutputGuardService,
@@ -48,7 +46,6 @@ import { HardRulesService } from './output/rules/hard-rules.service';
     InputGuardrailService,
     PromptInjectionDetector,
     PromptSecurityObserverService,
-    RiskInterceptService,
     HardRulesService,
     OutputGuardrailService,
   ],

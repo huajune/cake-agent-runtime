@@ -5,7 +5,6 @@ import {
   type InputSemanticGuardMode,
 } from '@shared-types/guardrail.contract';
 import { TypesafeClientService } from '@infra/typesafe/typesafe-client.service';
-import { toErrorMessage } from '@infra/utils/error.util';
 import {
   TYPESAFE_ERROR_KIND,
   TypesafeRequestError,
@@ -42,7 +41,7 @@ export type SemanticScreenOutcome =
  * 对五类入站风险与注入各答一个是/否概率。
  *
  * 只负责“打分 + 按阈值选风险类型”；是否采纳由 InputGuardrailService 按档位决定。
- * 本方法不抛异常：未配置、超时、限流、响应异常都收敛为 `failed`，调用方据此退回关键词规则。
+ * 本方法不抛异常：未配置、超时、限流、响应异常都收敛为 `failed`，调用方放行至 Agent loop。
  */
 @Injectable()
 export class SemanticRiskScreenService {
@@ -61,14 +60,15 @@ export class SemanticRiskScreenService {
     this.timeoutMs = settings.timeoutMs;
     this.mode = settings.mode;
     if (this.mode !== INPUT_SEMANTIC_GUARD_MODE.OFF && !client.isConfigured()) {
-      this.logger.warn('TYPESAFE_API_KEY 未配置，入站风险判定使用关键词规则');
-      this.mode = INPUT_SEMANTIC_GUARD_MODE.OFF;
+      this.logger.warn('TYPESAFE_API_KEY 未配置，入站风险交由 Agent loop 处理');
     }
   }
 
   async screen(input: SemanticScreenInput): Promise<SemanticScreenOutcome> {
     const text = this.prepareText(input);
     if (!text) return { status: 'skipped' };
+    if (!this.client.isConfigured())
+      return { status: 'failed', errorKind: TYPESAFE_ERROR_KIND.UNCONFIGURED, latencyMs: 0 };
     const startedAt = Date.now();
     try {
       const result = await this.client.systemOne(
@@ -79,6 +79,12 @@ export class SemanticRiskScreenService {
         },
         this.timeoutMs,
       );
+      if (result.model !== this.model) {
+        throw new TypesafeRequestError(
+          TYPESAFE_ERROR_KIND.INVALID_RESPONSE,
+          'Jev 返回的模型版本与请求不符',
+        );
+      }
       const picked = this.pickRisk(result.nouls);
       return {
         status: 'ok',
@@ -92,14 +98,12 @@ export class SemanticRiskScreenService {
     } catch (error) {
       const errorKind =
         error instanceof TypesafeRequestError ? error.kind : TYPESAFE_ERROR_KIND.NETWORK;
-      this.logger.warn(
-        `入站语义判定失败，退回关键词规则: kind=${errorKind}, ${toErrorMessage(error)}`,
-      );
+      this.logger.warn(`入站语义判定失败，进入 Agent loop: kind=${errorKind}`);
       return { status: 'failed', errorKind, latencyMs: Date.now() - startedAt };
     }
   }
 
-  /** 与关键词规则同口径只看候选人自己敲的字，出境前脱敏手机号与微信昵称。 */
+  /** 只看候选人自己敲的字，出境前脱敏手机号与微信昵称。 */
   private prepareText(input: SemanticScreenInput): string {
     let text = stripQuotedBlocks(input.scanContent ?? '', ' ').trim();
     if (!text) return '';

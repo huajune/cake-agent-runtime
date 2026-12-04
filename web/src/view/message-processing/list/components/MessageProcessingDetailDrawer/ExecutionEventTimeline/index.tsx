@@ -114,9 +114,11 @@ function summarizeEvent(event: ExecutionEvent): string | undefined {
       return [
         `语义判定(${asString(payload.mode) ?? '-'})`,
         status,
-        asString(payload.decisionSource),
+        payload.decisionSource === 'agent_loop'
+          ? '进入 Agent loop'
+          : asString(payload.decisionSource),
         status === 'ok' ? `语义=${semantic ?? '无'}` : undefined,
-        `关键词=${keyword ?? '无'}`,
+        'keywordRiskType' in payload ? `关键词=${keyword ?? '无'}` : undefined,
         latencyMs !== undefined ? formatDuration(latencyMs) : undefined,
         asString(payload.errorKind),
       ]

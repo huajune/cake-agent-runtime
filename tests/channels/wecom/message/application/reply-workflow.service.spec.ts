@@ -1635,17 +1635,17 @@ describe('ReplyWorkflowService', () => {
           reasonCode: 'risk_intercept',
           riskType: 'abuse',
           riskLabel: '辱骂',
-          reason: '命中辱骂关键词',
+          reason: '语义判定命中：辱骂/攻击 0.98（jev-1.14.0）',
           inspectedText: '你们就是骗子',
         },
         sideEffects: [
           {
             kind: 'conversation_risk',
-            source: 'regex_intercept',
+            source: 'semantic_intercept',
             riskType: 'abuse',
             riskLabel: '辱骂',
-            summary: '候选人消息命中高置信度风险关键词',
-            reason: '命中辱骂关键词',
+            summary: '候选人出现明显辱骂或攻击性表达',
+            reason: '语义判定命中：辱骂/攻击 0.98（jev-1.14.0）',
             currentMessageContent: '你们就是骗子',
             recentMessages: [],
             sessionState: null,
@@ -1665,7 +1665,7 @@ describe('ReplyWorkflowService', () => {
       expect(interventionService.dispatch).toHaveBeenCalledWith(
         expect.objectContaining({
           kind: 'conversation_risk',
-          source: 'regex_intercept',
+          source: 'semantic_intercept',
           riskType: 'abuse',
           chatId: 'chat-1',
           pauseTargetId: 'chat-1',
@@ -1697,7 +1697,7 @@ describe('ReplyWorkflowService', () => {
             riskType: 'abuse',
             riskLabel: '辱骂',
             reasonCode: 'risk_intercept',
-            reason: '命中辱骂关键词',
+            reason: '语义判定命中：辱骂/攻击 0.98（jev-1.14.0）',
           },
         }),
       );

@@ -1,3 +1,7 @@
+import { InputGuardrailService } from '@agent/guardrail/input/input-guard.service';
+import { buildRaiseRiskAlertTool } from '@tools/raise-risk-alert.tool';
+import { buildRequestHandoffTool } from '@tools/request-handoff.tool';
+import { createToolContext } from '../../helpers/tool-context.fixture';
 import { AgentRunnerService } from '@agent/runner/agent-runner.service';
 import { TurnOutcomeInterventionService } from '@agent/runner/turn-outcome-intervention.service';
 import type { GeneratorRunResult } from '@agent/generator/generator.types';
@@ -314,6 +318,84 @@ describe('AgentRunnerService.runInboundTurn', () => {
     ]);
   });
 
+  it.each([
+    ['abuse', '你们都是混蛋', 'miss'],
+    ['complaint_risk', '我要投诉你们', 'timeout'],
+    ['interview_result_inquiry', '上次面试通过了吗', 'miss'],
+    ['human_handoff_request', '我要转人工', 'timeout'],
+    ['disability_disclosure', '我是听障人士', 'miss'],
+    [null, '我之前做过人工客服', 'timeout'],
+  ] as const)(
+    'passes a Jev %s/%s (%s) through the generator to the appropriate outlet',
+    async (risk, text, state) => {
+      const screen = {
+        mode: 'enforce',
+        model: 'jev-1.14.0',
+        threshold: 0.7,
+        screen: jest
+          .fn()
+          .mockResolvedValue(
+            state === 'timeout'
+              ? { status: 'failed', errorKind: 'timeout', latencyMs: 1500 }
+              : {
+                  status: 'ok',
+                  model: 'jev-1.14.0',
+                  latencyMs: 20,
+                  scores: {},
+                  riskType: null,
+                  riskScore: null,
+                },
+          ),
+      };
+      const realInputGuard = new InputGuardrailService(screen as never, tracer as never);
+      inputGuard.evaluate.mockImplementation((input) => realInputGuard.evaluate(input));
+      const isAlert = risk === 'abuse' || risk === 'complaint_risk';
+      generator.invoke.mockImplementation(async () => {
+        if (risk === null) return makeResult({ text: '你想继续找客服岗吗？' });
+        const ctx = createToolContext({ archive: { bookingWorkOrders: [] } });
+        const toolName = isAlert ? 'raise_risk_alert' : 'request_handoff';
+        const tool = isAlert
+          ? buildRaiseRiskAlertTool()(ctx)
+          : buildRequestHandoffTool(
+              {} as never,
+              {
+                getChatHistory: async () => [{ role: 'user', content: text, timestamp: 1 }],
+              } as never,
+              { getSessionState: async () => null } as never,
+              {} as never,
+              {} as never,
+            )(ctx);
+        const args = isAlert
+          ? { riskType: risk, reason: text }
+          : { reasonCode: risk, reason: text };
+        const result = await tool.execute!(args as never, {} as never);
+        return makeResult({
+          text: isAlert ? '让你碰到这样的事了。' : '',
+          toolCalls: [{ toolName, args, result }],
+        });
+      });
+
+      const outcome = await service.runInboundTurn({ sessionRef, input: { text } });
+      expect(screen.screen).toHaveBeenCalledTimes(1);
+      expect(generator.invoke).toHaveBeenCalledTimes(1);
+      expect(tracer.emit).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'inbound_semantic_screen', decisionSource: 'agent_loop' }),
+      );
+      expect(outcome.kind).toBe(risk === null || isAlert ? 'reply' : 'handoff');
+      if (risk === null) {
+        expect(outcome.sideEffects ?? []).toHaveLength(0);
+      } else {
+        expect(outcome.sideEffects).toEqual([
+          expect.objectContaining(
+            isAlert
+              ? { kind: 'conversation_risk', source: 'agent_tool', riskType: risk }
+              : { kind: 'general_handoff', source: 'agent_tool', reasonCode: risk },
+          ),
+        ]);
+      }
+    },
+  );
+
   it('inbound input guard hit returns handoff before generator runs', async () => {
     inputGuard.evaluate.mockResolvedValue({
       decision: 'handoff',
@@ -322,16 +404,16 @@ describe('AgentRunnerService.runInboundTurn', () => {
       reasonCode: 'abuse',
       riskType: 'abuse',
       riskLabel: '辱骂',
-      reason: '命中辱骂关键词',
+      reason: '语义判定命中：辱骂/攻击 0.98（jev-1.14.0）',
       inspectedText: '你们就是骗子',
       sideEffects: [
         {
           kind: 'conversation_risk',
-          source: 'regex_intercept',
+          source: 'semantic_intercept',
           riskType: 'abuse',
           riskLabel: '辱骂',
-          summary: '候选人消息命中高置信度风险关键词',
-          reason: '命中辱骂关键词',
+          summary: '候选人出现明显辱骂或攻击性表达',
+          reason: '语义判定命中：辱骂/攻击 0.98（jev-1.14.0）',
         },
       ],
     });
@@ -353,14 +435,14 @@ describe('AgentRunnerService.runInboundTurn', () => {
       source: 'input_guardrail',
       riskType: 'abuse',
       riskLabel: '辱骂',
-      reason: '命中辱骂关键词',
+      reason: '语义判定命中：辱骂/攻击 0.98（jev-1.14.0）',
       reasonCode: 'abuse',
       inspectedText: '你们就是骗子',
     });
     expect(outcome.sideEffects).toEqual([
       expect.objectContaining({
         kind: 'conversation_risk',
-        source: 'regex_intercept',
+        source: 'semantic_intercept',
         riskType: 'abuse',
       }),
     ]);
@@ -417,9 +499,9 @@ describe('AgentRunnerService.runInboundTurn', () => {
     expect(intervention.dispatch).toHaveBeenCalledWith(
       expect.objectContaining({
         kind: 'conversation_risk',
-        source: 'regex_intercept',
+        source: 'semantic_intercept',
         riskType: 'abuse',
-        reason: '命中辱骂关键词',
+        reason: '语义判定命中：辱骂/攻击 0.98（jev-1.14.0）',
         pauseTargetId: 's1',
       }),
     );
@@ -2334,16 +2416,16 @@ describe('AgentRunnerService.runInboundTurn', () => {
         reasonCode: 'abuse',
         riskType: 'abuse',
         riskLabel: '辱骂',
-        reason: '命中辱骂关键词',
+        reason: '语义判定命中：辱骂/攻击 0.98（jev-1.14.0）',
         inspectedText: '你们就是骗子',
         sideEffects: [
           {
             kind: 'conversation_risk',
-            source: 'regex_intercept',
+            source: 'semantic_intercept',
             riskType: 'abuse',
             riskLabel: '辱骂',
-            summary: '候选人消息命中高置信度风险关键词',
-            reason: '命中辱骂关键词',
+            summary: '候选人出现明显辱骂或攻击性表达',
+            reason: '语义判定命中：辱骂/攻击 0.98（jev-1.14.0）',
           },
         ],
       });
@@ -2357,12 +2439,12 @@ describe('AgentRunnerService.runInboundTurn', () => {
         source: 'input_guardrail',
         riskType: 'abuse',
         riskLabel: '辱骂',
-        reason: '命中辱骂关键词',
+        reason: '语义判定命中：辱骂/攻击 0.98（jev-1.14.0）',
         reasonCode: 'abuse',
         inspectedText: '你们就是骗子',
       });
       expect(outcome?.sideEffects).toEqual([
-        expect.objectContaining({ kind: 'conversation_risk', source: 'regex_intercept' }),
+        expect.objectContaining({ kind: 'conversation_risk', source: 'semantic_intercept' }),
       ]);
     });
 

@@ -43,7 +43,7 @@ export interface RiskInterventionPayload extends InterventionBase {
   riskLabel: string;
   summary: string;
   reason: string;
-  /** regex_intercept=入站关键词规则；semantic_intercept=入站语义判定（Jev）；agent_tool=raise_risk_alert。 */
+  /** regex_intercept=历史入站关键词记录；semantic_intercept=入站语义判定（Jev）；agent_tool=raise_risk_alert。 */
   source: 'regex_intercept' | 'semantic_intercept' | 'agent_tool';
 }
 

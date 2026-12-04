@@ -25,7 +25,7 @@ describe('handoff-reason catalog', () => {
     }
   });
 
-  it('tool-selectable codes keep the legacy 15 codes plus the 7 new ones, other last', () => {
+  it('exposes the supported model-selected reasons with other last', () => {
     expect(HANDOFF_REASON_CODES).toEqual(
       expect.arrayContaining([
         'cannot_find_store',
@@ -49,10 +49,12 @@ describe('handoff-reason catalog', () => {
         'employment_affairs',
         'personal_pay_attendance',
         'platform_operation',
+        'human_handoff_request',
+        'disability_disclosure',
         'other',
       ]),
     );
-    expect(HANDOFF_REASON_CODES).toHaveLength(22);
+    expect(HANDOFF_REASON_CODES).toHaveLength(24);
     expect(HANDOFF_REASON_CODES[HANDOFF_REASON_CODES.length - 1]).toBe('other');
   });
 

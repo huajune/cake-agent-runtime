@@ -29,10 +29,9 @@
 
 ### 1. Input 守卫前置拦截
 
-- **位置**：[risk-intercept.service.ts](../../src/agent/guardrail/input/risk-intercept.service.ts)
 - **语义判定**由入站守卫在生成前执行。[运行配置](../../src/agent/guardrail/input/semantic-risk.config.ts) · [判定服务](../../src/agent/guardrail/input/semantic-risk-screen.service.ts) · [入站编排](../../src/agent/guardrail/input/input-guard.service.ts)
-- **来源**：`guardrail.source=input_guardrail`；风险意图 `source=regex_intercept`（关键词规则）或 `source=semantic_intercept`（Jev 语义判定），底账 `origin` 均为 `input_guardrail`
-- **转人工条件**为 Jev 对辱骂、投诉或举报、面试结果追问、明确转人工请求、残障披露任一项打分 ≥ 0.7。代码默认 `enforce`。缺少凭据、超时或调用异常时使用本轮关键词结果。
+- **来源**：`guardrail.source=input_guardrail`；风险意图 `source=semantic_intercept`，底账 `origin=input_guardrail`。历史关键词拦截的来源为 `regex_intercept`
+- **转人工条件**为 Jev 对辱骂、投诉或举报、面试结果追问、明确转人工请求、残障披露任一项打分 ≥ 0.7。代码默认 `enforce`。未命中、缺少凭据、超时或调用异常时进入 Agent loop，按下述两种工具的适用场景处理。
 - **暂停时长**：所有人工介入统一进入「临时禁止托管」，次日零点（Asia/Shanghai）自动恢复，包括面试结果追问、入职流程对接、门店自招/已面试通过和在职事务（2026-10-10 用户调整）。面试后业务仍交给真人；手动永久禁止和候选人黑名单命中仍为永久暂停。
 - **效果**：Runner 收敛为 `handoff`（`guardrail.phase=inbound`）；Replay 定局后通过既有 `conversation_risk` 意图暂停托管 + 发卡，不另加 `general_handoff`。现役事件为 `inbound_guardrail_handoff`，旧 `inbound_guardrail_block` 仅历史读取兼容
 
@@ -47,12 +46,14 @@
 
 - **位置**：[request-handoff.tool.ts](../../src/tools/request-handoff.tool.ts)、通用短路：[generator.agent.ts](../../src/agent/generator/generator.agent.ts)、终态分类：[turn-outcome.ts](../../src/agent/runner/turn-outcome.ts)
 - **来源**：Agent 工具调用
-- **条件**：面试 / 入职跟进阶段需人工，原因码：
+- **条件**：各会话阶段均可静默转人工。常见原因码包括
   - `cannot_find_store`
   - `no_reception`
   - `booking_conflict`
   - `onboarding_paperwork`
   - `interview_result_inquiry`
+  - `human_handoff_request`
+  - `disability_disclosure`
   - `modify_appointment`
   - `self_recruited_or_completed`
   - `other`

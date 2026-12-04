@@ -1,5 +1,5 @@
 /**
- * 入站语义判定离线评测：同一批合成样本分别跑现有关键词规则与生产语义判定代码
+ * 入站语义判定离线评测：合成样本直接走生产语义判定代码
  * （SemanticRiskScreenService：同一套问题、脱敏、阈值），输出“该不该转人工”的精确率/召回率。
  *
  * 用法：
@@ -9,7 +9,6 @@
  */
 import { writeFileSync } from 'node:fs';
 import { ConfigService } from '@nestjs/config';
-import { RiskInterceptService } from '../../src/agent/guardrail/input/risk-intercept.service';
 import { SemanticRiskScreenService } from '../../src/agent/guardrail/input/semantic-risk-screen.service';
 import { SemanticRiskConfig } from '../../src/agent/guardrail/input/semantic-risk.config';
 import { TypesafeClientService } from '../../src/infra/typesafe/typesafe-client.service';
@@ -19,8 +18,6 @@ import { EVAL_CASES, type EvalCase } from './cases';
 
 interface CaseRun {
   id: string;
-  keywordHit: boolean;
-  keywordRiskType: string | null;
   semantic: Array<{ maxRisk: number; riskType: string | null } | { failed: string }>;
 }
 
@@ -81,16 +78,8 @@ async function main() {
     threshold,
     timeoutMs: 5_000,
   });
-  const keyword = new RiskInterceptService();
 
   const runs: CaseRun[] = await pool(EVAL_CASES, CONCURRENCY, async (c) => {
-    const kw = await keyword.evaluate({
-      corpId: 'eval',
-      chatId: 'eval',
-      userId: 'eval',
-      pauseTargetId: 'eval',
-      scanContent: c.text,
-    });
     const semantic: CaseRun['semantic'] = [];
     for (let rep = 0; rep < repeats; rep++) {
       const outcome = await screen.screen({ scanContent: c.text });
@@ -103,13 +92,14 @@ async function main() {
         });
       }
     }
-    return { id: c.id, keywordHit: kw.hit, keywordRiskType: kw.riskType ?? null, semantic };
+    return { id: c.id, semantic };
   });
 
   const report = {
     model: screen.model,
     threshold: screen.threshold,
     repeats,
+    archivedBaseline: 'docs/technical/jev-input-guard-eval-2026-12-03.csv',
     ...summarizeRuns(EVAL_CASES, runs),
   };
   const out = arg('out', '');
@@ -125,7 +115,6 @@ export function summarizeRuns(cases: EvalCase[], runs: CaseRun[]) {
     const scored = cases.filter((c) => c.set === set && !c.ambiguous);
     return {
       cases: scored.length,
-      keyword: metrics(scored.map((c) => ({ pred: byId.get(c.id)!.keywordHit, gold: isRisk(c) }))),
       semantic: metrics(
         scored.flatMap((c) =>
           byId
@@ -144,10 +133,7 @@ export function summarizeRuns(cases: EvalCase[], runs: CaseRun[]) {
   const errors = cases
     .filter((c) => {
       const run = byId.get(c.id)!;
-      return (
-        run.keywordHit !== isRisk(c) ||
-        run.semantic.some((s) => 'failed' in s || (s.riskType !== null) !== isRisk(c))
-      );
+      return run.semantic.some((s) => 'failed' in s || (s.riskType !== null) !== isRisk(c));
     })
     .map((c) => {
       const run = byId.get(c.id)!;
@@ -156,7 +142,6 @@ export function summarizeRuns(cases: EvalCase[], runs: CaseRun[]) {
         ambiguous: Boolean(c.ambiguous),
         text: c.text,
         expected: c.labels,
-        keyword: run.keywordRiskType,
         semantic: run.semantic.map((s) =>
           'failed' in s ? s.failed : `${s.riskType ?? '-'}@${s.maxRisk.toFixed(2)}`,
         ),

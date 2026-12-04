@@ -156,12 +156,12 @@ const _outputDecisionParity: [_AssertOutputDecisionsCover, _AssertOutputDecision
 ];
 void _outputDecisionParity;
 
-/** Input 层风险类型码（对应 risk-intercept.service 的检测分类）。 */
+/** Input 层风险类型码（Jev 生成前判定的分类）。 */
 export const INPUT_RISK_TYPE = {
   ABUSE: 'abuse',
   COMPLAINT_RISK: 'complaint_risk',
   INTERVIEW_RESULT_INQUIRY: 'interview_result_inquiry',
-  /** 候选人主动明确要求转人工（礼貌要人工无响应，升级辱骂才触发拦截）。 */
+  /** 候选人明确要求真人接手，包括礼貌请求。 */
   HUMAN_HANDOFF_REQUEST: 'human_handoff_request',
   /**
    * 候选人主动披露残障身份或询问残障者能否应聘。产品+运营裁定：一律静默转人工，
@@ -177,9 +177,9 @@ export type InputRiskType = (typeof INPUT_RISK_TYPES)[number];
 
 /**
  * 入站语义判定（Jev）运行档位，由 SemanticRiskConfig 选择：
- * - off：只跑关键词规则；
- * - shadow：关键词规则照常决定，语义判定异步打分落 `inbound_semantic_screen` 事件，不影响回合；
- * - enforce（默认）：语义判定决定是否转人工；超时/报错/未配置时退回关键词规则。
+ * - off：直接进入 Agent loop；
+ * - shadow：继续进入 Agent loop，语义判定异步打分落 `inbound_semantic_screen` 事件，不影响回合；
+ * - enforce（默认）：语义判定决定是否转人工；未命中、超时、报错或未配置时进入 Agent loop。
  * shadow 与 enforce 都会把脱敏后的本轮候选人原话发往 TypeSafe（美国托管）；2026-12-03 用户裁定
  * 先接入、暂不等待数据出境法务口径，后续补齐时以法务结论为准。
  */
@@ -193,7 +193,7 @@ export type InputSemanticGuardMode =
   (typeof INPUT_SEMANTIC_GUARD_MODE)[keyof typeof INPUT_SEMANTIC_GUARD_MODE];
 
 /**
- * 交流异常（conversation_risk）介入的风险类型：入站确定性拦截的 InputRiskType，
+ * 交流异常（conversation_risk）介入的风险类型：入站 Jev 识别的 InputRiskType，
  * 加上只由 raise_risk_alert 工具选用的 `escalation`（情绪升级）。中文标签一律取
  * `@enums/handoff-reason.enum` 的 label。
  */

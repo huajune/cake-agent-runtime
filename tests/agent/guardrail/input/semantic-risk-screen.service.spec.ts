@@ -1,7 +1,6 @@
 import { SemanticRiskScreenService } from '@agent/guardrail/input/semantic-risk-screen.service';
 import { SemanticRiskConfig } from '@agent/guardrail/input/semantic-risk.config';
 import { InputGuardrailService } from '@agent/guardrail/input/input-guard.service';
-import { RiskInterceptService } from '@agent/guardrail/input/risk-intercept.service';
 import {
   SEMANTIC_RISK_QUESTIONS,
   SEMANTIC_SCREEN_QUESTIONS,
@@ -47,11 +46,20 @@ describe('SemanticRiskScreenService', () => {
       expect(service.threshold).toBe(0.7);
     });
 
-    it('uses keywords without an API key in enforce and shadow modes', () => {
-      client.isConfigured.mockReturnValue(false);
-      expect(create().mode).toBe('off');
-      expect(create({ mode: 'shadow' }).mode).toBe('off');
-    });
+    it.each(['enforce', 'shadow'] as const)(
+      'records missing credentials without a request in %s mode',
+      async (mode) => {
+        client.isConfigured.mockReturnValue(false);
+        const screen = create({ mode });
+        expect(screen.mode).toBe(mode);
+        await expect(screen.screen({ scanContent: '找真人' })).resolves.toEqual({
+          status: 'failed',
+          errorKind: 'unconfigured',
+          latencyMs: 0,
+        });
+        expect(client.systemOne).not.toHaveBeenCalled();
+      },
+    );
 
     it('supports the off and shadow modes selected in code', () => {
       expect(create({ mode: 'off' }).mode).toBe('off');
@@ -114,7 +122,7 @@ describe('SemanticRiskScreenService', () => {
       latencyMs: 280,
     });
     const tracer = { emit: jest.fn() };
-    const guard = new InputGuardrailService(new RiskInterceptService(), create(), tracer as never);
+    const guard = new InputGuardrailService(create(), tracer as never);
     const scanContent = '岗位介绍看了。\n想直接跟招聘的同事聊聊。';
     const result = await guard.evaluate({
       corpId: 'c',
@@ -134,7 +142,6 @@ describe('SemanticRiskScreenService', () => {
       expect.objectContaining({
         status: 'ok',
         decisionSource: 'semantic',
-        keywordRiskType: null,
         finalRiskType: 'human_handoff_request',
       }),
     );
@@ -184,6 +191,18 @@ describe('SemanticRiskScreenService', () => {
     const strict = create({ threshold: 0.9 });
     await expect(strict.screen({ scanContent: '叫你们领导来' })).resolves.toMatchObject({
       riskType: null,
+    });
+  });
+
+  it('hands a mismatched model response back to the loop', async () => {
+    client.systemOne.mockResolvedValue({
+      model: 'unexpected',
+      nouls: scores({ abuse: 1 }),
+      latencyMs: 20,
+    });
+    await expect(create().screen({ scanContent: '你好' })).resolves.toMatchObject({
+      status: 'failed',
+      errorKind: 'invalid_response',
     });
   });
 

@@ -66,9 +66,11 @@
 - 验证：`tests/tools/request-handoff.tool.spec.ts`
 
 - 落点：`src/agent/guardrail/input/input-rule-catalog.ts#defineInputRiskRule`
-- 验证：`tests/agent/guardrail/input/risk-intercept.service.spec.ts`
-- 落点：`src/agent/guardrail/input/semantic-risk-questions.ts#SEMANTIC_RISK_QUESTIONS`（五类入站风险由 Jev 判定，默认 enforce，缺少凭据或请求失败时用关键词兜底）
+- 验证：`tests/agent/guardrail/input/input-rule-catalog.spec.ts`
+- 落点：`src/agent/guardrail/input/semantic-risk-questions.ts#SEMANTIC_RISK_QUESTIONS`（五类入站风险由 Jev 判定，默认 enforce，未命中、缺少凭据或调用失败时进入 Agent loop）
 - 验证：`tests/agent/guardrail/input/input-guard.service.spec.ts`、`scripts/eval-input-semantic-guard`
+- 落点：`src/tools/raise-risk-alert.tool.ts#buildRaiseRiskAlertTool`（辱骂、投诉由 Agent 按当前对话判断并告警）
+- 验证：`tests/agent/runner/agent-runner.service.spec.ts`
 
 ## HO-05 招聘身份与不收费说明
 
@@ -90,7 +92,8 @@
 
 ## 变更记录
 
-- 2026-12-03：HO-04 五类入站风险直接采用 TypeSafe Jev 判定，模型、阈值与超时随代码发布。关键词规则按相同的转人工口径兜底。见 `docs/technical/jev-input-guard-eval-2026-12-03.md`。
+- 2026-12-04：HO-04 删除五类入站旧关键词和正则。Agent loop 可通过 `raise_risk_alert` 处理辱骂、投诉，通过 `request_handoff` 处理结果追问、主动要真人、残障披露。见 [逐场景登记](../architecture/semantic-decision-taxonomy.md#入站风险如何判定)。
+- 2026-12-03：HO-04 首次采用 TypeSafe Jev 判定，模型、阈值与超时随代码发布。当日保留的关键词回退于次日退役。见 `docs/technical/jev-input-guard-eval-2026-12-03.md`。
 - 2026-12-01：按 6cdc3kse、4cdvecd8、ug59a7a9 区分开场介绍与主动询问姓名；按 3bruw5jp 明确个人微信由当前对话转人工。
 - 2026-12-01 WP7 为 HO-03 补充本人面后记录的只读窗口和转人工口径。
 

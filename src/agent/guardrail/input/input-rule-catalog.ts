@@ -192,7 +192,7 @@ function defineInputRiskRule<Risk extends InputRiskType>(
   riskType: Risk,
   details: Pick<
     InputRiskRule,
-    'riskLabel' | 'summary' | 'description' | 'exogenousSignal' | 'residualRisk' | 'entrypoint'
+    'riskLabel' | 'summary' | 'description' | 'exogenousSignal' | 'residualRisk'
   >,
 ) {
   return {
@@ -205,38 +205,34 @@ function defineInputRiskRule<Risk extends InputRiskType>(
     coverage: 'code',
     priority: 'P0',
     riskGoal: '高置信风险输入命中时静默短路 Agent，并产出暂停托管与人工接管告警意图。',
-    source:
-      'agent/guardrail/input/risk-intercept.service.ts + agent/guardrail/input/semantic-risk-screen.service.ts',
+    source: 'agent/guardrail/input/semantic-risk-screen.service.ts',
     verification:
-      'tests/agent/guardrail/input/input-rule-catalog.spec.ts + tests/agent/guardrail/input/risk-intercept.service.spec.ts + tests/agent/guardrail/input/semantic-risk-screen.service.spec.ts + tests/agent/guardrail/input/input-guard.service.spec.ts',
+      'tests/agent/guardrail/input/input-rule-catalog.spec.ts + tests/agent/guardrail/input/semantic-risk-screen.service.spec.ts + tests/agent/guardrail/input/input-guard.service.spec.ts',
     owner: 'agent-input',
     status: 'active',
     ...details,
-    entrypoint: `InputGuardrailService.evaluateInputRisk：enforce 档采纳 SemanticRiskScreenService.screen，off/shadow 档与语义失败兜底走 ${details.entrypoint}`,
+    entrypoint: 'SemanticRiskScreenService.screen',
   } as const satisfies InputRiskRule<Risk>;
 }
 
 /**
  * 风险分类、告警文案和处置元数据唯一居所（riskLabel 取 @enums/handoff-reason.enum 的权威标签）。
- * 判定有两条实现：关键词词表与边界归 RiskInterceptService；语义判定（TypeSafe Jev）的问题与
- * 判据归 semantic-risk-questions.ts。常规路径采纳 Jev 结果，关键词按同一业务口径兜底。
+ * 五类入站判据在 semantic-risk-questions.ts；Jev 未命中或不可用时继续进入 Agent loop。
  */
 export const INPUT_RISK_RULES = {
   [INPUT_RISK_TYPE.ABUSE]: defineInputRiskRule(INPUT_RISK_TYPE.ABUSE, {
     riskLabel: getHandoffReasonLabel(INPUT_RISK_TYPE.ABUSE),
     summary: '候选人出现明显辱骂或攻击性表达',
     description: '候选人以辱骂、诅咒或人身攻击指向招聘方时静默转人工。',
-    entrypoint: 'RiskInterceptService.detectKeywordRisk + RiskInterceptService.detectPatternRisk',
     exogenousSignal: '候选人本轮原话中攻击招聘方的表述，包括谐音、缩写和变体。',
-    residualRisk: '投诉与辱骂同时出现时可能分错介入原因。关键词兜底还可能误拦亲属称呼或转述。',
+    residualRisk: '投诉与辱骂同时出现时可能分错介入原因。',
   }),
   [INPUT_RISK_TYPE.COMPLAINT_RISK]: defineInputRiskRule(INPUT_RISK_TYPE.COMPLAINT_RISK, {
     riskLabel: getHandoffReasonLabel(INPUT_RISK_TYPE.COMPLAINT_RISK),
     summary: '候选人出现明确投诉、举报或欺骗风险表达',
     description: '候选人明确表示要投诉、举报、曝光或寻求监管介入，或直接指责招聘方欺骗时转人工。',
-    entrypoint: 'RiskInterceptService.detectKeywordRisk + RiskInterceptService.detectPatternRisk',
     exogenousSignal: '候选人本轮原话中针对招聘方的投诉意向或欺骗指控。',
-    residualRisk: '单轮文本可能省略投诉对象。仅用关键词时，讲述以往受骗经历也可能误触发。',
+    residualRisk: '单轮文本可能省略投诉对象，Agent 可结合上下文调用风险告警工具。',
   }),
   [INPUT_RISK_TYPE.INTERVIEW_RESULT_INQUIRY]: defineInputRiskRule(
     INPUT_RISK_TYPE.INTERVIEW_RESULT_INQUIRY,
@@ -248,7 +244,6 @@ export const INPUT_RISK_RULES = {
       description:
         '候选人追问面试结果、是否通过、录取通知或结果何时出时静默转人工——无论系统能否看到结果；' +
         '面试通过后的报到/入职安排一律不由 Agent 给出。',
-      entrypoint: 'RiskInterceptService.detectKeywordRisk + RiskInterceptService.detectPatternRisk',
       exogenousSignal: '候选人本轮询问自己的面试是否通过、录取结果何时出或为何未通过。',
       residualRisk:
         '只收结果追问形态；"通过后怎么入职"等流程询问交由 prompt 侧规则转人工；实际面试结果仍由人工查询与解释。',
@@ -262,9 +257,8 @@ export const INPUT_RISK_RULES = {
         '候选人明确要求转人工，已静默暂停托管。候选人正在等待，请尽快用同一账号自然接续' +
         '（首句如"刚在忙，你说"），不要提及 AI、机器人或转接。',
       description: '候选人明确希望真人或工作人员接手时，直接触发静默人工接管。',
-      entrypoint: 'RiskInterceptService.detectHumanHandoffRequest',
       exogenousSignal: '候选人本轮要求真人接手或主动联系自己的表述。',
-      residualRisk: '关键词兜底对部分短请求设置长度限制，可能漏掉较长的口语请求。',
+      residualRisk: '请求可能依赖上文才能理解，Agent 可按同一原因静默转人工。',
     },
   ),
   [INPUT_RISK_TYPE.DISABILITY_DISCLOSURE]: defineInputRiskRule(
@@ -276,7 +270,6 @@ export const INPUT_RISK_RULES = {
         '请真人尽快用同一账号自然接续，按岗位实际情况人工判断与沟通；不要使用任何模板式拒绝话术，' +
         '不要提及 AI、机器人或转接。',
       description: '明确残障身份自述或资格询问命中后静默转人工，禁止自动拒绝、筛选或推断身份。',
-      entrypoint: 'RiskInterceptService.detectDisabilityDisclosure',
       exogenousSignal: '候选人本轮明确披露本人残障，或询问残障者能否应聘。',
       residualRisk: '归属不清的自述与一般健康情况容易混淆。具体情况和岗位要求由真人接续沟通。',
     },

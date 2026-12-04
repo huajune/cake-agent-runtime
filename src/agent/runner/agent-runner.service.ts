@@ -53,9 +53,9 @@ import {
 } from '../guardrail/output/output-guardrail.service';
 import { OUTPUT_SEMANTIC_UNAVAILABLE } from '../guardrail/output/semantic-output-guard.service';
 import {
-  type RiskInterceptInput,
+  type InputGuardrailRequest,
   type PreAgentRiskPrecheckResult,
-} from '../guardrail/input/risk-intercept.service';
+} from '../guardrail/input/types';
 import { InputGuardrailService } from '../guardrail/input/input-guard.service';
 import type { InboundTurnRequest, SessionRef, TurnOutcome } from './agent-runner.types';
 import { TurnFinalizer } from './turn-finalizer';
@@ -74,9 +74,9 @@ export type {
   TurnOutcome,
 } from './agent-runner.types';
 export type {
-  RiskInterceptInput,
+  InputGuardrailRequest as RiskInterceptInput,
   PreAgentRiskPrecheckResult,
-} from '../guardrail/input/risk-intercept.service';
+} from '../guardrail/input/types';
 
 /** 未过守卫（短路/空文本）时的默认放行裁决。 */
 const PASS_DECISION: OutputGuardDecision = {
@@ -159,7 +159,7 @@ export class AgentRunnerService {
   }
 
   /**
-   * 入站风险预检（input guardrail）的薄封装：命中高置信度风险关键词即返回
+   * 入站风险预检（input guardrail）的薄封装：Jev 判定达到转人工阈值即返回
    * `{ hit: true }` + 风险归因。当前无生产调用方——渠道走 runInboundTurn，内部经
    * precheckInboundOutcome 完成入站预检。守卫本身**只判定不执行副作用**——人工介入
    * （暂停托管 + 飞书告警）以 sideEffect intent 挂在 outcome 上，由渠道在 replay 定局后
@@ -170,11 +170,11 @@ export class AgentRunnerService {
    * 追加 system 防护 section）由 PromptInjectionDetector + PromptSecurityObserverService
    * 在 preparation 阶段执行，不经此入口。
    *
-   * 渠道侧只负责把入站 DTO 解析成中立 `RiskInterceptInput`（依赖倒置，DTO/parser 留渠道），
+   * 渠道侧只负责把入站 DTO 解析成中立 `InputGuardrailRequest`（依赖倒置，DTO/parser 留渠道），
    * pre-agent 拦截的「何时调、调哪个守卫」编排权收敛在 runner，与出站守卫（invokeReviewed）
    * 对称。
    */
-  precheckInput(input: RiskInterceptInput): Promise<PreAgentRiskPrecheckResult> {
+  precheckInput(input: InputGuardrailRequest): Promise<PreAgentRiskPrecheckResult> {
     return this.inputGuard.precheckInputRisk(input);
   }
 
@@ -187,7 +187,7 @@ export class AgentRunnerService {
    *   渠道只负责静默收尾（commit 副作用/记跳过观测/去重/ack）。
    * - 未命中：返回 `null`，调用方继续走正常生成。
    */
-  async precheckInboundOutcome(input: RiskInterceptInput): Promise<TurnOutcome | null> {
+  async precheckInboundOutcome(input: InputGuardrailRequest): Promise<TurnOutcome | null> {
     const decision = await this.inputGuard.evaluate(input);
     if (decision.decision === 'pass') return null;
 

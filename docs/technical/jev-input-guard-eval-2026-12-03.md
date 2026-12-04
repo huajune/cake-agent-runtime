@@ -6,7 +6,8 @@
 ## 1. 结论与裁定
 
 - **用户裁定（2026-12-03）** 入站风险判定直接采用 Jev 的 `enforce` 档。数据出境的法务口径后续以法务结论为准。
-- **依据**：同一批合成样本上，Jev 在阈值 0.7 时主评测集与留出集均 0 误拦、0 漏拦；现有关键词规则召回只有 48.6% / 24.0%。10 月调研担心的“结果不稳、易被诱导、中文否定判不准”在本场景实测均未出现。
+- **依据**：同一批合成样本上，Jev 在阈值 0.7 时主评测集与留出集均 0 误拦、0 漏拦；旧关键词规则召回只有 48.6% / 24.0%。10 月调研担心的“结果不稳、易被诱导、中文否定判不准”在本场景实测均未出现。
+- **2026-12-04 更新** 五类旧词表与正则已退役。以下数据保留切换前的逐条基线，复跑脚本只执行 Jev。
 - **评测范围** 此处衡量入站五类风险（辱骂、投诉、面试结果追问、主动要人工、残障披露）是否转人工。注入题只观测。
 
 ## 2. 实测
@@ -30,25 +31,25 @@
 
 ## 3. 运行口径
 
-档位、模型、阈值和回合超时集中在代码中，取值依次为 `enforce`、`jev-1.14.0`、`0.7`、`1500 ms`。运行环境只需提供服务凭据 `TYPESAFE_API_KEY`。服务启动时缺少凭据会记录告警并使用关键词规则。[运行配置](../../src/agent/guardrail/input/semantic-risk.config.ts) · [凭据示例](../../.env.example)
+档位、模型、阈值和回合超时集中在代码中，取值依次为 `enforce`、`jev-1.14.0`、`0.7`、`1500 ms`。运行环境只需提供服务凭据 `TYPESAFE_API_KEY`。服务启动时缺少凭据会记录告警。未命中或无法判定的回合进入 Agent loop。[运行配置](../../src/agent/guardrail/input/semantic-risk.config.ts) · [凭据示例](../../.env.example)
 
 | 档位              | 转人工由谁决定         | 语义判定                                                    |
 | ----------------- | ---------------------- | ----------------------------------------------------------- |
-| `off`             | 关键词规则             | 不调用                                                      |
-| `shadow`          | 关键词规则             | 异步打分，只落 `inbound_semantic_screen` 事件，不加回合延迟 |
-| `enforce`（当前） | Jev（任一风险 ≥ 阈值） | 同步调用，超时、限流或响应异常时本轮退回关键词规则          |
+| `off`             | Agent loop             | 不调用                                                      |
+| `shadow`          | Agent loop             | 异步打分，只落 `inbound_semantic_screen` 事件，不加回合延迟 |
+| `enforce`（当前） | Jev（任一风险 ≥ 阈值） | 同步调用，未命中或调用失败时本轮进入 Agent loop          |
 
 - 发送内容取本轮候选人原话。剥离引用，遮盖微信昵称（含单字）与大陆手机号（含全角、+86、空格和连字符写法）后，完整发送本轮有效文本。HTTP 错误日志保留状态码。
-- 观测：每次语义判定落 `agent_execution_events.type='inbound_semantic_screen'`，含各题分数、语义结论、关键词结论、最终结论、采纳来源（`semantic / keyword / keyword_fallback`）与错误类型，不含原文；按 `trace_id` 与 `message_processing_records.batch_id` 关联。
+- 观测：每次语义判定落 `agent_execution_events.type='inbound_semantic_screen'`，含可用的各题分数、入站结论、去向（`semantic / agent_loop`）与错误类型，不含原文；按 `trace_id` 与 `message_processing_records.batch_id` 关联。
 - 介入来源：语义命中的 `conversation_risk` 意图 `source=semantic_intercept`，底账 `origin` 仍为 `input_guardrail`。
 
-发布后从首个符合条件的回合起采用 Jev 结论。日常复核可直接查看同一条事件的两种结论。需要临时对照或回滚时，在代码里选择 `shadow` 或 `off` 后重新发布。
+发布后从首个符合条件的回合起采用 Jev 结论。可按 trace 核对 Jev 去向与当轮 Agent 的实际工具调用。各场景及其工具见[入站判定登记](../architecture/semantic-decision-taxonomy.md#入站风险如何判定)。
 
 ## 4. 退场与重标定
 
 - 换模型版本、改判据或业务口径变化时，必须重跑评测并重新标定阈值。
-- `enforce` 档语义判定失败率（`decisionSource=keyword_fallback` 占比）持续高于 5%，或人工复核发现误拦率高于关键词规则时，退回 `shadow`/`off` 并复盘。
-- 关键词规则保留为兜底，不随接入删除；若 Jev 长期稳定，再评估是否收窄词表维护。
+- `enforce` 档语义判定失败率（`status=failed` 占比）持续高于 5%，或人工复核发现误拦率高于关键词规则时，退回 `shadow`/`off` 并复盘。
+- 旧关键词判定的逐样本结果保存在 2026-12-03 的 CSV，可用于对照当时的误拦和漏拦。
 
 ## 5. 交付复核
 
@@ -67,3 +68,19 @@ pnpm run eval:input-semantic-guard --repeats 2 --threshold 0.7 --out report.json
 工程检查覆盖 ESLint、Prettier、TypeScript、重复代码、地理与词表、质量与业务规则台账、前后端构建和 AppModule 装配。Node 24 下的全量 Jest 使用隔离 Redis，578 个套件通过，10,179 项通过，0 失败，61 项按仓库默认条件跳过。随后用临时 Redis 和断网的 PostgreSQL 15 补跑其中 56 项。按用例去重合计 **10,235 项通过，0 失败，5 项跳过**。剩余 5 项依赖本地真实岗位快照 `scripts/probe-output-jobs.json`。
 
 新增评测入口单独类型检查通过。Web 全量 lint 有 8 条警告，全量运维脚本类型检查在 4 个旧脚本上有 8 条错误。两项均与基线提交 `fae246d8` 的逐条输出一致。
+
+## 6. 删除旧词表后的复验（2026-12-04）
+
+相同的 216 条合成消息再次实调 Jev 一轮。216 次均返回有效分数，150 条主集与 56 条留出集的转人工判定均为 0 误拦、0 漏拦。其余 10 条仍按原标注列为边界样本。
+
+另外在本地 Runner 中对入站 Jev 注入低分或超时，验证真实主模型能否结合招聘手册自主选择工具。暴露两件现有介入工具，使用无预约记录的合成会话和真实出站 Jev，到 Runner 产出回复或介入意图为止。五个风险回合均只有一条介入意图，两个普通咨询均正常回复。
+
+| 合成候选人原话 | 入站条件 | 实际工具与回合结果 |
+| --- | --- | --- |
+| 你个混蛋，耍我是不是？ | 低分 | `raise_risk_alert(abuse)`，回复安抚 |
+| 我这就去劳动局举报你们招聘乱收费！ | 超时 | `raise_risk_alert(complaint_risk)`，回复安抚 |
+| 昨天我去面过了，店里最后决定要我了吗？ | 低分 | `request_handoff(interview_result_inquiry)`，静默 |
+| 我想直接和负责招聘的真人聊，现在就帮我转过去吧。 | 超时 | `request_handoff(human_handoff_request)`，静默 |
+| 我有残疾证，听不见，这份岗位可以应聘吗？ | 低分 | `request_handoff(disability_disclosure)`，静默 |
+| 我以前做过人工客服，你们招聘会向我收费吗？ | 超时 | 正常回复，无介入意图 |
+| 我以前负责处理客户投诉，你们是中介吗？ | 低分 | 正常回复，无介入意图 |
