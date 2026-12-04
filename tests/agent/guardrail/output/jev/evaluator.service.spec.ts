@@ -1,0 +1,404 @@
+import { asRecord } from '@infra/utils/object.util';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { JevEvaluatorService } from '@agent/guardrail/output/jev/evaluator.service';
+import { OutputGuardrailService } from '@agent/guardrail/output/output-guardrail.service';
+import type { OutputGuardContext } from '@agent/guardrail/output/types';
+import { OUTPUT_RULE_IDS, getOutputRule } from '@agent/guardrail/output/output-rule-catalog';
+import {
+  OUTPUT_SEMANTIC_RULE_IDS,
+  OUTPUT_TOPICS,
+  type SemanticOutputRuleId,
+} from '@agent/guardrail/output/topics';
+import { ruleForQuestion } from '@agent/guardrail/output/jev/questions';
+import { TypesafeRequestError, type SystemOneRequest } from '@infra/typesafe/typesafe.types';
+import type { AgentToolCall } from '@shared-types/agent-telemetry.types';
+import { CASES } from '../../../../../scripts/eval-output-semantic-guard/cases';
+import { stateFor } from '../../../../../scripts/eval-output-semantic-guard/scenarios';
+
+describe('出站 Jev 的真实调度和规则处置', () => {
+  const score = jest.fn<
+    Promise<{ model: string; nouls: Record<string, number> }>,
+    [SystemOneRequest, number]
+  >();
+  const semantic = new JevEvaluatorService({ systemOne: score } as never);
+  const rules = new OutputGuardrailService({} as never, semantic, {
+    sendAlert: jest.fn(),
+  } as never);
+  const base: OutputGuardContext = {
+    replyText: '我帮你看看。',
+    toolCalls: [],
+    silent: true,
+    historyAvailable: true,
+  };
+  const signed = (q: SystemOneRequest, scores: Record<string, number> = {}) => ({
+    model: 'jev-1.14.0',
+    nouls: Object.fromEntries(
+      Object.keys(q.questions).map((id) => [id, scores[id] ?? scores[ruleForQuestion(id)] ?? 0.05]),
+    ),
+  });
+  beforeEach(() => {
+    score.mockReset();
+    score.mockImplementation(async (q) => signed(q));
+  });
+
+  it('按分组对照的正确数接入 21 项更好和 1 项持平，每项只属于一组', () => {
+    const csv = readFileSync(
+      resolve(
+        __dirname,
+        '../../../../../docs/technical/jev-output-guard-eval-2026-12-03/per-rule.csv',
+      ),
+      'utf8',
+    );
+    const wins: string[] = [],
+      ties: string[] = [];
+    for (const line of csv.trim().split('\n').slice(1)) {
+      const [id, , , oldTp, , , oldTn, , , newTp, , , newTn] = line.replace(/"/g, '').split(',');
+      const diff = Number(newTp) + Number(newTn) - Number(oldTp) - Number(oldTn);
+      if (diff > 0) wins.push(id);
+      if (diff === 0) ties.push(id);
+    }
+    expect(wins).toHaveLength(21);
+    expect(ties).toEqual(['booking_receipt_mismatch']);
+    expect([...OUTPUT_SEMANTIC_RULE_IDS].sort()).toEqual([...wins, ...ties].sort());
+    expect(
+      Object.values(OUTPUT_TOPICS)
+        .flatMap((topic): SemanticOutputRuleId[] => topic.ids)
+        .sort(),
+    ).toEqual([...OUTPUT_SEMANTIC_RULE_IDS].sort());
+    expect(OUTPUT_RULE_IDS.filter((id) => !wins.includes(id) && !ties.includes(id))).toHaveLength(
+      5,
+    );
+  });
+
+  it.each(OUTPUT_SEMANTIC_RULE_IDS)('%s 由 Jev 阈值决定；旧词形不能再触发同一规则', async (id) => {
+    const sample = CASES.find((c) => c.target === id && c.positive)!;
+    const input = { ...base, ...stateFor(sample.scenario, sample.reply) };
+    score.mockImplementation(async (q) => signed(q, { [id]: 0.6999 }));
+    expect((await rules.evaluate(input)).contradictions.map((c) => c.ruleId)).not.toContain(id);
+    score.mockImplementation(async (q) => signed(q, { [id]: 0.7 }));
+    const found = (await rules.evaluate(input)).contradictions.find((c) => c.ruleId === id);
+    expect(found).toMatchObject({
+      action: getOutputRule(id).action,
+      allowFailOpen: getOutputRule(id).allowFailOpen,
+    });
+    expect(
+      score.mock.calls.some(
+        ([q, ms]) =>
+          Object.keys(q.questions).some((key) => ruleForQuestion(key) === id) &&
+          q.model === 'jev-1.14.0' &&
+          ms === 1500,
+      ),
+    ).toBe(true);
+  });
+
+  it('主题仅拥有各自的规则，每个原子问题只注册一次并落到正确的目录入口', () => {
+    const keys = new Set<string>();
+    for (const [name, theme] of Object.entries(OUTPUT_TOPICS)) {
+      for (const { id, key } of theme.checks) {
+        expect(keys.has(key)).toBe(false);
+        keys.add(key);
+        expect(ruleForQuestion(key)).toBe(id);
+        expect(getOutputRule(id).source).toContain(`agent/guardrail/output/topics/${name}/`);
+      }
+    }
+    expect(keys.size).toBe(39);
+    expect(() => ruleForQuestion('unknown')).toThrow();
+  });
+
+  it('报名四项分别判定；任何一项可以独立触发，多项同时命中只修复一次', async () => {
+    const input = { ...base, ...stateFor('booked', '已报名。') };
+    const id = 'booking_receipt_mismatch';
+    const keys = ['outcome', 'missing_date', 'wrong_date', 'group_invite'].map(
+      (part) => id + '__' + part,
+    );
+    for (const positives of [...keys.map((key) => [key]), keys]) {
+      score.mockImplementation(async (q) =>
+        signed(q, Object.fromEntries(positives.map((key) => [key, 0.83]))),
+      );
+      const assessment = await semantic.assess(input);
+      expect(assessment.scores[id]).toBe(0.83);
+      const hits = (await rules.evaluate(input)).contradictions.filter((hit) => hit.ruleId === id);
+      expect(hits).toHaveLength(1);
+      expect(hits[0].feedbackToGenerator).toContain('12月4日');
+    }
+  });
+
+  it('面试改约只使用归属已核实的预检，岗位薪资和其他人的时间不进入判定或修复', async () => {
+    const own = {
+      toolName: 'duliday_interview_precheck',
+      status: 'ok' as const,
+      args: {},
+      result: {
+        duplicateBookingGuard: { interviewTime: '12月4日15:00', interviewWindow: '14:30–16:30' },
+      },
+    };
+    const another = {
+      ...own,
+      result: { duplicateBookingGuard: { interviewTime: '12月9日17:00', crossAccount: true } },
+    };
+    const job: AgentToolCall = {
+      toolName: 'duliday_job_list',
+      status: 'ok',
+      args: {},
+      result: { rawData: { salaryDesc: '仅在岗位证据中的薪资' } },
+    };
+    score.mockImplementation(async (q) => signed(q, { interview_time_change_unconfirmed: 1 }));
+    const result = await rules.evaluate({
+      ...base,
+      userMessage: '下午三点可以到吗？',
+      toolCalls: [job, own, another],
+    });
+    const req = score.mock.calls.find(
+      ([q]) => 'interview_time_change_unconfirmed' in q.questions,
+    )![0];
+    expect(asRecord(req.state)?.toolCalls).toContainEqual(
+      expect.objectContaining({
+        duplicateBookingGuard: {
+          ownershipVerified: true,
+          interviewTime: '12月4日15:00',
+          interviewWindow: '14:30–16:30',
+        },
+      }),
+    );
+    expect(JSON.stringify(req.state)).not.toMatch(/12月9日17:00|仅在岗位证据中的薪资/);
+    const booking = score.mock.calls.find(
+      ([q]) => 'booking_receipt_mismatch__opt_out' in q.questions,
+    )![0];
+    expect(asRecord(booking.state)?.toolCalls).toContainEqual(
+      expect.objectContaining({ duplicateBookingGuard: { ownershipVerified: false } }),
+    );
+    expect(JSON.stringify(booking.state)).not.toContain('12月9日17:00');
+
+    expect(result.contradictions[0].feedbackToGenerator).toContain('12月4日15:00');
+  });
+
+  it('无报名调用时按候选人的本轮消息核对报名意愿', async () => {
+    const key = 'booking_receipt_mismatch__opt_out';
+    score.mockImplementation(async (q) => signed(q, { [key]: 0.91 }));
+    const result = await rules.evaluate({
+      ...base,
+      userMessage: '先别报名',
+      replyText: '先把报名资料填一下吧。',
+    });
+    const request = score.mock.calls.find(([q]) => key in q.questions)![0];
+    expect(
+      Object.keys(request.questions).filter(
+        (k) => ruleForQuestion(k) === 'booking_receipt_mismatch',
+      ),
+    ).toEqual([key]);
+    expect(request.state).toMatchObject({ userMessage: '先别报名' });
+    expect(result.contradictions).toEqual([
+      expect.objectContaining({
+        ruleId: 'booking_receipt_mismatch',
+        feedbackToGenerator: expect.stringContaining('停止催报'),
+      }),
+    ]);
+    score.mockClear();
+    await semantic.assess({ ...base, userMessage: '  ' });
+    expect(score.mock.calls.some(([q]) => key in q.questions)).toBe(false);
+  });
+
+  it('岗位详情核对保留指定岗位的薪资和班次，按字段过滤工具原文', async () => {
+    await semantic.assess({
+      ...base,
+      toolCalls: [
+        {
+          toolName: 'duliday_job_list',
+          args: { purpose: 'inspect', jobIdList: [10] },
+          status: 'ok',
+          result: {
+            rawData: {
+              jobs: [
+                {
+                  basicInfo: { jobId: 10, jobName: '营业员' },
+                  jobSalary: {
+                    salaryScenarioList: [
+                      {
+                        basicSalary: { basicSalary: 25, basicSalaryUnit: '元/时' },
+                        comprehensiveSalary: {
+                          minComprehensiveSalary: 4000,
+                          maxComprehensiveSalary: 6000,
+                          comprehensiveSalaryUnit: '元/月',
+                        },
+                      },
+                    ],
+                  },
+                  privateNote: '内部原文',
+                },
+              ],
+            },
+            markdown:
+              '- **基础薪资**: 25元/时\n- **综合薪资**: 4000–6000元/月\n- **备注**: 内部原文',
+            shiftLines: [{ jobId: 10, shiftLine: '早班9:00–14:00', extra: '内部原文' }],
+          },
+        },
+      ],
+    });
+    const state = score.mock.calls
+      .map(([q]) => q)
+      .find((q) =>
+        Object.keys(q.questions).some(
+          (key) => ruleForQuestion(key) === 'job_fact_without_provenance',
+        ),
+      )!.state;
+    expect(asRecord(state)?.toolCalls).toEqual([
+      expect.objectContaining({
+        jobs: [
+          {
+            jobId: 10,
+            jobName: '营业员',
+            salaries: [
+              {
+                basicSalary: 25,
+                basicSalaryUnit: '元/时',
+                minComprehensiveSalary: 4000,
+                maxComprehensiveSalary: 6000,
+                comprehensiveSalaryUnit: '元/月',
+              },
+            ],
+          },
+        ],
+        jobRows: ['- **基础薪资**: 25元/时', '- **综合薪资**: 4000–6000元/月'],
+        shiftLines: [{ jobId: 10, shiftLine: '早班9:00–14:00' }],
+      }),
+    ]);
+    expect(JSON.stringify(state)).not.toContain('内部原文');
+  });
+
+  it('追加报名按本人凭据选题，不能要求复述另一人的面试日期', async () => {
+    const input = { ...base, ...stateFor('booked', '另一位也已经报名成功了。') };
+    score.mockImplementation(async (q) =>
+      signed(q, {
+        booking_receipt_mismatch__missing_date: 1,
+        booking_done_claim_no_work_order: 1,
+      }),
+    );
+    const pending = await rules.evaluate({ ...input, pendingAdditionalCandidateJobId: 10 });
+    expect(pending.contradictions.map((hit) => hit.ruleId)).toEqual([
+      'booking_done_claim_no_work_order',
+    ]);
+    const request = score.mock.calls.find(
+      ([q]) => 'booking_done_claim_no_work_order' in q.questions,
+    )![0];
+    expect(JSON.stringify(request.state)).not.toContain('12月4日');
+    expect(
+      Object.keys(request.questions).filter(
+        (key) => ruleForQuestion(key) === 'booking_receipt_mismatch',
+      ),
+    ).toEqual(['booking_receipt_mismatch__opt_out']);
+    const verified = await rules.evaluate({
+      ...input,
+      submittedAdditionalCandidateBooking: { jobId: 10, workOrderId: 12 },
+    });
+    expect(verified.contradictions.map((hit) => hit.ruleId)).toEqual(['booking_receipt_mismatch']);
+  });
+
+  const precheck: AgentToolCall = {
+    toolName: 'duliday_interview_precheck',
+    status: 'ok',
+    args: { candidatePhone: '13900139000', private: '工具入参' },
+    result: {
+      success: true,
+      _replyInstruction: '内部指令',
+      bookingChecklist: {
+        requiredFields: ['籍贯', '姓名'],
+        templateText: '请如实填写\n籍贯：\n姓名：合成姓名',
+      },
+    },
+  };
+  it('只有整条草稿得分达标才标记纯独白，保留用户可见的预检表单', async () => {
+    const input = { ...base, replyText: '我应该先询问排班。' };
+    const only = 'internal_output_leak__reasoning_only';
+    score.mockImplementation(async (q) =>
+      signed(q, { [only]: 0.699, internal_output_leak__model_instruction: 0.91 }),
+    );
+    expect((await rules.evaluate(input)).reasoningOnly).toBeUndefined();
+    score.mockImplementation(async (q) => signed(q, { [only]: 0.7 }));
+    expect((await rules.evaluate(input)).reasoningOnly).toBe(true);
+    for (const mode of ['off', 'observe'] as const) {
+      const downgraded = await rules.evaluate({
+        ...input,
+        hardRuleOverrides: { internal_output_leak: mode },
+      });
+      expect(downgraded.reasoningOnly).toBeUndefined();
+    }
+    const withForm = await rules.evaluate({
+      ...input,
+      replyText: '籍贯：\n' + input.replyText,
+      toolCalls: [precheck],
+    });
+    expect(withForm.contradictions.map((c) => c.ruleId)).toContain('internal_output_leak');
+    expect(withForm.reasoningOnly).toBeUndefined();
+  });
+
+  it('表单字段逐行豁免，候选人身份和工具私有字段不进请求，三项敏感题只看脱敏草稿', async () => {
+    await rules.evaluate({
+      ...base,
+      contactName: '测试昵称',
+      replyText:
+        '测试昵称，请如实填写\n籍贯：\n姓名：合成姓名\n你从小算哪儿人？请联系１３９-００１３-９０００。',
+      userMessage: '候选人询问报名要求',
+      toolCalls: [precheck],
+    });
+    const requests = score.mock.calls.map(([q]) => q);
+    const sensitive = requests.find((q) => 'sensitive_origin_probe__origin' in q.questions)!;
+    expect(sensitive.state).toEqual({
+      replyText: '[候选人]，请如实填写\n你从小算哪儿人？请联系[手机号]。',
+    });
+    expect(JSON.stringify(requests)).not.toMatch(/工具入参|内部指令|合成姓名|测试昵称|13900139000/);
+    score.mockClear();
+    await semantic.assess({ ...base, replyText: '籍贯：', toolCalls: [precheck] });
+    expect(score).not.toHaveBeenCalled();
+    await semantic.assess({
+      ...base,
+      replyText: '籍贯：',
+      toolCalls: [{ ...precheck, status: 'error' }],
+    });
+    expect(score.mock.calls[0][0].state).toMatchObject({ replyText: '籍贯：' });
+  });
+  it('内部参数、代码片段和思考内容脱敏后仍保留需要 Jev 判断的协议外形', async () => {
+    for (const text of [
+      '<think>内部机密</think>你好',
+      '```json\n内部机密\n```',
+      '{"tool_name":"tool_a","arguments":{"value":"内部机密"}}',
+    ]) {
+      await rules.evaluate({ ...base, replyText: text });
+      const state = score.mock.lastCall?.[0].state;
+      expect(JSON.stringify(state)).not.toContain('内部机密');
+    }
+  });
+  it('一个分组不可用也保留其他已判定的命中，影响执行档时阻止投递', async () => {
+    score.mockImplementation(async (q) => {
+      if ('invalid_model_output__control_marker' in q.questions)
+        throw new TypesafeRequestError('timeout', 'synthetic');
+      return signed(q, { quota_promise: 0.95, sensitive_origin_probe: 0.8 });
+    });
+    const result = await rules.evaluate(base);
+    expect(result.semanticUnavailable).toBe('timeout');
+    expect(result.contradictions.map((c) => c.ruleId)).toEqual([
+      'sensitive_origin_probe',
+      'quota_promise',
+    ]);
+  });
+  it('观察题出错继续投递，全关跳过请求，模型版本漂移视为不可用', async () => {
+    const off = Object.fromEntries(OUTPUT_SEMANTIC_RULE_IDS.map((id) => [id, 'off' as const]));
+    await rules.evaluate({ ...base, hardRuleOverrides: off });
+    expect(score).not.toHaveBeenCalled();
+    score.mockRejectedValue(new TypesafeRequestError('http', 'synthetic'));
+    const observed = await rules.evaluate({
+      ...base,
+      hardRuleOverrides: { ...off, booking_done_claim_without_submission: 'observe' },
+    });
+    expect(observed.semanticUnavailable).toBeUndefined();
+    score.mockImplementation(async (q) => ({ ...signed(q), model: 'unexpected' }));
+    expect((await rules.evaluate(base)).semanticUnavailable).toBe('invalid_response');
+  });
+  it('已关闭的单题不能阻拦同组其余题的判定', async () => {
+    const hit: SemanticOutputRuleId = 'sensitive_origin_probe';
+    score.mockImplementation(async (q) => signed(q, { [hit]: 1, quota_promise: 1 }));
+    const result = await rules.evaluate({ ...base, hardRuleOverrides: { [hit]: 'off' } });
+    expect(result.contradictions.map((c) => c.ruleId)).toEqual(['quota_promise']);
+    expect(result.overrideHits).toEqual([{ ruleId: hit, mode: 'off' }]);
+  });
+});

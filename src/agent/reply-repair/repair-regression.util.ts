@@ -1,6 +1,9 @@
 import { CHINESE_WEEKDAY_ISO, isoWeekdayToJsDay } from '@infra/utils/chinese-numeral.util';
 import type { GuardrailRepairMode } from '@shared-types/guardrail.contract';
-import { QUANTIFIED_JOB_FACT_PATTERN } from '../guardrail/output/rules/job-fact-signals.util';
+
+/** 首版与修复版岗位数字的机械比对。 */
+const QUANTIFIED_JOB_FACT_PATTERN =
+  /\d+(?:\.\d+)?[^\S\n]*(?:公里|km|KM)|\d+(?:\.\d+)?(?:[^\S\n]*[-~—至到][^\S\n]*\d+(?:\.\d+)?)?[^\S\n]*元[^\S\n]*\/?[^\S\n]*(?:小?时|天|月)|\d{1,2}[:：]\d{2}[^\S\n]*[-—~～至到][^\S\n]*(?:次日|凌晨)?[^\S\n]*\d{1,2}[:：]\d{2}|(?:月薪|时薪|日薪|底薪)[^\S\n]*(?:是|为|在|约|大概)?[^\S\n]*\d+(?:\.\d+)?(?:[^\S\n]*[-~—至到][^\S\n]*\d+(?:\.\d+)?)?(?:[^\S\n]*元(?:[^\S\n]*\/?[^\S\n]*(?:小?时|天|月))?)?/u;
 
 /**
  * 确定性 repair 回归检测（纯函数，零 LLM）。

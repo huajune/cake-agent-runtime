@@ -18,6 +18,7 @@ import {
   isToolSuccess,
 } from '../generator/tool-call-analysis';
 import {
+  GUARDRAIL_DECISION,
   GUARDRAIL_REPAIR_MODE,
   type GuardrailReviewStepTrace,
   type GuardrailTurnTrace,
@@ -33,28 +34,27 @@ import {
   classifyReviewedOutcome,
   resolveReviewedResolution,
 } from './turn-outcome';
+import { withReviewedReplyText } from './reviewed-reply';
 import { isDanglingCheckReply } from './dangling-reply';
 import {
-  detectOutputLeak,
+  hasOutputProtocol,
   hasTechnicalDocumentationShape,
-  isInternalReasoningArtifactOnly,
+  isReasoningMarkupOnly,
   isEmptyReplySlotEnvelope,
   isSkipIntentEnvelope,
   isToolCallArtifactOnly,
-  stripInternalReasoningArtifacts,
+  stripReasoningMarkup,
   stripMarkdownCodeFences,
   tryUnwrapEnvelopeReply,
-} from '../guardrail/output/rules/internal-info-leaks.rule';
-import { OutboundReplySanitizer } from '../guardrail/output/sanitizer/outbound-reply-sanitizer';
+} from './model-output-artifacts';
+import { stripTimeMarkers } from './format-reply';
 import { detectRepairRegression } from '../reply-repair/repair-regression.util';
+import { OutputGuardrailService } from '../guardrail/output/output-guardrail.service';
+import { OUTPUT_SEMANTIC_UNAVAILABLE, type OutputGuardDecision } from '../guardrail/output/types';
 import {
-  OutputGuardrailService,
-  type OutputGuardDecision,
-} from '../guardrail/output/output-guardrail.service';
-import {
-  type RiskInterceptInput,
+  type InputGuardrailRequest,
   type PreAgentRiskPrecheckResult,
-} from '../guardrail/input/risk-intercept.service';
+} from '../guardrail/input/types';
 import { InputGuardrailService } from '../guardrail/input/input-guard.service';
 import type { InboundTurnRequest, SessionRef, TurnOutcome } from './agent-runner.types';
 import { TurnFinalizer } from './turn-finalizer';
@@ -73,9 +73,16 @@ export type {
   TurnOutcome,
 } from './agent-runner.types';
 export type {
-  RiskInterceptInput,
+  InputGuardrailRequest as RiskInterceptInput,
   PreAgentRiskPrecheckResult,
-} from '../guardrail/input/risk-intercept.service';
+} from '../guardrail/input/types';
+
+function requiresOutputRepair(decision: OutputGuardDecision): boolean {
+  return (
+    decision.decision === GUARDRAIL_DECISION.REPAIR ||
+    decision.decision === GUARDRAIL_DECISION.REPLAN
+  );
+}
 
 /** 未过守卫（短路/空文本）时的默认放行裁决。 */
 const PASS_DECISION: OutputGuardDecision = {
@@ -158,7 +165,7 @@ export class AgentRunnerService {
   }
 
   /**
-   * 入站风险预检（input guardrail）的薄封装：命中高置信度风险关键词即返回
+   * 入站风险预检（input guardrail）的薄封装：Jev 判定达到转人工阈值即返回
    * `{ hit: true }` + 风险归因。当前无生产调用方——渠道走 runInboundTurn，内部经
    * precheckInboundOutcome 完成入站预检。守卫本身**只判定不执行副作用**——人工介入
    * （暂停托管 + 飞书告警）以 sideEffect intent 挂在 outcome 上，由渠道在 replay 定局后
@@ -169,11 +176,11 @@ export class AgentRunnerService {
    * 追加 system 防护 section）由 PromptInjectionDetector + PromptSecurityObserverService
    * 在 preparation 阶段执行，不经此入口。
    *
-   * 渠道侧只负责把入站 DTO 解析成中立 `RiskInterceptInput`（依赖倒置，DTO/parser 留渠道），
+   * 渠道侧只负责把入站 DTO 解析成中立 `InputGuardrailRequest`（依赖倒置，DTO/parser 留渠道），
    * pre-agent 拦截的「何时调、调哪个守卫」编排权收敛在 runner，与出站守卫（invokeReviewed）
    * 对称。
    */
-  precheckInput(input: RiskInterceptInput): Promise<PreAgentRiskPrecheckResult> {
+  precheckInput(input: InputGuardrailRequest): Promise<PreAgentRiskPrecheckResult> {
     return this.inputGuard.precheckInputRisk(input);
   }
 
@@ -186,7 +193,7 @@ export class AgentRunnerService {
    *   渠道只负责静默收尾（commit 副作用/记跳过观测/去重/ack）。
    * - 未命中：返回 `null`，调用方继续走正常生成。
    */
-  async precheckInboundOutcome(input: RiskInterceptInput): Promise<TurnOutcome | null> {
+  async precheckInboundOutcome(input: InputGuardrailRequest): Promise<TurnOutcome | null> {
     const decision = await this.inputGuard.evaluate(input);
     if (decision.decision === 'pass') return null;
 
@@ -229,7 +236,7 @@ export class AgentRunnerService {
    * turn-end 语义：生成结果上的 `runTurnEnd` 一律原样透传给调用方（repair 产物复用首版的
    * 闭包），由调用方在投递结局已知后触发一次——被丢弃的首版因此不会写记忆。
    *
-   * **flag 关闭时**（默认）：守卫只跑 rule 档；可恢复 veto 会先进一次受控 repair。
+   * 出站 Jev 必须执行且无法取得评分时，本轮直接转人工。
    */
   async invokeReviewed(
     params: GeneratorInvokeParams,
@@ -265,7 +272,7 @@ export class AgentRunnerService {
     // 审查前先剥模型模仿输出的 `[消息发送时间：…]` 标记，避免噪声进入 LLM 审查
     // 上下文与守卫档案。只剥时间标记，不跑完整 sanitize——后者会剥
     // 反引号，破坏 internal_output_leak 的围栏检测。投递文本另由 turn-outcome 统一清洗。
-    let firstText = OutboundReplySanitizer.stripTimeMarkers((first.text ?? '').trim());
+    let firstText = stripTimeMarkers((first.text ?? '').trim());
     const firstSkipped = (first.toolCalls ?? []).some(isShortCircuitedToolCall);
     // 生成器空响应恢复在"候选人已确认待提交资料"节点主动放弃补文本：空正文不是静默，而是转人工
     // （trace batch_6accb41bce406a6aee72e009_1791805375446，恢复补出"这就帮你提交，约的是周三下午两点"）。
@@ -288,19 +295,8 @@ export class AgentRunnerService {
 
     const decision = await this.outputGuard.check(this.buildGuardInput(first, ctx));
     if (decision.deterministicReply !== undefined) {
-      first.text = decision.deterministicReply;
-      firstText = OutboundReplySanitizer.stripTimeMarkers(decision.deterministicReply.trim());
-      const originalRunTurnEnd = first.runTurnEnd;
-      if (originalRunTurnEnd) {
-        first.runTurnEnd = (options) =>
-          originalRunTurnEnd({
-            ...options,
-            assistantTextOverride:
-              options && 'assistantTextOverride' in options
-                ? options.assistantTextOverride
-                : decision.deterministicReply,
-          });
-      }
+      first = withReviewedReplyText(first, decision.deterministicReply);
+      firstText = stripTimeMarkers(first.text.trim());
     }
     const firstStep = this.toGuardrailStep('first', decision);
 
@@ -314,7 +310,7 @@ export class AgentRunnerService {
       };
       this.logger.warn(
         `[invokeReviewed] 首版命中直达静默（${silenceReason}），结束自动回复（${resolution.outcome}）: ` +
-          `text="${firstText.slice(0, 80)}"`,
+          `traceId=${ctx.traceId ?? '-'}`,
       );
       this.persistReviewRecord(ctx, {
         result: first,
@@ -333,9 +329,7 @@ export class AgentRunnerService {
     }
 
     const shouldRepair =
-      RUNTIME_RETRY_LIMITS.outputRepairRetries > 0 &&
-      decision.decision !== 'pass' &&
-      decision.decision !== 'observe';
+      RUNTIME_RETRY_LIMITS.outputRepairRetries > 0 && requiresOutputRepair(decision);
     if (!shouldRepair) {
       const resolution: OutputResolution = { outcome: 'reply', reasonCode: decision.reasonCode };
       this.persistReviewRecord(ctx, {
@@ -378,9 +372,7 @@ export class AgentRunnerService {
     // 泄漏形态时，剥离本身就是完整修复——围栏内正文（报名表模板等结构化内容）逐字保留，
     // 跳过 LLM 重写，避免结构化正文被压缩成一句话。
     // 剥离产物仍走下方二审，二审才是放行依据。replan 轮不走任何剥离快通道。
-    const reasoningStrippedText = replan
-      ? null
-      : this.tryStripInternalReasoningLeak(decision, firstText);
+    const reasoningStrippedText = replan ? null : this.tryStripReasoningMarkup(decision, firstText);
     const fenceStrippedText =
       reasoningStrippedText === null && !replan
         ? this.tryStripFenceOnlyLeak(decision, firstText)
@@ -410,14 +402,14 @@ export class AgentRunnerService {
         `violations=${decision.violations.map((v) => v.type).join(',') || '-'}` +
         (replan ? '，replan 档：同参数重进 generator 重生成一次' : '') +
         (fenceStrippedText !== null ? '，fence-only 命中走确定性剥围栏，跳过 LLM 重写' : '') +
-        (reasoningStrippedText !== null ? '，推理独白命中走确定性剥离，跳过 LLM 重写' : '') +
+        (reasoningStrippedText !== null ? '，已剥离推理标签，跳过 LLM 重写' : '') +
         (envelopeUnwrappedText !== null ? '，JSON 信封命中走确定性拆封，跳过 LLM 重写' : ''),
     );
-    const revised = replan
+    let revised = replan
       ? retainGeneration(this.attachDiscardedGeneration(first, await this.generator.invoke(params)))
       : deterministicRepairText !== null
-        ? this.buildRepairedResult(first, deterministicRepairText)
-        : this.buildRepairedResult(
+        ? withReviewedReplyText(first, deterministicRepairText)
+        : withReviewedReplyText(
             first,
             await this.replyRepairAgent.repair({
               replyModelRoute: params.replyModelRoute,
@@ -439,7 +431,7 @@ export class AgentRunnerService {
             }),
           );
 
-    const revisedText = OutboundReplySanitizer.stripTimeMarkers((revised.text ?? '').trim());
+    let revisedText = stripTimeMarkers((revised.text ?? '').trim());
     // replan 是完整 Agent 回合，可能已通过工具转人工或主动跳过回复。
     // 这些终态不需要可投递正文，也不能把它们误作空修复再追加守卫介入。
     if (replan) {
@@ -465,49 +457,57 @@ export class AgentRunnerService {
         );
       }
     }
-    // 悬空承接句 = repair 失败：repair 是本轮最后一次生成，"我帮你查下 X"式的将来时
-    // 承诺不可能兑现，投递即空头承诺。与空文本同样由 Runner 决定回退或转人工，
-    // 不送二审——二审只查规则违规，会放行。
-    const danglingRepair = revisedText !== '' && isDanglingCheckReply(revisedText);
-    if (!revisedText || danglingRepair) {
-      if (danglingRepair) {
-        this.logger.warn(
-          `[invokeReviewed] repair 产物为悬空承接句，不能采用: text="${revisedText}"`,
-        );
-      }
-      const resolution: OutputResolution = firstFailOpenEligible
-        ? { outcome: 'reply', reasonCode: 'repair_unusable_fail_open' }
-        : {
-            outcome: 'handoff',
-            source: 'output_guardrail',
-            reasonCode: danglingRepair ? 'revise_dangling' : 'revise_empty',
-          };
-      // 空文本/悬空话术由 Runner 判定不可采用，未调用守卫二审，不能伪造审查步骤。
+    // 原始修复为空或只剩悬空承诺时，不发起二审。可送审时以守卫实际审过的正文继续。
+    const reviewedToolCalls = replan ? (revised.toolCalls ?? []) : (first.toolCalls ?? []);
+    const decision2 =
+      revisedText && !isDanglingCheckReply(revisedText)
+        ? await this.outputGuard.check(this.buildGuardInput(revised, ctx, reviewedToolCalls))
+        : undefined;
+    const reviewSteps = decision2
+      ? [firstStep, this.toGuardrailStep('revised', decision2)]
+      : [firstStep];
+    if (decision2?.deterministicReply !== undefined) {
+      revised = withReviewedReplyText(revised, decision2.deterministicReply);
+      revisedText = stripTimeMarkers(revised.text.trim());
+    }
+    // 若去重删光了已投递段落，本轮自然静默；删段后只剩悬空承诺，仍执行修复失败策略。
+    const prunedPass =
+      decision2?.deterministicReply !== undefined && !requiresOutputRepair(decision2);
+    const repeatedOnly = prunedPass && !revisedText;
+    if (!decision2 || repeatedOnly || (prunedPass && isDanglingCheckReply(revisedText))) {
+      const revert = !repeatedOnly && firstFailOpenEligible;
+      const resolution: OutputResolution = repeatedOnly
+        ? { outcome: 'skipped' }
+        : revert
+          ? { outcome: 'reply', reasonCode: 'repair_unusable_fail_open' }
+          : {
+              outcome: 'handoff',
+              source: 'output_guardrail',
+              reasonCode: revisedText ? 'revise_dangling' : 'revise_empty',
+            };
+      const result = revert ? first : revised;
       this.persistReviewRecord(ctx, {
-        result: firstFailOpenEligible ? first : revised,
+        result,
         firstReply: firstText,
         firstDecision: decision,
         resolution,
         repaired: true,
         revisedReply: revisedText,
+        revisedDecision: decision2,
         committedSideEffects: committed || undefined,
       });
       return this.finalizeReviewed(
-        firstFailOpenEligible ? first : revised,
-        decision,
+        result,
+        revert ? decision : (decision2 ?? decision),
         resolution,
-        !firstFailOpenEligible,
-        this.buildGuardrailTrace([firstStep], true, resolution),
+        !revert,
+        this.buildGuardrailTrace(reviewSteps, true, resolution),
       );
     }
 
-    // rewrite/剥围栏均不产生新工具调用，二审对账对象就是首版工具轨迹；
-    // replan 有自己的工具轨迹（真实查岗后再答），二审与回归闸都以它为准。
-    const reviewedToolCalls = replan ? (revised.toolCalls ?? []) : (first.toolCalls ?? []);
-    const decision2 = await this.outputGuard.check(
-      this.buildGuardInput(revised, ctx, reviewedToolCalls),
-    );
+    const semanticUnavailable = decision2.reasonCode === OUTPUT_SEMANTIC_UNAVAILABLE;
     if (
+      !semanticUnavailable &&
       decision2.decision === 'repair' &&
       this.isOnlyInternalOutputLeak(decision2) &&
       firstFailOpenEligible
@@ -531,11 +531,7 @@ export class AgentRunnerService {
         decision,
         resolution,
         false,
-        this.buildGuardrailTrace(
-          [firstStep, this.toGuardrailStep('revised', decision2)],
-          true,
-          resolution,
-        ),
+        this.buildGuardrailTrace(reviewSteps, true, resolution),
       );
     }
     // §9：repair 死循环硬上限 1 —— 二次仍需修复 时按风险分级收敛：
@@ -545,7 +541,7 @@ export class AgentRunnerService {
     //   回复），P1 级假阳的代价应是"多一条告警"而不是丢单。
     //   注意 repair 档规则本就定义为"可改写修复"的口径问题，修复版即使仍有残留，
     //   其风险也低于关键转化节点的整轮静默。
-    const wantsRepairAgain = decision2.decision !== 'pass' && decision2.decision !== 'observe';
+    const wantsRepairAgain = requiresOutputRepair(decision2);
     // replan 档不 fail-open：重生成后仍不通过，或二审新要求查证，都不能作为低风险残留放行。
     const failOpenEligible =
       wantsRepairAgain &&
@@ -565,7 +561,7 @@ export class AgentRunnerService {
     // 为退化。fence_stripped / envelope_unwrapped 是逐字剥离/提取，不可能回归，跳过检测
     // ——拆封产物相对信封原文本就是"结构骤变"，跑回归闸只会误报。
     const regression =
-      deterministicRepairText === null
+      !semanticUnavailable && deterministicRepairText === null
         ? detectRepairRegression(firstText, revisedText, {
             committedSideEffects: committed || undefined,
             jobEvidenceAvailable: this.resolveJobEvidenceAvailability(reviewedToolCalls),
@@ -605,7 +601,11 @@ export class AgentRunnerService {
           : {
               outcome: 'handoff',
               source: 'output_guardrail',
-              reasonCode: replan ? 'replan_exhausted' : 'repair_exhausted',
+              reasonCode: semanticUnavailable
+                ? OUTPUT_SEMANTIC_UNAVAILABLE
+                : replan
+                  ? 'replan_exhausted'
+                  : 'repair_exhausted',
             }
         : {
             outcome: 'reply',
@@ -642,11 +642,7 @@ export class AgentRunnerService {
       finalResult === first ? decision : decision2,
       resolution,
       finalRevised,
-      this.buildGuardrailTrace(
-        [firstStep, this.toGuardrailStep('revised', decision2)],
-        true,
-        resolution,
-      ),
+      this.buildGuardrailTrace(reviewSteps, true, resolution),
     );
   }
 
@@ -830,20 +826,12 @@ export class AgentRunnerService {
     );
   }
 
-  /**
-   * fence-only 泄漏的确定性最小修复：不可发送命中仅为 internal_output_leak，且剥掉
-   * markdown 围栏标记后词库再无任何命中 → 返回剥离后的文本（围栏内正文逐字保留）。
-   * 其余情况（混合命中、剥完仍有泄漏、剥完为空）返回 null，交给常规 LLM repair。
-   *
-   * 领域合规前置：快通道的隐含前提是"围栏是这条回复唯一的问题"，整篇跨域技术内容会
-   * 击穿它（剥完围栏词库不再命中，逐字放行给候选人）。剥离产物呈技术文档形态时不走
-   * 快通道，交给常规 repair（该路径还会过回归闸）。
-   */
+  /** 围栏内有正文、且没有残留的协议或技术文档结构时，可以直接剥围栏送二审。 */
   private tryStripFenceOnlyLeak(decision: OutputGuardDecision, text: string): string | null {
     if (!this.isOnlyInternalOutputLeak(decision)) return null;
     const stripped = stripMarkdownCodeFences(text);
     if (!stripped || stripped === text) return null;
-    if (detectOutputLeak(stripped)) return null;
+    if (hasOutputProtocol(stripped)) return null;
     if (hasTechnicalDocumentationShape(stripped)) {
       this.logger.warn(
         `[invokeReviewed] fence-only 命中但剥离产物呈技术文档形态，放弃确定性快通道: ` +
@@ -854,15 +842,12 @@ export class AgentRunnerService {
     return stripped;
   }
 
-  /** 推理独白混入正常正文时只机械删掉实证形态；剥完为空的情况由直达静默分支处理。 */
-  private tryStripInternalReasoningLeak(
-    decision: OutputGuardDecision,
-    text: string,
-  ): string | null {
+  /** 只移除有明确边界的推理标记，保留正文送二审。 */
+  private tryStripReasoningMarkup(decision: OutputGuardDecision, text: string): string | null {
     if (!this.isOnlyInternalOutputLeak(decision)) return null;
-    const stripped = stripInternalReasoningArtifacts(text);
+    const stripped = stripReasoningMarkup(text);
     if (!stripped || stripped === text) return null;
-    if (detectOutputLeak(stripped)) return null;
+    if (hasOutputProtocol(stripped)) return null;
     return stripped;
   }
 
@@ -871,7 +856,7 @@ export class AgentRunnerService {
    * "正文被包进 JSON 信封"的形态（`{"agent_response":"好的，我帮你看下…"}`）→ 拆出信封内
    * 正文逐字放行。不拆则该形态会被残文判据误伤成整轮静默。
    *
-   * 拆封判定（含 tool_use 结构键黑名单、唯一候选、正文自身无泄漏/非技术文档）
+   * 拆封判定（含 tool_use 结构键黑名单、唯一候选、协议与技术文档结构）
    * 收敛在 tryUnwrapEnvelopeReply；拆封产物仍走二审 + 悬空承接句检测，二审才是放行依据。
    */
   private tryUnwrapEnvelopeLeak(decision: OutputGuardDecision, text: string): string | null {
@@ -885,47 +870,34 @@ export class AgentRunnerService {
   }
 
   /**
-   * 首版不进入 repair 的判据：沉默意图收敛为 skipped，纯内部残文收敛为 handoff。
-   *
-   * - `meta_narration_silenced`：元叙述旁白表达的真实意图就是不回复。
-   * - `skip_intent_envelope_silenced`：整条首版是 skip_reply 的参数 JSON
-   *   （`{"reason":"候选人回复纯确认词'好'…无新诉求"}`），模型想沉默但没走工具调用；
-   *   仅显式 confirmation_closure、通过历史/消息准入且零工具调用时可静默。先于残文/拆封，否则 reason 内部
-   *   理由会被拆封当正文投递（2026-09-16 生产 trace …_1789531804368）。
-   * - `empty_reply_envelope_silenced`：模型自造结构化信封、回复槽位（agent_reply 等）全空、
-   *   其余键只是意图/thought 笔记（2026-10-13 trace …_1791860105040，旧链路把 thought 拆封投递）；
-   *   槽位为空不证明确认收尾意图，始终进入受控修复，不把内部笔记当候选人正文。
-   * - `internal_reasoning_artifact_silenced` / `tool_call_artifact_silenced`：整条首版只是
-   *   推理独白或工具调用残文；剥离后无正文可供 rewrite 保留，没有事实可依时只能转人工。
-   * 混合命中其它规则时都不走捷径，仍按常规 repair 流程保守处理。
+   * 旁白或满足准入的 skip_reply 信封可静默。单独命中泄漏且只有内部独白或工具骨架时转人工。
+   * 空回复槽位以及混有候选人正文的草稿交给受控修复。
    */
   private resolveDirectSilenceReason(
     decision: OutputGuardDecision,
     firstText: string,
     first: GeneratorRunResult,
   ): string | null {
-    if (decision.decision === 'repair') {
-      if (this.isOnlyMetaNarration(decision)) return 'meta_narration_silenced';
-      if (this.isOnlyInternalOutputLeak(decision) && isSkipIntentEnvelope(firstText)) {
-        return first.confirmationClosureEligible === true &&
-          first.toolCalls.length === 0 &&
-          isSkipIntentEnvelope(firstText, 'confirmation_closure')
-          ? 'skip_intent_envelope_silenced'
-          : null;
-      }
-      if (this.isOnlyInternalOutputLeak(decision) && isEmptyReplySlotEnvelope(firstText)) {
-        // 空槽位没有工具级确认收尾意图；短句形状不能证明肯定语义，统一进入修复。
-        return null;
-      }
-      if (this.isOnlyInternalOutputLeak(decision) && isInternalReasoningArtifactOnly(firstText)) {
-        return 'internal_reasoning_artifact_silenced';
-      }
-      if (this.isOnlyInternalOutputLeak(decision) && isToolCallArtifactOnly(firstText)) {
-        return 'tool_call_artifact_silenced';
-      }
-      return null;
+    if (decision.reasonCode === OUTPUT_SEMANTIC_UNAVAILABLE) return OUTPUT_SEMANTIC_UNAVAILABLE;
+    if (decision.decision !== 'repair') return null;
+    if (this.isOnlyMetaNarration(decision)) return 'meta_narration_silenced';
+    if (!this.isOnlyInternalOutputLeak(decision)) return null;
+
+    if (isSkipIntentEnvelope(firstText)) {
+      return first.confirmationClosureEligible === true &&
+        first.toolCalls.length === 0 &&
+        isSkipIntentEnvelope(firstText, 'confirmation_closure')
+        ? 'skip_intent_envelope_silenced'
+        : null;
     }
-    return null;
+    if (isEmptyReplySlotEnvelope(firstText)) return null;
+    if (
+      isReasoningMarkupOnly(firstText) ||
+      (decision.reasoningOnly && !hasOutputProtocol(firstText))
+    ) {
+      return 'internal_reasoning_artifact_silenced';
+    }
+    return isToolCallArtifactOnly(firstText) ? 'tool_call_artifact_silenced' : null;
   }
 
   private isOnlyMetaNarration(decision: OutputGuardDecision): boolean {
@@ -990,7 +962,7 @@ export class AgentRunnerService {
   ) {
     return {
       // 与 invokeReviewed 的 firstText/revisedText 同口径：审查剥时间标记后的文本。
-      reply: OutboundReplySanitizer.stripTimeMarkers((result.text ?? '').trim()),
+      reply: stripTimeMarkers((result.text ?? '').trim()),
       toolCalls,
       memorySnapshot: result.memorySnapshot,
       turnLedger: result.turnLedger,
@@ -1066,45 +1038,6 @@ export class AgentRunnerService {
             : (first.usage.cachedInputTokens ?? 0) + (revised.usage.cachedInputTokens ?? 0),
       },
     };
-  }
-
-  private buildRepairedResult(result: GeneratorRunResult, text: string): GeneratorRunResult {
-    const previousRunTurnEnd = result.runTurnEnd;
-    return {
-      ...result,
-      text,
-      responseMessages: this.repairAssistantResponseMessages(result.responseMessages, text),
-      runTurnEnd: previousRunTurnEnd
-        ? (options) =>
-            previousRunTurnEnd({
-              ...options,
-              assistantTextOverride: options?.assistantTextOverride ?? text,
-            })
-        : undefined,
-    };
-  }
-
-  private repairAssistantResponseMessages(
-    responseMessages: Array<Record<string, unknown>> | undefined,
-    text: string,
-  ): Array<Record<string, unknown>> | undefined {
-    if (!responseMessages) return undefined;
-    let replaced = false;
-    return responseMessages.map((message) => {
-      if (message.role !== 'assistant') return message;
-      const parts = Array.isArray(message.parts) ? message.parts : undefined;
-      if (!parts) return message;
-      return {
-        ...message,
-        parts: parts.map((part) => {
-          if (replaced || !part || typeof part !== 'object' || Array.isArray(part)) return part;
-          const record = part as Record<string, unknown>;
-          if (record.type !== 'text') return part;
-          replaced = true;
-          return { ...record, text };
-        }),
-      };
-    });
   }
 
   /** 把本轮已成功的副作用工具压成一句既成事实提示（喂给 repair 重写，防"声称未发生/重复执行"）。 */

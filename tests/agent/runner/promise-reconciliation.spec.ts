@@ -1,6 +1,6 @@
 import { classifyReviewedOutcome } from '@agent/runner/turn-outcome';
 import type { SessionRef } from '@agent/runner/agent-runner.types';
-import type { OutputGuardDecision } from '@agent/guardrail/output/output-guardrail.service';
+import type { OutputGuardDecision } from '@agent/guardrail/output/types';
 import type { AgentToolCall } from '@agent/generator/generator.types';
 import type { TurnLedger } from '@shared-types/turn.types';
 

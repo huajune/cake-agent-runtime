@@ -75,6 +75,31 @@ describe('TurnOutcomeInterventionService', () => {
       );
     });
 
+    it('marks semantic input risks (Jev) with input_guardrail origin like keyword risks', async () => {
+      await service.commit(
+        {
+          ...inboundOutcome,
+          sideEffects: [
+            {
+              kind: 'conversation_risk',
+              source: 'semantic_intercept',
+              riskType: 'human_handoff_request',
+              riskLabel: '候选人主动要求人工',
+              summary: '候选人明确要求转人工',
+              reason: '语义判定命中：候选人主动要求人工 0.98（jev-1.14.0）',
+            },
+          ],
+        },
+        context,
+      );
+      expect(handoffRecorder.record).toHaveBeenCalledWith(
+        expect.objectContaining({ reasonCode: 'human_handoff_request', origin: 'input_guardrail' }),
+      );
+      expect(interventionService.dispatch).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: 'conversation_risk', source: 'semantic_intercept' }),
+      );
+    });
+
     it('marks raise_risk_alert (agent_tool) risks with risk_alert_tool origin', async () => {
       await service.commit(
         {

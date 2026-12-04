@@ -1,6 +1,6 @@
 # 安全护栏说明
 
-**最后更新**：2026-09-10（按当前 guardrail catalog、Runner outcome 与 repair 所有权核实）
+**最后更新**：2026-12-04（入站风险由 Jev 与 Agent 工具接续处理）
 
 > 定位：本文是安全防线的技术入口。运行时共有 **Input / Prompt / Tool / Output 四个防线作用位**；
 > 其中 Input / Tool / Output 是三类具有执行判定权的 guardrail，Prompt 负责生成前预防但不拥有
@@ -21,7 +21,7 @@ HTTP 请求
   → [Input]      高危入站短路；Prompt Injection 检测
   → [Prompt]     system sections + 动态红线/证据 + final-check；注入命中时追加防护 suffix
   → [Tool]       业务动作执行前做 provenance / precheck / 身份 / 拉群门禁
-  → [Output]     确定性格式/封闭词形/工具回执对账，产出裁决与 repairMode
+  → [Output]     22 项 Jev 判定与 5 项本地判定，产出裁决与 repairMode
   → [Runner]     必要时一次 rewrite / replan，再二审、回归检查与最终清洗
   → Output resolution：reply / handoff / skipped（Input 风险同样归入 handoff）
 ```
@@ -29,7 +29,7 @@ HTTP 请求
 | 作用位 | 主要职责                                                       | 权限边界                                        | 权威清单                                                      |
 | ------ | -------------------------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------- |
 | Prompt | 用人设、手册、渠道规范、策略、证据块和发送前自检降低首版违规率 | 负责教与预防，不是最终放行依据                  | `src/agent/generator/context/` + `docs/prompt-rule-ledger.md` |
-| Input  | 生成前识别确定性高危入站；识别并硬化注入尝试                   | 可短路整轮或追加 system 防护，不决定工具准入    | `src/agent/guardrail/input/`                                  |
+| Input  | 生成前识别高危入站；识别并硬化注入尝试                   | 可短路整轮或追加 system 防护，不决定工具准入    | `src/agent/guardrail/input/`                                  |
 | Tool   | 用真实业务信号守住副作用动作                                   | 可拒绝动作、要求补收资或短路 loop，不审最终文案 | `src/agent/guardrail/tool/tool-guardrail.catalog.ts`          |
 | Output | 审查候选回复与本轮证据是否一致                                 | 草稿验收，可 observe / repair / replan       | `src/agent/guardrail/output/output-rule-catalog.ts`     |
 
@@ -56,13 +56,11 @@ HTTP 请求
 
 ## 3. Input 守卫
 
-统一入口是 `InputGuardrailService`。`input/input-rule-catalog.ts` 逐项定义 20 个注入模式与 5 类风险，
-检测器直接消费模式、风险元数据和顺序，不再仅登记两个服务级条目。Input 审查只返回 `pass | handoff`。
+`InputGuardrailService` 对五类转人工风险返回 `pass | handoff`，判据与优先级在 `input/handoff/risks.ts`。生成准备阶段用 `input/prompt-injection/rules.ts` 的 20 个本地模式识别提示注入。`input/input-rule-catalog.ts` 汇总两处定义，供守卫目录展示。
 
 ### 3.1 高危入站短路
 
-`RiskInterceptService` 只基于本轮候选人文本识别高置信信号，例如辱骂、明确投诉/举报、历史面试
-结果追问、明确转人工请求和残障披露。它只产出判定与副作用意图，不直接暂停托管或发通知。
+Jev 基于本轮候选人文本判定辱骂、投诉、面试结果追问、主动要求人工和残障披露。达到阈值即由入站守卫发出介入意图。未命中、缺少凭据或服务异常时，本轮进入 Agent loop，由 `raise_risk_alert` 或 `request_handoff` 按实际诉求介入。五类旧关键词与正则已删除。[逐场景登记](./semantic-decision-taxonomy.md#入站风险如何判定)
 
 Runner 将命中收敛为：
 
@@ -82,7 +80,7 @@ TurnOutcome.guardrail.source = input_guardrail
 
 - 不直接拦截候选人消息；
 - 由显式 `InputSecuritySection` 在本轮 system prompt 生成防护 block；
-- 异步发送 `prompt_injection` 安全告警。
+- 异步发送 `prompt_injection` 安全告警。事件 `prompt_injection_detected.alertStatus` 记录投递回执。通知服务确认发送时记 `sent`，返回未送达时记 `not_delivered`（可能被节流、关闭或发送失败），调用抛错时记 `failed`。
 
 检测属于 Input，追加的 system 内容属于 Prompt 防线；这是跨作用位协作，不是把 Prompt 层省略掉。
 
@@ -129,13 +127,13 @@ Tool / Output 的确定性边界裁决。
 
 ## 6. Output 守卫与修复
 
-### 6.1 确定性规则
+### 6.1 出站规则
 
 `output/output-rule-catalog.ts` 当前登记 **27 个 ruleId**（19 条执行档 + 8 条 observe 哨兵）：
 
 - 格式/内部泄漏：`invalid_model_output`、`internal_output_leak`、`meta_narration_reply`、
-  `human_service_phrase_leak`（人设露馅封闭词表，2026-08-26 数据复核恢复）；
-- 封闭高风险：身份/经历造假教唆、歧视性筛选、主动籍贯探问、名额承诺；
+  `human_service_phrase_leak`（由 Jev 判断对话中的身份与转接措辞）；
+- 诚信与敏感业务：身份和经历造假教唆、歧视性筛选、主动探问籍贯或纹身、名额承诺均由 Jev 判定；
 - 工具回执/状态对账：预约、面试时段、改约、线上面试位置、明确 no-match 门店状态、
   高置信品牌回指、无在途工单却宣称报名完成、工具失败却宣称取消/改期完成；
 - 查询/岗位事实来源：零查询轮宣称查过，或报出会话内没有来源的岗位数字，触发 replan；
@@ -143,13 +141,12 @@ Tool / Output 的确定性边界裁决。
   零调用完成时态报名宣称、零调用完成时态取消/改期宣称、兼职月薪口径、接受学生对账、
   无括号第三人称自指旁白（`meta_narration_unwrapped`）。
 
-`HardRulesService` 只检查封闭文本形态、工具结果和必要的 memory 事实；`OutputGuardrailService`
+`OutputGuardrailService` 调度本地规则和 Jev 判定，`decision.ts`
 按 `replan > repair > observe > pass` 聚合。仅有 observe 命中时，Output 保留规则命中并
-返回 `pass`，不触发修复。Output 不运行第二个 LLM reviewer，不做 semantic shadow，开放语义
-由主 Agent 承担。旧审查值 revise / block 都映射为 repair；旧 block 的拒发约束保留为
+返回 `pass`，不触发修复。22 项 Jev 与 5 项本地判定的选择依据见[逐场景登记](./semantic-decision-taxonomy.md#出站守卫逐场景替换结论)。旧审查值 revise / block 都映射为 repair；旧 block 的拒发约束保留为
 `allowFailOpen: false`，旧记录按原阶段和值兼容读取，`recoverability` 不再参与运行时判定。
 
-精确重复由 sanitizer 机械删除；handoff 承诺在 outcome/副作用层对账；两者都不登记成
+精确重复由 `pruneRepeatedSegments` 机械删除；handoff 承诺在 outcome/副作用层对账；两者都不登记成
 Output ruleId，直接由所属实现和行为测试维护。
 
 ### 6.2 一次有界修复与收敛
@@ -184,11 +181,10 @@ Runner 用 `resolution: { outcome: reply | handoff | skipped, reasonCode? }` 收
 
 ### 6.3 最终清洗
 
-`OutboundReplySanitizer` 负责确定性清理时间标记、投递格式残留与近期已投递长段落的精确
-全等去重。清洗不是新的语义裁决器，不做相似度判断。
+`formatReply` 规整时间标记和投递格式。审查前由 `pruneRepeatedSegments` 精确比对近期已投递的长段落。
 
 代码入口：[Output 门面](../../src/agent/guardrail/output/output-guardrail.service.ts)、
-[rules](../../src/agent/guardrail/output/rules/)、[sanitizer](../../src/agent/guardrail/output/sanitizer/)、
+[场景定义](../../src/agent/guardrail/output/topics/)、[审查前去重](../../src/agent/guardrail/output/repeated-segments.ts)、[投递格式](../../src/agent/runner/format-reply.ts)、
 [修复证据](../../src/agent/reply-repair/repair-evidence.builder.ts)、
 [修复回归闸](../../src/agent/reply-repair/repair-regression.util.ts)。
 
@@ -248,9 +244,10 @@ Input 行为探针与 Output 源码/调度审计核对规则注册关系，并�
 
 - `src/agent/generator/preparation/preparation.service.ts`、`src/agent/generator/context/` — Prompt 编译
 - `src/agent/guardrail/catalog.ts` — Input / Tool / Output 三层规则的聚合审计视图
-- `src/agent/guardrail/input/` — 入站判定与注入检测
+- `src/agent/guardrail/input/handoff/` — 五类转人工风险的判据与 Jev 评分
+- `src/agent/guardrail/input/prompt-injection/` — 本地注入检测、安全告警与 Jev 观测题
 - `src/agent/guardrail/tool/tool-guardrail.catalog.ts` — Tool 守卫登记
-- `src/agent/guardrail/output/` — 出站确定性规则与清洗
+- `src/agent/guardrail/output/` — 出站本地对账、Jev 判定与清洗
 - `src/agent/reply-repair/repair-regression.util.ts` — 修复回归判据与结果类型
 - `src/agent/runner/agent-runner.service.ts` — 入站短路、修复、终态分类
 - `src/agent/reply-repair/reply-repair.agent.ts` — 唯一的 LLM 文本修复者

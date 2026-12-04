@@ -5,8 +5,7 @@ import { FALLBACK_EXTRACTION } from '@memory/short-term/short-term.types';
 
 describe('MemoryLifecycleService', () => {
   const mockShortTerm = {
-    getMessages: jest.fn(),
-    lastLoadError: null as string | null,
+    readMessages: jest.fn(),
   };
 
   const mockSessionService = {
@@ -56,7 +55,6 @@ describe('MemoryLifecycleService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    mockShortTerm.lastLoadError = null;
     mockConsolidationScheduler.schedule.mockResolvedValue('memory-consolidation:sess-1');
     mockLongTerm.getProfile.mockResolvedValue(null);
     mockLongTerm.getPreferences.mockResolvedValue(null);
@@ -99,7 +97,7 @@ describe('MemoryLifecycleService', () => {
   });
 
   it('should load full runtime memory on turn start', async () => {
-    mockShortTerm.getMessages.mockResolvedValue([{ role: 'user', content: 'hello' }]);
+    mockShortTerm.readMessages.mockResolvedValue([{ role: 'user', content: 'hello' }]);
     mockSessionService.getSessionState.mockResolvedValue({
       facts: { interview_info: { name: '张三' }, preferences: {}, reasoning: '' },
       lastCandidatePool: null,
@@ -133,7 +131,10 @@ describe('MemoryLifecycleService', () => {
       botUserId: 'bot-user-1',
     });
 
-    expect(mockShortTerm.getMessages).toHaveBeenCalledWith('sess-1');
+    expect(mockShortTerm.readMessages).toHaveBeenCalledWith('sess-1', {
+      endTimeInclusive: undefined,
+      currentUserMessage: undefined,
+    });
     expect(mockSessionService.getSessionState).toHaveBeenCalledWith('corp-1', 'user-1', 'sess-1');
     expect(mockWorkbench.getStage).toHaveBeenCalledWith('corp-1', 'user-1', 'sess-1');
     expect(mockLongTerm.getProfile).toHaveBeenCalledWith('corp-1', 'user-1', 'bot-user-1');
@@ -143,7 +144,7 @@ describe('MemoryLifecycleService', () => {
   });
 
   it('should retain a session state that only contains the last job-list query', async () => {
-    mockShortTerm.getMessages.mockResolvedValue([{ role: 'user', content: '再看看' }]);
+    mockShortTerm.readMessages.mockResolvedValue([{ role: 'user', content: '再看看' }]);
     mockSessionService.getSessionState.mockResolvedValue({
       facts: null,
       lastCandidatePool: null,
@@ -166,7 +167,7 @@ describe('MemoryLifecycleService', () => {
   });
 
   it('长期记忆按稳定 botUserId 直接查询关系行，不再做跨会话来源研判', async () => {
-    mockShortTerm.getMessages.mockResolvedValue([{ role: 'user', content: 'hi' }]);
+    mockShortTerm.readMessages.mockResolvedValue([{ role: 'user', content: 'hi' }]);
     mockWorkbench.getStage.mockResolvedValue({ currentStage: null });
     mockLongTerm.getProfile.mockResolvedValue({
       name: {
@@ -189,7 +190,7 @@ describe('MemoryLifecycleService', () => {
   });
 
   it('缺少稳定 botUserId 时长期召回 fail-closed', async () => {
-    mockShortTerm.getMessages.mockResolvedValue([{ role: 'user', content: 'hi' }]);
+    mockShortTerm.readMessages.mockResolvedValue([{ role: 'user', content: 'hi' }]);
     mockWorkbench.getStage.mockResolvedValue({ currentStage: null });
 
     const ctx = await service.onTurnStart('corp-1', 'user-1', 'session-B');
@@ -200,7 +201,7 @@ describe('MemoryLifecycleService', () => {
   });
 
   it('should forward short-term cutoff on turn start', async () => {
-    mockShortTerm.getMessages.mockResolvedValue([{ role: 'user', content: 'hello' }]);
+    mockShortTerm.readMessages.mockResolvedValue([{ role: 'user', content: 'hello' }]);
     mockWorkbench.getStage.mockResolvedValue({
       currentStage: 'trust_building',
       fromStage: null,
@@ -213,15 +214,14 @@ describe('MemoryLifecycleService', () => {
       shortTermEndTimeInclusive: 1710900000000,
     });
 
-    expect(mockShortTerm.getMessages).toHaveBeenCalledWith('sess-1', {
+    expect(mockShortTerm.readMessages).toHaveBeenCalledWith('sess-1', {
       endTimeInclusive: 1710900000000,
       currentUserMessage: 'hello',
     });
   });
 
   it('should propagate short-term load warnings into runtime memory context', async () => {
-    mockShortTerm.getMessages.mockResolvedValue([]);
-    mockShortTerm.lastLoadError = 'Connection timeout';
+    mockShortTerm.readMessages.mockRejectedValueOnce(new Error('Connection timeout'));
     mockWorkbench.getStage.mockResolvedValue({
       currentStage: 'trust_building',
       fromStage: null,
@@ -235,11 +235,25 @@ describe('MemoryLifecycleService', () => {
     expect(ctx._warnings).toEqual(['shortTerm: Connection timeout']);
   });
 
+  it('keeps read failures scoped to the concurrent session that encountered them', async () => {
+    mockShortTerm.readMessages
+      .mockRejectedValueOnce(new Error('history unavailable'))
+      .mockResolvedValueOnce([]);
+    const [failed, healthy] = await Promise.all([
+      service.onTurnStart('corp', 'user-a', 'chat-a', '看看岗位'),
+      service.onTurnStart('corp', 'user-b', 'chat-b', '了解一下'),
+    ]);
+    expect(failed._warnings).toEqual(['shortTerm: history unavailable']);
+    expect(failed.shortTerm.messageWindow).toEqual([{ role: 'user', content: '看看岗位' }]);
+    expect(healthy._warnings).toBeUndefined();
+    expect(healthy.shortTerm.messageWindow).toEqual([{ role: 'user', content: '了解一下' }]);
+  });
+
   it('should expose high-confidence facts separately on turn start', async () => {
     // 品牌写入收口（§9.2）后，前置识别不再把品牌写进 preferences.brands
     // （品牌真相只在 brand_state），但品牌线索仍进 reasoning 供排障参考；
     // 用带其它规则信号的消息验证前置识别本身照常工作。
-    mockShortTerm.getMessages.mockResolvedValue([{ role: 'user', content: '来一份，我25岁' }]);
+    mockShortTerm.readMessages.mockResolvedValue([{ role: 'user', content: '来一份，我25岁' }]);
     mockSessionService.getSessionState.mockResolvedValue({
       facts: null,
       lastCandidatePool: null,
@@ -269,7 +283,7 @@ describe('MemoryLifecycleService', () => {
   });
 
   it('should keep persisted session memory unchanged and return high-confidence facts separately', async () => {
-    mockShortTerm.getMessages.mockResolvedValue([
+    mockShortTerm.readMessages.mockResolvedValue([
       { role: 'user', content: '上海杨浦，我是男生，25岁，有健康证，想找兼职服务员，周末有空' },
     ]);
     mockSessionService.getSessionState.mockResolvedValue({
@@ -317,7 +331,7 @@ describe('MemoryLifecycleService', () => {
   });
 
   it('should normalize compact structured age into standard high-confidence facts', async () => {
-    mockShortTerm.getMessages.mockResolvedValue([
+    mockShortTerm.readMessages.mockResolvedValue([
       { role: 'user', content: '姓名：张琰\n电话：19986247174\n年龄24\n明天吧\n有' },
     ]);
     mockWorkbench.getStage.mockResolvedValue({
@@ -339,7 +353,7 @@ describe('MemoryLifecycleService', () => {
   });
 
   it('should fallback to current user message when short-term window is empty', async () => {
-    mockShortTerm.getMessages.mockResolvedValue([]);
+    mockShortTerm.readMessages.mockResolvedValue([]);
     mockWorkbench.getStage.mockResolvedValue({
       currentStage: 'trust_building',
       fromStage: null,
@@ -354,7 +368,7 @@ describe('MemoryLifecycleService', () => {
   });
 
   it('should not apply fallback when short-term window is non-empty', async () => {
-    mockShortTerm.getMessages.mockResolvedValue([{ role: 'user', content: '历史消息' }]);
+    mockShortTerm.readMessages.mockResolvedValue([{ role: 'user', content: '历史消息' }]);
     mockWorkbench.getStage.mockResolvedValue({
       currentStage: 'trust_building',
       fromStage: null,
@@ -369,7 +383,7 @@ describe('MemoryLifecycleService', () => {
   });
 
   it('should not fallback to short-term history when current turn messages are absent', async () => {
-    mockShortTerm.getMessages.mockResolvedValue([{ role: 'user', content: '来一份' }]);
+    mockShortTerm.readMessages.mockResolvedValue([{ role: 'user', content: '来一份' }]);
     mockWorkbench.getStage.mockResolvedValue({
       currentStage: 'trust_building',
       fromStage: null,

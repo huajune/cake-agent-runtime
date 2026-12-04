@@ -270,18 +270,17 @@ Runner 根据这些结果决定是否执行最多一次修复：
 - replan 首版不回退、二审不 fail-open，仍不过以 `replan_exhausted` 转人工；rewrite 按既有
   风险分级收敛，已提交的工具副作用不重复执行；
 - 仅元叙述旁白时 skipped，保留已有工具意图、不新增介入；纯推理/工具残文直接 handoff；
-- 最终投递文本还会经过 `OutboundReplySanitizer`。
+- 最终投递文本还会经过 `formatReply`。
 
-`guardrail/output/` 根目录保留审查门面、`output-rule.types.ts` 与 `output-rule-catalog.ts`，
-具体规则、调度及信号辅助函数位于 `rules/`，确定性清洗位于 `sanitizer/`。
+出站入口用 `guard-context.service.ts` 准备事实，从 `topics/` 调度各场景，再用 `decision.ts` 计算处置。`output-rule-catalog.ts` 派生场景目录，`output/repeated-segments.ts` 在审查前精确去重，Runner 负责正文提取和发送格式。
 `reply-repair/` 拥有修复模型、上下文 provider、
 `RepairEvidenceBuilder` / `RepairEvidencePacket` 和 `repair-regression.util.ts`；
 证据构建器的输入契约为 `BuildRepairEvidenceInput`，由 `AgentModule` 注册，
 `GuardrailModule` 不提供或导出它。证据包服务于修复模型输入，不参与 Output 审查裁决。
 
 代码入口：[Output 门面](../../src/agent/guardrail/output/output-guardrail.service.ts)、
-[规则编排](../../src/agent/guardrail/output/rules/hard-rules.service.ts)、
-[最终清洗](../../src/agent/guardrail/output/sanitizer/outbound-reply-sanitizer.ts)、
+[规则编排](../../src/agent/guardrail/output/output-guardrail.service.ts)、
+[最终清洗](../../src/agent/runner/format-reply.ts)、
 [修复证据构建](../../src/agent/reply-repair/repair-evidence.builder.ts)、
 [回归闸](../../src/agent/reply-repair/repair-regression.util.ts)。
 

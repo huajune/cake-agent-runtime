@@ -68,6 +68,7 @@ const policies: Record<AgentEvent['type'], ObservationPolicy> = {
   collection_empty_contract: '核查岗位返回空收资配置',
   guardrail_repair: '回看出站守卫修复及最终处置',
   inbound_guardrail_handoff: '核查入站风险触发转人工的依据',
+  inbound_semantic_screen: '记录 Jev 入站转人工或进入 Agent loop 的依据',
 };
 
 /** 写入与详情共用同一口径。未知的历史类型仍由详情原样展示。 */

@@ -1,6 +1,6 @@
 import { readEpisodeWindow } from '../../../helpers/episode-window.fixture';
 import { PreparationService } from '@agent/generator/preparation/preparation.service';
-import { PromptInjectionDetector } from '@agent/guardrail/input/prompt-injection-detector';
+import { PromptInjectionDetector } from '@agent/guardrail/input/prompt-injection/detector';
 import { CallerKind } from '@enums/agent.enum';
 import { createTurnLedger } from '@agent/generator/preparation/turn-ledger';
 import type { PromptModel } from '@agent/generator/context/context.types';

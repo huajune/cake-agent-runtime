@@ -44,6 +44,7 @@ const GUARDRAIL_RULE_LABELS: Record<string, string> = {
 };
 
 const REASON_CODE_LABELS: Record<string, string> = {
+  output_semantic_unavailable: '出站语义判定不可用，转人工',
   repair_exhausted: '修复后仍未通过',
   meta_narration_silenced: '元叙述无需回复',
   skip_intent_envelope_silenced: '沉默意图参数信封无需回复',

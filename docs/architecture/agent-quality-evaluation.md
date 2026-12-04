@@ -74,5 +74,5 @@ test-suite Claude 评审（J2）例外：用户裁定偏宽无妨，只记数不
 - [质量指标台账](../quality-metrics-ledger.md)：三层结论数字的唯一落点
 - [测试套件架构](test-suite-architecture.md)：L1/L2 的载体
 - [Guardrail 质量体系](guardrail-quality-system.md)：出站守卫的快/慢闭环
-- [语义判定三分法](semantic-decision-taxonomy.md)：什么该正则、什么该 LLM
+- Jev 标签判定、带证据的事实抽取与工具回执校验的分工见[语义判定与 Jev](semantic-decision-taxonomy.md)。
 - [知识库 13 · 测试与评估体系](../knowledge-base/13-测试与评估体系.md)：学习向总结

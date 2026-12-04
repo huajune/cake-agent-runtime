@@ -16,7 +16,7 @@ import { stepCountIs, type generateText } from 'ai';
 import { LlmExecutorService } from '@/llm/llm-executor.service';
 import { ModelRole, ReplyModelRoute } from '@/llm/llm.types';
 import { MemoryService } from '@memory/memory.service';
-import { containsSimulatedToolExchange } from '@agent/guardrail/output/rules/invalid-model-output.rule';
+import { containsSimulatedToolExchange } from './simulated-tool-exchange';
 import { isCollectionAuthorized, verdictOf } from '@resolution/collection';
 import { hasDeliveredCurrentRecapSnapshot } from '@resolution/notary/recap-confirmation';
 import { isAffirmativeAnswer, normalizeShortAnswer } from '@resolution/signal/dialogue';

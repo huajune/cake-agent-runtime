@@ -1,8 +1,17 @@
 import type { CandidateParseResult } from './types';
 import { normalizeNumericText } from './numeric-text';
 
-/** 中国大陆手机号的唯一结构正则；其它域只调用本模块函数或复用该只读模式。 */
-export const CANDIDATE_PHONE_RE = /(?<!\d)(1[3-9]\d{9})(?!\d)/u;
+/** 解析与脱敏共用大陆手机号码段和位数；脱敏允许候选人在数字间加分隔符。 */
+function mobileDigits(separator = ''): string {
+  return `1${separator}[3-9](?:${separator}\\d){9}`;
+}
+
+export const CANDIDATE_PHONE_RE = new RegExp(`(?<!\\d)(${mobileDigits()})(?!\\d)`, 'u');
+const PHONE_SEPARATOR = '[\\p{Zs}\\t-]*';
+const PHONE_FOR_REDACTION_RE = new RegExp(
+  `(?<!\\d)(?:\\+?86${PHONE_SEPARATOR})?${mobileDigits(PHONE_SEPARATOR)}(?!\\d)`,
+  'gu',
+);
 
 /**
  * 全库唯一占位手机号表。
@@ -32,9 +41,7 @@ export function parseFlexiblePhone(text: string): string | null {
 }
 
 export function redactCandidatePhones(text: string, replacement: string): string {
-  const matches = [
-    ...normalizeNumericText(text).matchAll(new RegExp(CANDIDATE_PHONE_RE.source, 'gu')),
-  ];
+  const matches = [...normalizeNumericText(text).matchAll(PHONE_FOR_REDACTION_RE)];
   return matches
     .reverse()
     .reduce(

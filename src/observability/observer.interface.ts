@@ -1,3 +1,4 @@
+import type { PromptInjectionAlertStatus } from '@shared-types/guardrail.contract';
 import type { AgentToolCallStatus } from '@shared-types/agent-telemetry.types';
 import type {
   BrandIntentPolarity,
@@ -171,7 +172,7 @@ export type AgentEvent = AgentEventContext &
         userId?: string;
         category?: string;
         ruleId?: string;
-        alertStatus: 'sent' | 'failed' | 'skipped';
+        alertStatus: PromptInjectionAlertStatus;
         /** 只允许写已脱敏、已限长的证据摘要。 */
         evidencePreview?: string;
       }
@@ -385,7 +386,7 @@ export type AgentEvent = AgentEventContext &
         repairMode?: string;
       }
     /**
-     * 入站守卫转人工意图（risk-intercept 命中，本轮不跑 Agent）。inspectedText 不进事件，避免 PII。
+     * 入站守卫转人工意图（Jev 命中，本轮不跑 Agent）。inspectedText 不进事件，避免 PII。
      */
     | {
         type: 'inbound_guardrail_handoff';
@@ -393,6 +394,25 @@ export type AgentEvent = AgentEventContext &
         reasonCode: string;
         riskType?: string;
         riskLabel?: string;
+      }
+    /**
+     * 入站语义判定（TypeSafe Jev）一次打分。记录本轮在入站转人工或进入 Agent loop 的依据。只含分数与结论，不含消息原文。
+     */
+    | {
+        type: 'inbound_semantic_screen';
+        userId?: string;
+        mode: 'shadow' | 'enforce';
+        status: 'ok' | 'skipped' | 'failed';
+        /** semantic 表示入站截停，agent_loop 表示继续由 Agent 处理。 */
+        decisionSource: 'semantic' | 'agent_loop';
+        threshold: number;
+        model: string;
+        latencyMs?: number;
+        /** 各风险类型与 prompt_injection 的“是”概率。 */
+        scores?: Record<string, number>;
+        semanticRiskType?: string | null;
+        finalRiskType: string | null;
+        errorKind?: string;
       }
   );
 

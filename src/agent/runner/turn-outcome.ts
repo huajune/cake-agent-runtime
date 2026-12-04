@@ -5,8 +5,8 @@ import {
   isHandoffGateRejectedToolCall,
   isShortCircuitedToolCall,
 } from '../generator/tool-call-analysis';
-import type { OutputGuardDecision } from '../guardrail/output/output-guardrail.service';
-import { OutboundReplySanitizer } from '../guardrail/output/sanitizer/outbound-reply-sanitizer';
+import type { OutputGuardDecision } from '../guardrail/output/types';
+import { formatReply } from './format-reply';
 import { STALE_INPUT_REASON_CODE } from '@tools/shared/tool-error-types';
 import { resolveEffectiveFocusJob } from '@tools/shared/turn-job-context';
 import { buildHandoffIdempotencyKey } from './handoff-idempotency';
@@ -74,10 +74,7 @@ export function resolveReviewedResolution(
       reasonCode: resolveToolHandoffReasonCode(handoffCall),
     };
   }
-  if (
-    toolCalls.some(isShortCircuitedToolCall) ||
-    !OutboundReplySanitizer.sanitize(result.text ?? '').trim()
-  ) {
+  if (toolCalls.some(isShortCircuitedToolCall) || !formatReply(result.text ?? '').trim()) {
     return { ...resolution, outcome: 'skipped' };
   }
   return { ...resolution, outcome: 'reply' };
@@ -175,7 +172,7 @@ export function classifyReviewedOutcome(
   turnContext?: ReviewedTurnContext,
 ): TurnOutcome {
   const toolCalls = result.toolCalls ?? [];
-  const text = OutboundReplySanitizer.sanitize(result.text ?? '').trim();
+  const text = formatReply(result.text ?? '').trim();
   const runTurnEnd = result.runTurnEnd;
   const toolSideEffects = collectToolSideEffectIntents(toolCalls);
   const metadata = {
@@ -412,7 +409,9 @@ function sanitizeResponseMessages(
     if (Array.isArray(message.parts)) {
       next.parts = message.parts.map((part) => sanitizeTextPart(part));
     }
-    if (Array.isArray(message.content)) {
+    if (message.role === 'assistant' && typeof message.content === 'string') {
+      next.content = formatReply(message.content);
+    } else if (Array.isArray(message.content)) {
       next.content = message.content.map((part) => sanitizeTextPart(part));
     }
     return next;
@@ -423,7 +422,7 @@ function sanitizeTextPart(part: unknown): unknown {
   if (!part || typeof part !== 'object' || Array.isArray(part)) return part;
   const record = part as Record<string, unknown>;
   if (record.type !== 'text' || typeof record.text !== 'string') return part;
-  return { ...record, text: OutboundReplySanitizer.sanitize(record.text) };
+  return { ...record, text: formatReply(record.text) };
 }
 
 function collectToolSideEffectIntents(toolCalls: AgentToolCall[]): TurnSideEffectIntent[] {

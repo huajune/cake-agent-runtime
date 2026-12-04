@@ -210,6 +210,20 @@ export const HANDOFF_REASON_CATALOG: readonly HandoffReasonDefinition[] = [
     toolSelectable: true,
   },
   {
+    code: 'human_handoff_request',
+    label: '候选人主动要求人工',
+    urgent: true,
+    category: 'T7',
+    toolSelectable: true,
+  },
+  {
+    code: 'disability_disclosure',
+    label: '候选人披露残障身份',
+    urgent: false,
+    category: 'T7',
+    toolSelectable: true,
+  },
+  {
     code: 'other',
     label: '其他需人工处理',
     urgent: false,
@@ -239,8 +253,7 @@ export const HANDOFF_REASON_CATALOG: readonly HandoffReasonDefinition[] = [
     toolSelectable: false,
   },
   // 入站守卫 / raise_risk_alert 的风险类型（InputRiskType 与 RiskInterventionPayload.riskType）。
-  // 这几个码的 label 是交流异常飞书卡片标题「🚨 交流异常 · <label>」既有口径（与 input-rule-catalog
-  // 上线以来的卡片文案一致，运营已习惯）；input-rule-catalog.riskLabel 与 raise_risk_alert 的
+  // 这几个码的 label 是交流异常飞书卡片标题「🚨 交流异常 · <label>」既有口径；入站风险规则与 raise_risk_alert 的
   // riskLabel 都从本表派生，改文案只改这里。
   {
     code: 'abuse',
@@ -260,20 +273,6 @@ export const HANDOFF_REASON_CATALOG: readonly HandoffReasonDefinition[] = [
     code: 'escalation',
     label: '情绪升级',
     urgent: true,
-    category: 'T7',
-    toolSelectable: false,
-  },
-  {
-    code: 'human_handoff_request',
-    label: '候选人主动要求人工',
-    urgent: true,
-    category: 'T7',
-    toolSelectable: false,
-  },
-  {
-    code: 'disability_disclosure',
-    label: '候选人披露残障身份',
-    urgent: false,
     category: 'T7',
     toolSelectable: false,
   },

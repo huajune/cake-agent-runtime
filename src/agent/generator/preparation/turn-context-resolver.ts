@@ -46,8 +46,8 @@ import type {
 } from '../context/context.types';
 import { FINAL_CHECK_RULES } from '../context/sections/procedural/final-check.section';
 import { formatCurrentTime } from '@infra/utils/date.util';
-import type { PromptInjectionAssessment } from '../../guardrail/input/prompt-injection-detector';
-import { PromptInjectionDetector } from '../../guardrail/input/prompt-injection-detector';
+import type { PromptInjectionAssessment } from '../../guardrail/input/prompt-injection/detector';
+import { PromptInjectionDetector } from '../../guardrail/input/prompt-injection/detector';
 import {
   projectVisibleBookingOrders,
   type MemoryPromptView,
