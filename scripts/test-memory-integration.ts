@@ -19,6 +19,7 @@ import { SupabaseStore } from '@memory/stores/supabase.store';
 import { RedisStore } from '@memory/stores/redis.store';
 import { LongTermService } from '@memory/long-term/long-term.service';
 import { ConsolidationService } from '@memory/long-term/consolidation.service';
+import type { ChatHistoryReadOptions } from '@memory/memory.ports';
 import { MessageWindowService } from '@memory/short-term/message-window.service';
 import { SessionStateService } from '@memory/short-term/session-state.service';
 import { SessionFactsService } from '@memory/short-term/facts.service';
@@ -120,11 +121,7 @@ const memoryConfigShim = {
 
 /** 模拟 ChatSessionService — 直接查 Supabase */
 const chatSessionShim = {
-  async getChatHistory(
-    chatId: string,
-    limit: number,
-    options?: { startTimeInclusive?: number; endTimeInclusive?: number },
-  ) {
+  async getChatHistory(chatId: string, limit: number, options?: ChatHistoryReadOptions) {
     let query = supabase
       .from('chat_messages')
       .select('message_id,role,content,timestamp')
@@ -140,7 +137,10 @@ const chatSessionShim = {
     }
 
     const { data, error } = await query;
-    if (error || !data) return [];
+    if (error || !data) {
+      if (options?.requireAvailable) throw new Error(error?.message ?? '会话历史不可用');
+      return [];
+    }
 
     return (data as Array<{ message_id: string; role: string; content: string; timestamp: string }>)
       .reverse()

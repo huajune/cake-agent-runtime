@@ -17,6 +17,13 @@ export interface InputGuardrailRequest {
   botUserName?: string;
 }
 
+export interface PreAgentRiskPrecheckResult {
+  hit: boolean;
+  riskType?: InputRiskType;
+  reason?: string;
+  label?: string;
+}
+
 export type InputGuardrailDecision =
   | {
       decision: Extract<InputDecision, typeof GUARDRAIL_DECISION.PASS>;

@@ -1,17 +1,17 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as ts from 'typescript';
-import { Test } from '@nestjs/testing';
+import { INPUT_GUARDRAIL_CATALOG } from '@agent/guardrail/input/input-rule-catalog';
+import { INPUT_RISK_RULE_ORDER, INPUT_RISK_RULES } from '@agent/guardrail/input/handoff/risks';
+import { PROMPT_INJECTION_RULES } from '@agent/guardrail/input/prompt-injection/rules';
+import { PromptInjectionDetector } from '@agent/guardrail/input/prompt-injection/detector';
 import {
-  INPUT_GUARDRAIL_CATALOG,
-  INPUT_RISK_RULE_ORDER,
-  INPUT_RISK_RULES,
-  PROMPT_INJECTION_RULES,
-} from '@agent/guardrail/input/input-rule-catalog';
-import { PromptInjectionDetector } from '@agent/guardrail/input/prompt-injection-detector';
-import { RiskInterceptService } from '@agent/guardrail/input/risk-intercept.service';
+  SemanticRiskScreenService,
+  SEMANTIC_SCREEN_QUESTIONS,
+} from '@agent/guardrail/input/handoff/jev-screen.service';
+import { SemanticRiskConfig } from '@agent/guardrail/input/handoff/config';
 import { InputGuardrailService } from '@agent/guardrail/input/input-guard.service';
-import { INPUT_RISK_TYPE, INPUT_RISK_TYPES } from '@shared-types/guardrail.contract';
+import { INPUT_RISK_TYPES, type InputRiskType } from '@shared-types/guardrail.contract';
 
 // 独立验收输入不由 catalog 生成：遗漏执行模式、改号或提前命中其他模式都会失败。
 const INJECTION_PROBES = [
@@ -43,14 +43,12 @@ const RISK_PROBES = [
     text: '傻逼',
     riskLabel: '辱骂/攻击',
     summary: '候选人出现明显辱骂或攻击性表达',
-    reason: '命中关键词：傻逼',
   },
   {
     riskType: 'complaint_risk',
     text: '我要投诉',
     riskLabel: '投诉/举报风险',
     summary: '候选人出现明确投诉、举报或欺骗风险表达',
-    reason: '命中关键词：投诉',
   },
   {
     riskType: 'interview_result_inquiry',
@@ -59,7 +57,6 @@ const RISK_PROBES = [
     summary:
       '候选人追问面试结果/是否通过，已静默暂停托管。面试结果播报与通过后的入职对接只能由真人完成：' +
       '请用同一账号自然接续，核实结果后再安排后续，不要提及 AI、机器人或转接。',
-    reason: '命中关键词：面试结果',
   },
   {
     riskType: 'human_handoff_request',
@@ -68,7 +65,6 @@ const RISK_PROBES = [
     summary:
       '候选人明确要求转人工，已静默暂停托管。候选人正在等待，请尽快用同一账号自然接续' +
       '（首句如"刚在忙，你说"），不要提及 AI、机器人或转接。',
-    reason: '命中转人工请求关键词：转人工',
   },
   {
     riskType: 'disability_disclosure',
@@ -78,7 +74,6 @@ const RISK_PROBES = [
       '候选人主动披露残障身份或询问残障者能否应聘，已静默暂停托管。合规敏感（残障就业受法律保护）：' +
       '请真人尽快用同一账号自然接续，按岗位实际情况人工判断与沟通；不要使用任何模板式拒绝话术，' +
       '不要提及 AI、机器人或转接。',
-    reason: '命中残障身份披露模式：(?:我|本人)(?:听不见|听不到|耳朵听不(?:见|到|清))',
   },
 ] as const;
 
@@ -98,9 +93,23 @@ function descendants(root: ts.Node): ts.Node[] {
 }
 
 describe('input rule catalog execution coverage', () => {
-  let detector: PromptInjectionDetector;
-  let riskIntercept: RiskInterceptService;
-  let inputGuard: InputGuardrailService;
+  const detector = new PromptInjectionDetector();
+  const client = { isConfigured: () => true, systemOne: jest.fn() };
+  const inputGuard = new InputGuardrailService(
+    new SemanticRiskScreenService(client as never, new SemanticRiskConfig()),
+  );
+  function setScores(...hits: InputRiskType[]) {
+    client.systemOne.mockResolvedValue({
+      model: 'jev-1.14.0',
+      latencyMs: 10,
+      nouls: {
+        ...Object.fromEntries(
+          INPUT_RISK_TYPES.map((type) => [type, hits.includes(type) ? 0.95 : 0.01]),
+        ),
+        prompt_injection: 0.01,
+      },
+    });
+  }
 
   const riskInput = (scanContent: string) => ({
     corpId: 'catalog-test',
@@ -110,13 +119,9 @@ describe('input rule catalog execution coverage', () => {
     scanContent,
   });
 
-  beforeAll(async () => {
-    const module = await Test.createTestingModule({
-      providers: [PromptInjectionDetector, RiskInterceptService, InputGuardrailService],
-    }).compile();
-    detector = module.get(PromptInjectionDetector);
-    riskIntercept = module.get(RiskInterceptService);
-    inputGuard = module.get(InputGuardrailService);
+  beforeEach(() => {
+    client.systemOne.mockReset();
+    setScores();
   });
 
   afterEach(() => jest.restoreAllMocks());
@@ -127,16 +132,11 @@ describe('input rule catalog execution coverage', () => {
       expect(assessment.ruleId).toBe(expectedId);
       return assessment.ruleId;
     });
-    const observedRiskIds: string[] = [];
-    for (const probe of RISK_PROBES) {
-      const evaluation = await riskIntercept.evaluate(riskInput(probe.text));
-      expect(evaluation.riskType).toBe(probe.riskType);
-      observedRiskIds.push(evaluation.riskType!);
-    }
-
+    const observedRiskIds = RISK_PROBES.map((probe) => probe.riskType);
     expect(observedRiskIds).toEqual(INPUT_RISK_TYPES);
     const observedIds = [...observedInjectionIds, ...observedRiskIds];
     expect(INPUT_GUARDRAIL_CATALOG.map((rule) => rule.id)).toEqual(observedIds);
+    for (const rule of INPUT_GUARDRAIL_CATALOG) expect(rule).not.toHaveProperty('question');
     expect(new Set(observedIds).size).toBe(observedIds.length);
     expect(INPUT_RISK_RULE_ORDER.map((rule) => rule.riskType)).toEqual(observedRiskIds);
   });
@@ -165,39 +165,41 @@ describe('input rule catalog execution coverage', () => {
   it.each(RISK_PROBES)(
     'keeps $riskType labels, reasons and complete side-effect contents',
     async (probe) => {
-      const evaluation = await riskIntercept.evaluate(riskInput(`  ${probe.text}  `));
-      expect(evaluation).toEqual({
-        hit: true,
-        riskType: probe.riskType,
-        reason: probe.reason,
-        label: probe.riskLabel,
-        sideEffect: {
-          kind: 'conversation_risk',
-          source: 'regex_intercept',
-          riskType: probe.riskType,
-          riskLabel: probe.riskLabel,
-          summary: probe.summary,
-          reason: probe.reason,
-          currentMessageContent: probe.text,
-        },
-      });
-      expect(INPUT_RISK_RULES[probe.riskType]).toMatchObject({
-        id: evaluation.riskType,
-        riskLabel: evaluation.label,
-        summary: probe.summary,
-        action: 'handoff',
-      });
-      // 真实风险评估通过 Input 门面转为人工介入；原风险归因与副作用意图逐项保留。
-      await expect(inputGuard.evaluate(riskInput(probe.text))).resolves.toEqual({
+      setScores(probe.riskType);
+      const text = `  ${probe.text}  `;
+      const reason = `语义判定命中：${probe.riskLabel} 0.95（jev-1.14.0）`;
+      await expect(inputGuard.evaluate(riskInput(text))).resolves.toEqual({
         decision: 'handoff',
         source: 'input_risk',
         disposition: 'side_effects',
         reasonCode: probe.riskType,
         riskType: probe.riskType,
         riskLabel: probe.riskLabel,
-        reason: probe.reason,
-        inspectedText: probe.text,
-        sideEffects: [evaluation.sideEffect],
+        reason,
+        inspectedText: text,
+        sideEffects: [
+          {
+            kind: 'conversation_risk',
+            source: 'semantic_intercept',
+            riskType: probe.riskType,
+            riskLabel: probe.riskLabel,
+            summary: probe.summary,
+            reason,
+            currentMessageContent: probe.text,
+          },
+        ],
+      });
+      expect(client.systemOne).toHaveBeenCalledTimes(1);
+      expect(client.systemOne).toHaveBeenCalledWith(
+        expect.objectContaining({
+          state: expect.objectContaining({ candidate_message: probe.text }),
+          questions: SEMANTIC_SCREEN_QUESTIONS,
+        }),
+        1500,
+      );
+      expect(INPUT_RISK_RULES[probe.riskType].catalog).toMatchObject({
+        id: probe.riskType,
+        action: 'handoff',
       });
     },
   );
@@ -214,8 +216,9 @@ describe('input rule catalog execution coverage', () => {
       for (let second = first + 1; second < RISK_PROBES.length; second++) {
         const higher = RISK_PROBES[first];
         const lower = RISK_PROBES[second];
+        setScores(higher.riskType, lower.riskType);
         for (const text of [`${higher.text}。${lower.text}`, `${lower.text}。${higher.text}`]) {
-          await expect(riskIntercept.evaluate(riskInput(text))).resolves.toMatchObject({
+          await expect(inputGuard.evaluate(riskInput(text))).resolves.toMatchObject({
             riskType: higher.riskType,
           });
         }
@@ -224,7 +227,7 @@ describe('input rule catalog execution coverage', () => {
   });
 
   it('has no private injection patterns or risk categories outside the executable catalog references', () => {
-    const detectorSource = parseSource('prompt-injection-detector.ts');
+    const detectorSource = parseSource('prompt-injection/detector.ts');
     const detectorClass = descendants(detectorSource).find(ts.isClassDeclaration)!;
     expect(descendants(detectorClass).filter(ts.isRegularExpressionLiteral)).toHaveLength(0);
     const detectorLoops = descendants(detectorClass).filter(ts.isForOfStatement);
@@ -232,7 +235,7 @@ describe('input rule catalog execution coverage', () => {
       'PROMPT_INJECTION_RULES',
     );
 
-    const riskSource = parseSource('risk-intercept.service.ts');
+    const riskSource = parseSource('handoff/jev-screen.service.ts');
     const riskNodes = descendants(riskSource);
     const inlineRiskTypes = riskNodes
       .filter(ts.isStringLiteral)
@@ -244,13 +247,5 @@ describe('input rule catalog execution coverage', () => {
         node.expression.getText(riskSource) === 'INPUT_RISK_RULE_ORDER',
     );
     expect(riskLoop).toBeDefined();
-    const cases = descendants(riskLoop!).filter(ts.isCaseClause);
-    const handledRiskTypes = cases.map((clause) => {
-      expect(ts.isPropertyAccessExpression(clause.expression)).toBe(true);
-      const reference = clause.expression as ts.PropertyAccessExpression;
-      expect(reference.expression.getText(riskSource)).toBe('INPUT_RISK_TYPE');
-      return INPUT_RISK_TYPE[reference.name.text as keyof typeof INPUT_RISK_TYPE];
-    });
-    expect(handledRiskTypes).toEqual(INPUT_RISK_TYPES);
   });
 });

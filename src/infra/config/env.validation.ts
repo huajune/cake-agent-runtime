@@ -279,6 +279,11 @@ export class EnvironmentVariables {
   @IsOptional()
   @IsString({ message: 'ENABLE_MESSAGE_SPLIT_SEND 必须是字符串' })
   ENABLE_MESSAGE_SPLIT_SEND?: string;
+
+  // ==================== TypeSafe Jev 服务凭据 ====================
+  @IsOptional()
+  @IsString({ message: 'TYPESAFE_API_KEY 必须是字符串' })
+  TYPESAFE_API_KEY?: string;
 }
 
 /**

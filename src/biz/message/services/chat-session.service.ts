@@ -1,3 +1,4 @@
+import type { ChatHistoryReadOptions, MemoryChatHistoryMessage } from '@memory/memory.ports';
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { RedisService } from '@infra/redis/redis.service';
@@ -12,12 +13,7 @@ import type { HistoryOnlyReason } from '@enums/message-filter.enum';
 /** 会话列表默认页大小，与仓储层保持一致。 */
 const DEFAULT_SESSION_PAGE_SIZE = 600;
 import { formatLocalDateTime } from '@infra/utils/date.util';
-import {
-  toStorageMessageSource,
-  toStorageMessageType,
-  type StorageMessageSource,
-  type StorageMessageType,
-} from '@enums/storage-message.enum';
+import { toStorageMessageSource, toStorageMessageType } from '@enums/storage-message.enum';
 import {
   appendChatHistoryCacheEntry,
   buildChatHistoryCacheKey,
@@ -218,19 +214,8 @@ export class ChatSessionService {
   async getChatHistory(
     chatId: string,
     limit: number,
-    options?: { startTimeInclusive?: number; endTimeInclusive?: number },
-  ): Promise<
-    Array<{
-      messageId: string;
-      role: 'user' | 'assistant';
-      content: string;
-      timestamp: number;
-      source?: StorageMessageSource;
-      messageType?: StorageMessageType;
-      isSelf?: boolean;
-      payloadSource?: string;
-    }>
-  > {
+    options?: ChatHistoryReadOptions,
+  ): Promise<MemoryChatHistoryMessage[]> {
     return this.chatMessageRepository.getChatHistory(chatId, limit, options);
   }
 

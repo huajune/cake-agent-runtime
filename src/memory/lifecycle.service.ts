@@ -1,3 +1,4 @@
+import { toErrorMessage } from '@infra/utils/error.util';
 import { selectTrailingUserMessages } from '@resolution/signal/corpus';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ModelMessage } from 'ai';
@@ -126,34 +127,28 @@ export class MemoryLifecycleService {
     const includeShortTerm = options?.includeShortTerm ?? true;
     const botUserId = options?.botUserId?.trim();
 
-    const [rawShortTermMessages, sessionState, stageState, profile, longTermPreferences] =
-      await Promise.all([
-        includeShortTerm
-          ? this.loadShortTermMessages(
-              sessionId,
-              options?.shortTermEndTimeInclusive,
-              currentUserMessage,
-            )
-          : Promise.resolve([]),
-        this.session.getSessionState(corpId, userId, sessionId),
-        this.workbench.getStage(corpId, userId, sessionId),
-        botUserId ? this.longTerm.getProfile(corpId, userId, botUserId) : Promise.resolve(null),
-        botUserId ? this.longTerm.getPreferences(corpId, userId, botUserId) : Promise.resolve(null),
-      ]);
+    const [window, sessionState, stageState, profile, longTermPreferences] = await Promise.all([
+      includeShortTerm
+        ? this.loadShortTermMessages(
+            sessionId,
+            options?.shortTermEndTimeInclusive,
+            currentUserMessage,
+          )
+        : undefined,
+      this.session.getSessionState(corpId, userId, sessionId),
+      this.workbench.getStage(corpId, userId, sessionId),
+      botUserId ? this.longTerm.getProfile(corpId, userId, botUserId) : Promise.resolve(null),
+      botUserId ? this.longTerm.getPreferences(corpId, userId, botUserId) : Promise.resolve(null),
+    ]);
 
     const shortTermMessages = this.applyShortTermFallback(
-      rawShortTermMessages,
+      window?.messages ?? [],
       includeShortTerm ? currentUserMessage : undefined,
       sessionId,
       options?.shortTermEndTimeInclusive,
     );
 
     const turnHints = options?.turnHints ?? null;
-    const warnings: string[] = [];
-    if (includeShortTerm && this.shortTerm.lastLoadError) {
-      warnings.push(`shortTerm: ${this.shortTerm.lastLoadError}`);
-    }
-
     const hasOwnSessionMemory = this.hasStructuredSessionMemoryState(sessionState);
     const snapshot: MemoryRecallContext = {
       shortTerm: {
@@ -161,7 +156,7 @@ export class MemoryLifecycleService {
         sessionState: hasOwnSessionMemory ? sessionState : null,
         stage: stageState,
       },
-      ...(warnings.length > 0 ? { _warnings: warnings } : {}),
+      ...(window?.warning ? { _warnings: [window.warning] } : {}),
       turnHints,
       longTerm: {
         semantic: { profile, jobIntent: longTermPreferences },
@@ -171,15 +166,21 @@ export class MemoryLifecycleService {
     return snapshot;
   }
 
-  private loadShortTermMessages(
+  private async loadShortTermMessages(
     sessionId: string,
     endTimeInclusive?: number,
     currentUserMessage?: string,
-  ): Promise<ShortTermMessage[]> {
-    if (endTimeInclusive === undefined) {
-      return this.shortTerm.getMessages(sessionId);
+  ): Promise<{ messages: ShortTermMessage[]; warning?: string }> {
+    try {
+      const messages = await this.shortTerm.readMessages(sessionId, {
+        endTimeInclusive,
+        currentUserMessage,
+      });
+      return { messages };
+    } catch (error) {
+      this.logger.warn(`读取短期记忆失败 [${sessionId}]`, error);
+      return { messages: [], warning: `shortTerm: ${toErrorMessage(error)}` };
     }
-    return this.shortTerm.getMessages(sessionId, { endTimeInclusive, currentUserMessage });
   }
 
   /**

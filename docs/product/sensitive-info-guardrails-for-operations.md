@@ -1,6 +1,6 @@
 # 招聘 Agent 敏感信息与安全护栏说明（运营版）
 
-**最后更新**：2026-09-10（本文描述**现行系统**，按出站审查与修复链复核）
+**最后更新**：2026-12-03（本文描述**现行系统**，按出站审查与修复链复核）
 **目标读者**：运营同学（非技术）
 **技术侧文档**：基础设施层护栏（鉴权/重试/限流/注入检测实现）见 [架构文档 security-guardrails.md](../architecture/security-guardrails.md)
 
@@ -24,9 +24,9 @@ Output 才有运行时短路、动作拒绝或出站 veto 权。每条护栏后�
 | 📡 观察记录    | 内容照发，命中落守卫档案或安全告警供复盘                                                                              |
 | 📜 Prompt 规则 | 写进 AI 的话术红线或发送前自检，降低首版违规率；它本身不拥有最终拦截权                                                |
 
-出站链路为：**确定性规则 → 必要时一次修复 → 二审与回归检查 → 最终清洗**。
+出站链路为：**本地对账与 Jev 语义判定 → 必要时一次修复 → 二审与回归检查 → 最终清洗**。
 文本问题走机械清理或无工具局部改写；缺查询/事实来源时，可在本轮没有已提交业务动作的前提下
-同参数重生成一次。已有报名、拉群等动作不能重复执行。当前不运行第二个语义审查模型。
+同参数重生成一次。已有报名、拉群等动作不能重复执行。三项业务语义由 Jev 在首审、复审时判断。
 有守卫信号的完整档案落 `guardrail_review_records`，Dashboard 可查。
 技术记录中，单次审查的旧 revise / block 都改称 repair；严格规则仍禁止违规放行。最终结果单列
 reply / handoff / skipped，分别表示回复、转人工和跳过；旧记录保留旧值，不能把历史 block 直接算成当前跳过。
@@ -58,7 +58,7 @@ reply / handoff / skipped，分别表示回复、转人工和跳过；旧记录�
 2. **cake 侧红线词表兜底**：契约的 PLAIN 只表示"后端没标"，不表示"确认可说"。命中红线词表（户籍/民族/专业/婚育等）一律禁明说，**红线压过契约的 PLAIN**——例如专业类标签后端尚未补标，全靠这层兜住。
 3. **可明说白名单**：以上都不命中、且属于岗位卡公开条件的才可明说；否则默认禁明说。
 
-判据代码在 `src/resolution/collection/disclosure-policy.ts`；敏感词表唯一权威在 `src/resolution/collection/sensitive-screening.ts`（岗位渲染、收资披露、出站守卫读同一份，禁止各处另抄副本）。
+判据代码在 `src/resolution/collection/disclosure-policy.ts`；敏感词表唯一权威在 `src/resolution/collection/sensitive-screening.ts`（岗位渲染与收资披露共用）。待发回复由 Jev 判断是否外露敏感筛选或主动打听隐私。
 
 ### 筛选执行与拒绝原因是分开的
 
@@ -146,7 +146,7 @@ AI **主动向候选人打听籍贯、老家、是不是本地人** → 该版�
 
 现行规则清单以代码为唯一权威：
 
-- 出站确定性规则：`src/agent/guardrail/output/output-rule-catalog.ts`
+- 出站规则目录：`src/agent/guardrail/output/output-rule-catalog.ts`
 - 工具层规则：`src/agent/guardrail/tool/tool-guardrail.catalog.ts`
 
 每条规则的目标、动作、已知盲区和回归测试位置都登记在 catalog 内，有疑问找技术同学按 ruleId 查。

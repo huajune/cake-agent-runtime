@@ -46,6 +46,27 @@ describe('buildRequestHandoffTool', () => {
     });
   });
 
+  it.each(['interview_result_inquiry', 'human_handoff_request', 'disability_disclosure'] as const)(
+    'silently hands off %s without a booking when selected by the loop',
+    async (reasonCode) => {
+      const tool = buildTool(
+        createToolContext({ archive: { bookingWorkOrders: [], recentPostInterviewEntries: [] } }),
+      );
+      const result = await tool.execute!({ reasonCode, reason: '候选人本轮明确表达' }, {} as never);
+      expect(result).toMatchObject({
+        dispatched: true,
+        shortCircuited: true,
+        sideEffect: {
+          kind: 'general_handoff',
+          source: 'agent_tool',
+          reasonCode,
+          workOrderId: null,
+        },
+      });
+      expect(interventionService.dispatch).not.toHaveBeenCalled();
+    },
+  );
+
   it.each([
     { reasonCode: 'onboarding_paperwork', order: 701, job: 71 },
     { reasonCode: 'modify_appointment', order: null, job: null },
@@ -422,7 +443,7 @@ describe('buildRequestHandoffTool', () => {
       // 场景 12 改为岗位级口径；个案式问法归 personal_pay_attendance
       expect(tool.description).not.toContain('几号发几月工资');
       expect(tool.description).toContain('包括工资到账、工时核对、补卡');
-      expect(tool.description).toContain('残障披露不用此码');
+      expect(tool.description).toContain('本人残障披露或相关应聘资格询问走 disability_disclosure');
     });
 
     it('场景 13 按预检转交只标日期、已过场次或近期没有场次的报名', () => {

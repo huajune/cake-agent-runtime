@@ -16,12 +16,19 @@ export interface MemoryChatHistoryMessage {
   payloadSource?: string;
 }
 
+export interface ChatHistoryReadOptions {
+  startTimeInclusive?: number;
+  endTimeInclusive?: number;
+  /** 需要历史作证据时，让读取故障传给调用方。 */
+  requireAvailable?: boolean;
+}
+
 /** memory 读取聊天历史所需的最窄业务端口。 */
 export interface MemoryChatSessionPort {
   getChatHistory(
     chatId: string,
     limit: number,
-    options?: { startTimeInclusive?: number; endTimeInclusive?: number },
+    options?: ChatHistoryReadOptions,
   ): Promise<MemoryChatHistoryMessage[]>;
   getChatHistoryInRange(
     chatId: string,

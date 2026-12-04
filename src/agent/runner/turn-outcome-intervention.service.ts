@@ -114,12 +114,12 @@ export class TurnOutcomeInterventionService {
     });
     // 入站风险类介入此前只发群卡片、不落底账（10 天 9 条看不见）。底账原因码直接用风险类型
     // （abuse / complaint_risk / human_handoff_request / disability_disclosure / interview_result_inquiry
-    // / escalation，均在权威目录 T7/T3），来源标记 input_guardrail（正则预检）或 risk_alert_tool（模型工具）。
+    // / escalation，均在权威目录 T7/T3），来源标记 input_guardrail（入站语义判定及历史入站记录）或 risk_alert_tool（模型工具）。
     const writeOutcome = await this.recordHandoff(
       {
         kind: 'general_handoff',
         source: 'agent_tool',
-        origin: intent.source === 'regex_intercept' ? 'input_guardrail' : 'risk_alert_tool',
+        origin: intent.source === 'agent_tool' ? 'risk_alert_tool' : 'input_guardrail',
         alertLabel: intent.riskLabel,
         reasonCode: intent.riskType,
         reason: intent.reason,

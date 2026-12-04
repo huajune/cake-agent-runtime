@@ -8,12 +8,15 @@ import { BizMessageModule } from '@biz/message/message.module';
 import { MemoryModule } from '@memory/memory.module';
 import { NotificationModule } from '@notification/notification.module';
 import { ToolModule } from '@tools/tool.module';
+import { TypesafeModule } from '@infra/typesafe/typesafe.module';
 import { InputGuardrailService } from './input/input-guard.service';
-import { PromptInjectionDetector } from './input/prompt-injection-detector';
-import { PromptSecurityObserverService } from './input/prompt-security-observer.service';
-import { RiskInterceptService } from './input/risk-intercept.service';
+import { PromptInjectionDetector } from './input/prompt-injection/detector';
+import { PromptSecurityObserverService } from './input/prompt-injection/observer.service';
+import { SemanticRiskScreenService } from './input/handoff/jev-screen.service';
+import { SemanticRiskConfig } from './input/handoff/config';
 import { OutputGuardrailService } from './output/output-guardrail.service';
-import { HardRulesService } from './output/rules/hard-rules.service';
+import { JevEvaluatorService } from './output/jev/evaluator.service';
+import { GuardContextService } from './output/guard-context.service';
 
 @Module({
   imports: [
@@ -27,21 +30,22 @@ import { HardRulesService } from './output/rules/hard-rules.service';
     NotificationModule,
     // 出站守卫「声称已报名但无工单」读本轮预约快照镜像（BookingSnapshotService）。
     ToolModule,
+    TypesafeModule,
   ],
   providers: [
     InputGuardrailService,
     PromptInjectionDetector,
     PromptSecurityObserverService,
-    RiskInterceptService,
-    HardRulesService,
+    SemanticRiskConfig,
+    SemanticRiskScreenService,
+    JevEvaluatorService,
+    GuardContextService,
     OutputGuardrailService,
   ],
   exports: [
     InputGuardrailService,
     PromptInjectionDetector,
     PromptSecurityObserverService,
-    RiskInterceptService,
-    HardRulesService,
     OutputGuardrailService,
   ],
 })

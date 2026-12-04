@@ -1,4 +1,3 @@
-import { toErrorMessage } from '@infra/utils/error.util';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { RedisService } from '@infra/redis/redis.service';
 import { sliceLatestEpisode } from '@resolution/signal/corpus';
@@ -18,6 +17,11 @@ import {
   type MemoryChatHistoryMessage,
 } from '../memory.ports';
 
+interface MessageWindowOptions {
+  endTimeInclusive?: number;
+  currentUserMessage?: string;
+}
+
 /**
  * 短期记忆服务 — 对话窗口管理
  *
@@ -27,7 +31,6 @@ import {
 @Injectable()
 export class MessageWindowService {
   private readonly logger = new Logger(MessageWindowService.name);
-  public lastLoadError: string | null = null;
 
   constructor(
     @Inject(MEMORY_CHAT_SESSION_PORT)
@@ -36,51 +39,53 @@ export class MessageWindowService {
     @Optional() private readonly redisService?: RedisService,
   ) {}
 
+  /** 供只需要消息数组的调用方使用，历史不可用时返回空窗口。 */
+  async getMessages(chatId: string, options?: MessageWindowOptions): Promise<ShortTermMessage[]> {
+    try {
+      return await this.readMessages(chatId, options);
+    } catch (error) {
+      this.logger.error(`获取短期记忆失败 [${chatId}]:`, error);
+      return [];
+    }
+  }
+
   /**
-   * 获取会话的短期记忆（裁剪后的消息窗口）
+   * 获取裁剪后的消息窗口。缓存与数据库都无法提供证据时向调用方抛出错误。
    *
    * 1. 优先读 Redis 窗口缓存；miss 回退 chat_messages（最近 N 条硬上限）并回填缓存
    * 2. 本批上界裁剪，按闲置间隔取最近咨询段，再从段内末条消息回看历史窗口
    * 3. 注入时间上下文，按字符上限裁剪
    */
-  async getMessages(
-    chatId: string,
-    options?: { endTimeInclusive?: number; currentUserMessage?: string },
-  ): Promise<ShortTermMessage[]> {
-    this.lastLoadError = null;
-
-    try {
-      // 非空 list 即完整历史（list 只由下方 DB 回填创建，写路径只追加不建 key）。
-      // 命中与 miss 同一口径：缓存与 DB 都只按条数封顶，语义窗口统一在内存里套。
-      const cached = await this.getCachedHistory(chatId);
-      const cachedHistory = this.selectWindow(
-        cached,
-        options?.endTimeInclusive,
-        options?.currentUserMessage,
-      );
-      if (cachedHistory.length > 0) {
-        return this.trimByChars(this.injectTimeContext(cachedHistory));
-      }
-
-      // DB 只按条数封顶，不带时间谓词：滚动窗口的锚点是最新消息时间，
-      // 按 now 过滤会让隔半月回访的候选人拿到空窗口。endTimeInclusive 也不下推 SQL：
-      // 边界要区分角色，且缓存回填须保留完整快照——裁剪只是读取时的视图。
-      const rawHistory = await this.chatSession.getChatHistory(
-        chatId,
-        this.config.sessionWindowMaxMessages,
-      );
-      await this.backfillCache(chatId, rawHistory);
-
-      return this.trimByChars(
-        this.injectTimeContext(
-          this.selectWindow(rawHistory, options?.endTimeInclusive, options?.currentUserMessage),
-        ),
-      );
-    } catch (error) {
-      this.lastLoadError = toErrorMessage(error);
-      this.logger.error(`获取短期记忆失败 [${chatId}]:`, error);
-      return [];
+  async readMessages(chatId: string, options?: MessageWindowOptions): Promise<ShortTermMessage[]> {
+    // 非空 list 即完整历史（list 只由下方 DB 回填创建，写路径只追加不建 key）。
+    // 命中与 miss 同一口径：缓存与 DB 都只按条数封顶，语义窗口统一在内存里套。
+    const cached = await this.getCachedHistory(chatId);
+    const cachedHistory = this.selectWindow(
+      cached,
+      options?.endTimeInclusive,
+      options?.currentUserMessage,
+    );
+    if (cachedHistory.length > 0) {
+      return this.trimByChars(this.injectTimeContext(cachedHistory));
     }
+
+    // DB 只按条数封顶，不带时间谓词：滚动窗口的锚点是最新消息时间，
+    // 按 now 过滤会让隔半月回访的候选人拿到空窗口。endTimeInclusive 也不下推 SQL：
+    // 边界要区分角色，且缓存回填须保留完整快照——裁剪只是读取时的视图。
+    const rawHistory = await this.chatSession.getChatHistory(
+      chatId,
+      this.config.sessionWindowMaxMessages,
+      { requireAvailable: true },
+    );
+    await this.backfillCache(chatId, rawHistory).catch((error) => {
+      this.logger.warn(`回填短期记忆缓存失败 [${chatId}]`, error);
+    });
+
+    return this.trimByChars(
+      this.injectTimeContext(
+        this.selectWindow(rawHistory, options?.endTimeInclusive, options?.currentUserMessage),
+      ),
+    );
   }
 
   private injectTimeContext(messages: MemoryChatHistoryMessage[]): ShortTermMessage[] {

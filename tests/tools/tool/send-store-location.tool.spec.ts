@@ -1,4 +1,4 @@
-import { detectOnlineInterviewLocationClaim } from '@agent/guardrail/output/rules/online-interview-location.rule';
+import { evidenceFor } from '../../helpers/semantic-output.fixture';
 import { buildSendStoreLocationTool } from '@tools/send-store-location.tool';
 import type { RecommendedJobSummary } from '@resolution/job';
 import { ToolBuildContext } from '@shared-types/tool.types';
@@ -376,7 +376,11 @@ describe('buildSendStoreLocationTool', () => {
   );
 
   it.each([false, true])('本轮预检换店后发定位，核对唯一预约冲突 %s', async (conflict) => {
-    const previous = { ...mockContext.ledger.jobs.currentFocusJob!, jobId: 200, storeName: '原门店' };
+    const previous = {
+      ...mockContext.ledger.jobs.currentFocusJob!,
+      jobId: 200,
+      storeName: '原门店',
+    };
     mockSpongeService.fetchJobs.mockResolvedValue({ jobs: [makeJob()] });
     const result = await executeTool(
       { jobId: 100 },
@@ -1037,11 +1041,8 @@ describe('buildSendStoreLocationTool', () => {
         result,
       },
     ];
-    expect(
-      detectOnlineInterviewLocationClaim('不用到门店面试，通过后再等通知去门店线下面试。', calls),
-    ).toBeNull();
-    expect(detectOnlineInterviewLocationClaim('首轮直接去门店面试。', calls)).toMatchObject({
-      ruleId: 'online_interview_location_claim',
+    expect(evidenceFor('online_interview_location_claim', calls)).toMatchObject({
+      toolCalls: [expect.objectContaining({ destination: 'interview', locationNotRequired: true })],
     });
     expect(mockMessageSenderService.sendMessage).not.toHaveBeenCalled();
   });
