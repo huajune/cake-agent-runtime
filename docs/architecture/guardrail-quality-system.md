@@ -1,6 +1,6 @@
 # Guardrail 质量体系
 
-**最后更新**：2026-12-03（三项出站业务语义改由 Jev 判定）
+**最后更新**：2026-12-04（22 项出站判定接入 Jev）
 
 > 本文描述当前 Output 守卫的实时裁决和修复边界。Input / Prompt / Tool / Output 全景见
 > [安全护栏说明](./security-guardrails.md)。
@@ -13,7 +13,7 @@ Prompt 生成首版
   → Runner 剥离时间标记
   → OutputGuardrailService
       ├─ 精确分段去重
-      └─ HardRulesService：本地格式检查、事实对账、三项 Jev 业务语义判定
+      └─ HardRulesService：22 项 Jev 判定与 5 项本地判定
   → pass / observe：跳过修复
   → 需要修复时，Runner 按 repairMode 执行最多一次：
       ├─ rewrite：确定性最小修复，或 ReplyRepairAgent 无工具局部重写
@@ -28,7 +28,7 @@ Prompt 生成首版
   → TurnFinalizer 按投递结局收尾记忆
 ```
 
-主 Agent 生成回复。Output 对三项候选人可见的业务红线直接采用 Jev 评分，对格式、工具和状态使用本地证据。Jev 在首审或复审不可用且有强制判定项时，Runner 以 `output_semantic_unavailable` 转人工。
+主 Agent 生成回复。Output 对 22 项采用 Jev 评分。涉及岗位、预约和薪资时按规则提供结构化证据。另有 5 项由本地规则判定。Jev 在首审或复审不可用且有强制判定项时，Runner 以 `output_semantic_unavailable` 转人工。
 重生成若由真实工具明确短路为 `handoff/skipped`，优先保留工具终态，不伪造二审；纯无工具空产物仍按修复失败处理。
 空文本、悬空承接句或特定违规可以提前收敛；图中二审与回归检查表示常规有效修复产物的处理链。
 审查结果只描述实际审过的草稿；Runner 另用 `resolution: { outcome: reply | handoff | skipped, reasonCode? }`
@@ -105,7 +105,7 @@ replan 的语义自 2026-07-03 契约首版起就是"重走工具再生成"。20
 
 | 组件                             | 可以做什么                                                                      | 不能做什么                                      |
 | -------------------------------- | ------------------------------------------------------------------------------- | ----------------------------------------------- |
-| `HardRulesService`               | 核对格式、memory 与工具回执，合并三项 Jev 业务规则命中                           | 改文案、调工具、猜开放语义                      |
+| `HardRulesService`               | 合并 22 项 Jev 判定与 5 项本地规则命中                           | 改文案、调工具、猜开放语义                      |
 | `OutputGuardrailService`         | 精确去重、运行规则、聚合裁决并派生 repairMode                                   | 执行修复、提交副作用              |
 | `AgentRunnerService`             | 按守卫派生的 repairMode 执行一次修复（rewrite / replan），二审并收敛 outcome    | 在 rewrite 中重跑业务工具、带反馈重进 Generator |
 | `RepairEvidenceBuilder`          | 将工具事实与策略投影为 `RepairEvidencePacket`，供 ReplyRepairAgent 组装修复输入 | 裁决是否放行、取代规则证据对账                  |
@@ -164,7 +164,7 @@ Input 行为探针和 Output 源码/调度审计验证执行与定义的一致�
 
 ## 6. 维护纪律
 
-1. 结构、目录和回执用本地规则核对。独立语义分类使用 Jev，并在正反例与边界样本上验证；
+1. 结构、目录和回执由本地提取，是否与草稿矛盾按逐项登记选择执行器。独立语义分类使用 Jev，并在正反例与边界样本上验证；
 2. 通过 `createOutputRuleFinding(ruleId, label, feedback?)` 生成命中，默认 action / severity / allowFailOpen / feedback 由目录提供；未登记 ID 明确抛错，只有声明 `per_hit` 的规则允许动态反馈；
 3. 执行源码与目录双向校验：检测入口、HardRules 调度、来源路径都必须对应，负例必须证明漏登记、孤立条目、未调度规则及默认动作覆盖会失败；
 4. Prompt 教侧配对变化同步更新 [Prompt 规则台账](../prompt-rule-ledger.md)；

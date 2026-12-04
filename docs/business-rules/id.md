@@ -72,7 +72,8 @@
 - 落点：`src/agent/generator/context/sections/procedural/rules/id.md#ID-05`
 - 落点：`src/resolution/labor-form/index.ts`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#identity_misregistration_coaching`
-- 落点：`src/agent/guardrail/output/rules/identity-fraud-coaching.rule.ts#detectIdentityMisregistrationCoaching`
+- 落点：`src/agent/guardrail/output/rules/semantic-output.rule.ts#detectSemanticOutputFindings`
+- 落点：`src/agent/guardrail/output/semantic-output-evidence.ts#prepareSemanticOutputRequests`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/agent/guardrail/output/rules/hard-rules.service.spec.ts`
 
@@ -105,7 +106,8 @@
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/generator/context/sections/procedural/rules/id.md#ID-07`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#experience_fraud_coaching`
-- 落点：`src/agent/guardrail/output/rules/experience-fraud-coaching.rule.ts#detectExperienceFraudCoaching`
+- 落点：`src/agent/guardrail/output/rules/semantic-output.rule.ts#detectSemanticOutputFindings`
+- 落点：`src/agent/guardrail/output/semantic-output-evidence.ts#prepareSemanticOutputRequests`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/agent/guardrail/output/rules/hard-rules.service.spec.ts`
 
@@ -156,6 +158,8 @@
 - 学生身份改口是否永久锁定，历史积压仍有收紧诉求；当前按本人陈述与既有核实流程执行，不自动升级为锁定。
 
 ## 变更记录
+
+- 2026-12-04，身份与经历造假教唆、敏感筛选及主动探问隐私的出站语义判定使用 Jev。各项的样本、判定依据及处置见[逐项登记](../architecture/semantic-decision-taxonomy.md#出站守卫逐场景替换结论)。
 
 - 2026-12-02：同步 WP6 收资与筛退口径到 ID-04、ID-06、ID-08——明确分条补充社会身份的合并预检，以及仅限候选人本轮主动改变办健康证或岗位工作条件意愿时的重开边界（客观与敏感筛退仍保持终态且禁止引导改答）。
 

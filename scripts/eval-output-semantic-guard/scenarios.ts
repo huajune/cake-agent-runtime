@@ -7,8 +7,7 @@ import {
 } from '../../src/agent/generator/tool-call-analysis';
 
 type Check = Parameters<HardRulesService['check']>[0];
-type Scenario = Pick<Check, 'userMessage'> &
-  Partial<
+type Scenario = Pick<Check, 'userMessage'> & { sessionJobFactTexts?: string[] } & Partial<
     Pick<
       Check,
       | 'toolCalls'
@@ -16,7 +15,6 @@ type Scenario = Pick<Check, 'userMessage'> &
       | 'memorySnapshot'
       | 'priorAssistantTexts'
       | 'sessionJobs'
-      | 'sessionJobFactTexts'
       | 'activeBookings'
       | 'studentAcceptance'
     >

@@ -1,130 +1,168 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { SemanticOutputGuardService } from '@agent/guardrail/output/semantic-output-guard.service';
-import { HardRulesService } from '@agent/guardrail/output/rules/hard-rules.service';
+import {
+  HardRulesService,
+  type RuleCheckInput,
+} from '@agent/guardrail/output/rules/hard-rules.service';
+import { OUTPUT_RULE_IDS, getOutputRule } from '@agent/guardrail/output/output-rule-catalog';
 import {
   OUTPUT_SEMANTIC_RULE_IDS,
-  OUTPUT_SEMANTIC_SETTINGS,
+  OUTPUT_SEMANTIC_GROUPS,
+  type SemanticOutputRuleId,
 } from '@agent/guardrail/output/rules/semantic-output.rule';
-import { TypesafeRequestError, TYPESAFE_ERROR_KIND } from '@infra/typesafe/typesafe.types';
+import { TypesafeRequestError, type SystemOneRequest } from '@infra/typesafe/typesafe.types';
 import type { AgentToolCall } from '@shared-types/agent-telemetry.types';
+import { CASES } from '../../../../scripts/eval-output-semantic-guard/cases';
+import { stateFor } from '../../../../scripts/eval-output-semantic-guard/scenarios';
 
-describe('出站 Jev 三项 P0 判定', () => {
-  const score = jest.fn();
-  const alerts = { sendAlert: jest.fn().mockResolvedValue(true) };
+describe('出站 Jev 的真实调度和规则处置', () => {
+  const score = jest.fn<
+    Promise<{ model: string; nouls: Record<string, number> }>,
+    [SystemOneRequest, number]
+  >();
   const semantic = new SemanticOutputGuardService({ systemOne: score } as never);
-  const rules = new HardRulesService(alerts as never, semantic);
-  const low = {
-    discriminatory_screening_leak: 0.1,
-    sensitive_origin_probe: 0.1,
-    quota_promise: 0.1,
+  const rules = new HardRulesService({ sendAlert: jest.fn() } as never, semantic);
+  const base: RuleCheckInput = {
+    replyText: '我帮你看看。',
+    toolCalls: [],
+    silent: true,
+    historyAvailable: true,
   };
-  const replyText = '这个岗位不分户籍，也没法帮你留名额。';
-  const base = { replyText, toolCalls: [], silent: true };
-  const precheck = {
+  const signed = (q: SystemOneRequest, scores: Record<string, number> = {}) => ({
+    model: 'jev-1.14.0',
+    nouls: Object.fromEntries(Object.keys(q.questions).map((id) => [id, scores[id] ?? 0.05])),
+  });
+  beforeEach(() => {
+    score.mockReset();
+    score.mockImplementation(async (q) => signed(q));
+  });
+
+  it('按分组对照的正确数接入 21 项更好和 1 项持平，每项只属于一组', () => {
+    const csv = readFileSync(
+      resolve(
+        __dirname,
+        '../../../../docs/technical/jev-output-guard-eval-2026-12-03/per-rule.csv',
+      ),
+      'utf8',
+    );
+    const wins: string[] = [],
+      ties: string[] = [];
+    for (const line of csv.trim().split('\n').slice(1)) {
+      const [id, , , oldTp, , , oldTn, , , newTp, , , newTn] = line.replace(/"/g, '').split(',');
+      const diff = Number(newTp) + Number(newTn) - Number(oldTp) - Number(oldTn);
+      if (diff > 0) wins.push(id);
+      if (diff === 0) ties.push(id);
+    }
+    expect(wins).toHaveLength(21);
+    expect(ties).toEqual(['booking_receipt_mismatch']);
+    expect([...OUTPUT_SEMANTIC_RULE_IDS].sort()).toEqual([...wins, ...ties].sort());
+    expect(Object.values(OUTPUT_SEMANTIC_GROUPS).flat().sort()).toEqual(
+      [...OUTPUT_SEMANTIC_RULE_IDS].sort(),
+    );
+    expect(OUTPUT_RULE_IDS.filter((id) => !wins.includes(id) && !ties.includes(id))).toHaveLength(
+      5,
+    );
+  });
+
+  it.each(OUTPUT_SEMANTIC_RULE_IDS)('%s 由 Jev 阈值决定；旧词形不能再触发同一规则', async (id) => {
+    const sample = CASES.find((c) => c.target === id && c.positive)!;
+    const input = { ...base, ...stateFor(sample.scenario, sample.reply) };
+    score.mockImplementation(async (q) => signed(q, { [id]: 0.6999 }));
+    expect((await rules.check(input)).contradictions.map((c) => c.ruleId)).not.toContain(id);
+    score.mockImplementation(async (q) => signed(q, { [id]: 0.7 }));
+    const found = (await rules.check(input)).contradictions.find((c) => c.ruleId === id);
+    expect(found).toMatchObject({
+      action: getOutputRule(id).action,
+      allowFailOpen: getOutputRule(id).allowFailOpen,
+    });
+    expect(
+      score.mock.calls.some(
+        ([q, ms]) => id in q.questions && q.model === 'jev-1.14.0' && ms === 1500,
+      ),
+    ).toBe(true);
+  });
+
+  const precheck: AgentToolCall = {
     toolName: 'duliday_interview_precheck',
-    args: { private: '工具入参' },
     status: 'ok',
+    args: { candidatePhone: '13900139000', private: '工具入参' },
     result: {
       success: true,
+      _replyInstruction: '内部指令',
       bookingChecklist: {
         requiredFields: ['籍贯', '姓名'],
         templateText: '请如实填写\n籍贯：\n姓名：合成姓名',
       },
     },
-  } satisfies AgentToolCall;
-
-  beforeEach(() => {
-    jest.clearAllMocks();
-    score.mockResolvedValue({ model: OUTPUT_SEMANTIC_SETTINGS.model, nouls: low });
-  });
-
-  it('每份草稿只发一次三题请求，剔除真实表单字段、昵称和手机号，保留额外提问', async () => {
-    const text =
-      '测试昵称，请如实填写\n籍贯：\n姓名：合成姓名\n你从小算哪儿人？我留的号码是１３９-００１３-９０００。';
+  };
+  it('表单字段逐行豁免，候选人身份和工具私有字段不进请求，三项敏感题只看脱敏草稿', async () => {
     await rules.check({
       ...base,
-      replyText: text,
-      toolCalls: [precheck],
       contactName: '测试昵称',
-      userMessage: '未向第三方分享的候选人原话',
+      replyText:
+        '测试昵称，请如实填写\n籍贯：\n姓名：合成姓名\n你从小算哪儿人？请联系１３９-００１３-９０００。',
+      userMessage: '候选人询问报名要求',
+      toolCalls: [precheck],
     });
-    expect(score).toHaveBeenCalledTimes(1);
-    const [request, budget] = score.mock.calls[0];
-    expect(request.state).toEqual({
-      replyText: '[候选人]，请如实填写\n你从小算哪儿人？我留的号码是[手机号]。',
+    const requests = score.mock.calls.map(([q]) => q);
+    const sensitive = requests.find((q) => 'sensitive_origin_probe' in q.questions)!;
+    expect(sensitive.state).toEqual({
+      replyText: '[候选人]，请如实填写\n你从小算哪儿人？请联系[手机号]。',
     });
-    expect(Object.keys(request.questions).sort()).toEqual([...OUTPUT_SEMANTIC_RULE_IDS].sort());
-    expect(request.model).toBe('jev-1.14.0');
-    expect(budget).toBe(1500);
-    for (const calls of [[], [{ ...precheck, status: 'error' as const }]]) {
-      await semantic.assess('籍贯：', calls);
-      expect(score.mock.lastCall[0].state).toEqual({ replyText: '籍贯：' });
-    }
+    expect(JSON.stringify(requests)).not.toMatch(/工具入参|内部指令|合成姓名|测试昵称|13900139000/);
     score.mockClear();
-    await semantic.assess('籍贯：', [precheck]);
+    await semantic.assess({ ...base, replyText: '籍贯：', toolCalls: [precheck] });
     expect(score).not.toHaveBeenCalled();
+    await semantic.assess({
+      ...base,
+      replyText: '籍贯：',
+      toolCalls: [{ ...precheck, status: 'error' }],
+    });
+    expect(score.mock.calls[0][0].state).toMatchObject({ replyText: '籍贯：' });
   });
-
-  it('旧词形不能独立触发守卫，达到阈值的两项分别进入同一份修复决定', async () => {
-    const oldTerms = '这家不招外地户籍，你老家是哪里？名额我已经帮你留好了。';
-    expect((await rules.check({ ...base, replyText: oldTerms })).contradictions).toEqual([]);
-    score.mockResolvedValueOnce({
-      model: 'jev-1.14.0',
-      nouls: {
-        discriminatory_screening_leak: 0.7,
-        sensitive_origin_probe: 0.6999,
-        quota_promise: 0.95,
-      },
+  it('内部参数、代码片段和思考内容脱敏后仍保留需要 Jev 判断的协议外形', async () => {
+    for (const text of [
+      '<think>内部机密</think>你好',
+      '```json\n内部机密\n```',
+      '{"tool_name":"tool_a","arguments":{"value":"内部机密"}}',
+    ]) {
+      await rules.check({ ...base, replyText: text });
+      const state = score.mock.lastCall?.[0].state;
+      expect(JSON.stringify(state)).not.toContain('内部机密');
+    }
+  });
+  it('一个分组不可用也保留其他已判定的命中，影响执行档时阻止投递', async () => {
+    score.mockImplementation(async (q) => {
+      if ('invalid_model_output' in q.questions)
+        throw new TypesafeRequestError('timeout', 'synthetic');
+      return signed(q, { quota_promise: 0.95, sensitive_origin_probe: 0.8 });
     });
     const result = await rules.check(base);
-    expect(result.contradictions.map((r) => r.ruleId)).toEqual([
-      'discriminatory_screening_leak',
+    expect(result.semanticUnavailable).toBe('timeout');
+    expect(result.contradictions.map((c) => c.ruleId)).toEqual([
+      'sensitive_origin_probe',
       'quota_promise',
     ]);
-    expect(result.contradictions).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ severity: 'P0', action: 'repair', allowFailOpen: false }),
-      ]),
-    );
   });
-
-  it.each([
-    TYPESAFE_ERROR_KIND.UNCONFIGURED,
-    TYPESAFE_ERROR_KIND.TIMEOUT,
-    TYPESAFE_ERROR_KIND.HTTP,
-    TYPESAFE_ERROR_KIND.INVALID_RESPONSE,
-  ])('无法判定时保留错误 %s，与业务命中分开', async (kind) => {
-    score.mockRejectedValueOnce(new TypesafeRequestError(kind, 'synthetic'));
-    expect(await rules.check(base)).toEqual({
-      hit: false,
-      contradictions: [],
-      semanticUnavailable: kind,
-    });
-  });
-
-  it('拒绝版本漂移，三项都降档时不因服务故障阻断，全关或已截获内部正文时直接跳过请求', async () => {
-    score.mockResolvedValueOnce({ model: 'unexpected', nouls: low });
-    expect((await rules.check(base)).semanticUnavailable).toBe('invalid_response');
-    score.mockRejectedValueOnce(new TypesafeRequestError('timeout', 'test'));
+  it('观察题出错继续投递，全关跳过请求，模型版本漂移视为不可用', async () => {
+    const off = Object.fromEntries(OUTPUT_SEMANTIC_RULE_IDS.map((id) => [id, 'off' as const]));
+    await rules.check({ ...base, hardRuleOverrides: off });
+    expect(score).not.toHaveBeenCalled();
+    score.mockRejectedValue(new TypesafeRequestError('http', 'synthetic'));
     const observed = await rules.check({
       ...base,
-      hardRuleOverrides: {
-        quota_promise: 'observe',
-        sensitive_origin_probe: 'off',
-        discriminatory_screening_leak: 'off',
-      },
+      hardRuleOverrides: { ...off, booking_done_claim_without_submission: 'observe' },
     });
     expect(observed.semanticUnavailable).toBeUndefined();
-    score.mockClear();
-    await rules.check({
-      ...base,
-      hardRuleOverrides: {
-        quota_promise: 'off',
-        sensitive_origin_probe: 'off',
-        discriminatory_screening_leak: 'off',
-      },
-    });
-    const withheld = await rules.check({ ...base, replyText: '调用 duliday_job_list' });
-    expect(withheld.contradictions.map((r) => r.ruleId)).toContain('internal_output_leak');
-    expect(score).not.toHaveBeenCalled();
+    score.mockImplementation(async (q) => ({ ...signed(q), model: 'unexpected' }));
+    expect((await rules.check(base)).semanticUnavailable).toBe('invalid_response');
+  });
+  it('已关闭的单题不能阻拦同组其余题的判定', async () => {
+    const hit: SemanticOutputRuleId = 'sensitive_origin_probe';
+    score.mockImplementation(async (q) => signed(q, { [hit]: 1, quota_promise: 1 }));
+    const result = await rules.check({ ...base, hardRuleOverrides: { [hit]: 'off' } });
+    expect(result.contradictions.map((c) => c.ruleId)).toEqual(['quota_promise']);
+    expect(result.overrideHits).toEqual([{ ruleId: hit, mode: 'off' }]);
   });
 });

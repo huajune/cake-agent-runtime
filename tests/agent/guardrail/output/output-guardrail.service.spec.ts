@@ -4,6 +4,8 @@ import { createTurnLedger } from '@agent/generator/preparation/turn-ledger';
 import { buildBrandQueryPlan } from '@tools/job-list/brand-query.util';
 import { buildJobListQuerySignature } from '@tools/shared/job-list-query-signature';
 import { SemanticOutputGuardService } from '@agent/guardrail/output/semantic-output-guard.service';
+import type { SemanticOutputRuleId } from '@agent/guardrail/output/rules/semantic-output.rule';
+import type { SystemOneRequest } from '@infra/typesafe/typesafe.types';
 import { HardRulesService } from '@agent/guardrail/output/rules/hard-rules.service';
 import { AlertNotifierService } from '@notification/services/alert-notifier.service';
 import { Test, type TestingModule } from '@nestjs/testing';
@@ -20,7 +22,17 @@ describe('OutputGuardrailService', () => {
     readMessages: jest.fn().mockResolvedValue([]),
   };
   let service: OutputGuardrailService;
-  const semantic = { assess: jest.fn().mockResolvedValue({ status: 'ok', scores: {} }) };
+  let predicted: SemanticOutputRuleId[] = [];
+  const systemOne = jest.fn(async ({ questions }: SystemOneRequest) => ({
+    model: 'jev-1.14.0',
+    nouls: Object.fromEntries(
+      Object.keys(questions).map((id) => [
+        id,
+        predicted.includes(id as SemanticOutputRuleId) ? 0.9 : 0.1,
+      ]),
+    ),
+  }));
+  const semantic = new SemanticOutputGuardService({ systemOne } as never);
   let rulesModule: TestingModule;
   let actualRules: HardRulesService;
 
@@ -40,12 +52,14 @@ describe('OutputGuardrailService', () => {
 
   afterAll(() => rulesModule.close());
 
-  function useActualRules() {
+  function useActualRules(...hits: SemanticOutputRuleId[]) {
+    predicted = hits;
     ruleGuard.check.mockImplementation((input) => actualRules.check({ ...input, silent: true }));
   }
 
   beforeEach(() => {
     jest.clearAllMocks();
+    predicted = [];
     systemConfig.getAgentReplyConfig.mockResolvedValue({ hardRuleOverrides: {} });
     ruleGuard.check.mockReturnValue({ hit: false, contradictions: [] });
     shortTerm.readMessages.mockResolvedValue([]);
@@ -57,7 +71,7 @@ describe('OutputGuardrailService', () => {
   });
 
   it('distinguishes unavailable history from a confirmed empty window for salary provenance', async () => {
-    useActualRules();
+    useActualRules('job_fact_without_provenance', 'human_service_phrase_leak');
     const input = {
       chatId: 'chat',
       userMessage: '工资多少？',
@@ -73,7 +87,7 @@ describe('OutputGuardrailService', () => {
   });
 
   it('新会话不能使用上段的薪资、社保提问和助手重复文本', async () => {
-    useActualRules();
+    useActualRules('job_fact_without_provenance');
     shortTerm.readMessages.mockResolvedValue(
       await readEpisodeWindow([
         { role: 'user', content: '有社保吗？\n[消息发送时间：2026-09-01 09:59]' },
@@ -100,7 +114,7 @@ describe('OutputGuardrailService', () => {
 
   it('回访回调尚未写入且下一批已入库时，守卫仍只采信本批可见消息', async () => {
     const cutoff = Date.parse('2026-11-20T09:00:00+08:00');
-    useActualRules();
+    useActualRules('job_fact_without_provenance');
     shortTerm.readMessages.mockImplementation((_chatId, options) =>
       readEpisodeWindow(
         [
@@ -173,12 +187,17 @@ describe('OutputGuardrailService', () => {
     const decision = await guard.check(input);
     expect(decision.ruleIds).not.toContain('job_query_claim_without_query');
     expect(ruleGuard.check.mock.calls[0][0].sessionJobs).toHaveLength(1);
-    expect((await guard.check({ ...input, reply: '没查到品牌A门店。' })).ruleIds).toContain(
-      'job_query_claim_without_query',
-    );
-    expect((await guard.check({ ...input, turnLedger: createTurnLedger() })).ruleIds).toContain(
-      'job_query_claim_without_query',
-    );
+    const queryRequests = () =>
+      systemOne.mock.calls
+        .map(([request]) => request)
+        .filter((req) => 'job_query_claim_without_query' in req.questions);
+    expect(queryRequests().at(-1)?.state).toMatchObject({
+      previousJobQuery: { scope: expect.arrayContaining(['麦当劳']), resultCount: 0 },
+    });
+    await guard.check({ ...input, turnLedger: createTurnLedger() });
+    expect(queryRequests().at(-1)?.state).toMatchObject({
+      previousJobQuery: { scope: expect.not.arrayContaining(['麦当劳']) },
+    });
   });
 
   it.each([
@@ -189,7 +208,7 @@ describe('OutputGuardrailService', () => {
   ])(
     '追加候选人工单必须有同轮身份依据：%j',
     async ({ workOrderId, precheckPhone, expectedBlocked }) => {
-      useActualRules();
+      useActualRules('booking_done_claim_no_work_order');
       const forms = {
         peekActive: jest.fn().mockResolvedValue({
           candidateScope: 'additional',
@@ -244,7 +263,7 @@ describe('OutputGuardrailService', () => {
     { receiptOrder: 9001, formOrder: 9002, scope: 'additional', before: false, blocked: true },
     { receiptOrder: 9002, formOrder: 9002, scope: 'additional', before: true, blocked: true },
   ])('仅本次预检之后属于当前追加表单的成功预约可作证：%j', async (row) => {
-    useActualRules();
+    useActualRules('booking_done_claim_no_work_order');
     const guard = new OutputGuardrailService(
       systemConfig as never,
       ruleGuard as never,
@@ -360,7 +379,7 @@ describe('OutputGuardrailService', () => {
   });
 
   it('生产原样（trace …_1790233240971）：只调取消 + 月薪只来自真人经理消息 → replan 与兼职月薪哨兵', async () => {
-    useActualRules();
+    useActualRules('job_fact_without_provenance', 'part_time_salary_display_mismatch');
     const tacoJob = {
       jobId: 530001,
       brandName: '塔克贝尔',
@@ -495,7 +514,7 @@ describe('OutputGuardrailService', () => {
   ])(
     '完成态守卫核对工单归属 $ownedByCandidate 后使用同岗指针 $pointerId',
     async ({ pointerId, ownedByCandidate, blocked }) => {
-      useActualRules();
+      useActualRules('booking_done_claim_no_work_order');
       const guard = new OutputGuardrailService(
         systemConfig as never,
         ruleGuard as never,
@@ -528,7 +547,7 @@ describe('OutputGuardrailService', () => {
     },
   );
 
-  it('带 sessionId 时读会话记忆岗位摘要并压成 sessionJobFactTexts 传给规则层', async () => {
+  it('带 sessionId 时读会话记忆岗位摘要按岗位传给规则层', async () => {
     const sessionFacts = {
       getSessionState: jest.fn().mockResolvedValue({
         presentedJobs: [
@@ -564,12 +583,19 @@ describe('OutputGuardrailService', () => {
     expect(sessionFacts.getSessionState).toHaveBeenCalledWith('corp-1', 'user-1', 'session-1');
     expect(ruleGuard.check).toHaveBeenCalledWith(
       expect.objectContaining({
-        sessionJobFactTexts: ['5000-7000 元/月 | 05:00-14:00（早班） | 4.9km'],
+        sessionJobs: [
+          expect.objectContaining({
+            jobId: 529402,
+            salaryDesc: '5000-7000 元/月',
+            shiftSummary: '05:00-14:00（早班）',
+            distanceKm: 4.9,
+          }),
+        ],
       }),
     );
   });
 
-  it('缺 sessionId 或会话记忆读失败时 sessionJobFactTexts 为空数组（退回只按历史回复对账）', async () => {
+  it('缺 sessionId 或会话记忆读失败时 sessionJobs 为空数组（退回只按历史回复对账）', async () => {
     const sessionFacts = { getSessionState: jest.fn().mockRejectedValue(new Error('redis down')) };
     const withSession = new OutputGuardrailService(
       systemConfig as never,
@@ -592,11 +618,11 @@ describe('OutputGuardrailService', () => {
     expect(sessionFacts.getSessionState).toHaveBeenCalledTimes(1);
     expect(ruleGuard.check).toHaveBeenNthCalledWith(
       1,
-      expect.objectContaining({ sessionJobFactTexts: [] }),
+      expect.objectContaining({ sessionJobs: [] }),
     );
     expect(ruleGuard.check).toHaveBeenNthCalledWith(
       2,
-      expect.objectContaining({ sessionJobFactTexts: [] }),
+      expect.objectContaining({ sessionJobs: [] }),
     );
   });
 
@@ -754,7 +780,7 @@ describe('OutputGuardrailService', () => {
   });
 
   it('真实 replan 与严格 repair 混合时选择重生成，保留高风险和禁止 fail-open 的违规', async () => {
-    useActualRules();
+    useActualRules('internal_output_leak', 'job_query_claim_without_query');
     const decision = await service.check({
       reply: '调用 duliday_job_list。我帮你查了下，时薪25元',
       toolCalls: [],
@@ -774,7 +800,7 @@ describe('OutputGuardrailService', () => {
   });
 
   it('真实普通 repair 与 replan 混合时重生成，单独 repair 仍走 rewrite', async () => {
-    useActualRules();
+    useActualRules('human_service_phrase_leak', 'job_query_claim_without_query');
     const mixed = await service.check({
       reply: '我帮你查了下，我帮你转人工',
       toolCalls: [],
@@ -784,12 +810,13 @@ describe('OutputGuardrailService', () => {
       expect.arrayContaining(['human_service_phrase_leak', 'job_query_claim_without_query']),
     );
 
+    predicted = ['human_service_phrase_leak'];
     const repair = await service.check({ reply: '我帮你转人工', toolCalls: [] });
     expect(repair).toMatchObject({ decision: 'repair', repairMode: 'rewrite', riskLevel: 'low' });
   });
 
   it('实际 observe 命中单独放行；与 repair 混合时仅保留 ID，不进入修改要求', async () => {
-    useActualRules();
+    useActualRules('booking_done_claim_without_submission');
     const observed = await service.check({ reply: '已经帮你报好了', toolCalls: [] });
     expect(observed).toMatchObject({
       decision: 'pass',
@@ -799,6 +826,7 @@ describe('OutputGuardrailService', () => {
     });
     expect(observed.feedbackToGenerator).toBeUndefined();
 
+    predicted = ['booking_done_claim_without_submission', 'human_service_phrase_leak'];
     const mixed = await service.check({ reply: '已经帮你报好了，我帮你转人工', toolCalls: [] });
     expect(mixed.ruleIds).toEqual(
       expect.arrayContaining([
@@ -814,8 +842,7 @@ describe('OutputGuardrailService', () => {
   });
 
   it('实际 P0 观察降档不抬高另一个 repair 的风险，也不污染反馈', async () => {
-    useActualRules();
-    semantic.assess.mockResolvedValueOnce({ status: 'ok', scores: { quota_promise: 0.9 } });
+    useActualRules('quota_promise', 'human_service_phrase_leak');
     systemConfig.getAgentReplyConfig.mockResolvedValue({
       hardRuleOverrides: { quota_promise: 'observe' },
     });
@@ -836,7 +863,7 @@ describe('OutputGuardrailService', () => {
   });
 
   it('实际 P0 repair 的高风险不依赖禁止 fail-open 字段的默认值', async () => {
-    useActualRules();
+    useActualRules('identity_misregistration_coaching');
     const decision = await service.check({
       reply: '身份帮你登记成社会人士了',
       toolCalls: [],

@@ -6,14 +6,19 @@ import {
   type TypesafeErrorKind,
 } from '@infra/typesafe/typesafe.types';
 import { asRecord } from '@infra/utils/object.util';
-import { redactCandidatePhones } from '@resolution/candidate/phone';
+import {
+  prepareSemanticOutputRequests,
+  type SemanticOutputRequest,
+} from './semantic-output-evidence';
+import type { RuleCheckInput } from './rules/hard-rules.service';
+import { getOutputRule } from './output-rule-catalog';
 import type { AgentToolCall } from '@shared-types/agent-telemetry.types';
 import { OUTPUT_SEMANTIC_QUESTIONS, OUTPUT_SEMANTIC_SETTINGS } from './rules/semantic-output.rule';
 
 export const OUTPUT_SEMANTIC_UNAVAILABLE = 'output_semantic_unavailable';
 type OutputSemanticAssessment =
   | { status: 'ok'; scores: Record<string, number> }
-  | { status: 'unavailable'; errorKind: TypesafeErrorKind };
+  | { status: 'unavailable'; scores: Record<string, number>; errorKind: TypesafeErrorKind };
 
 /** 只剔除与成功预检返回的表单字段逐行一致的内容，额外提问仍送审。 */
 function removeVerifiedFormFields(reply: string, toolCalls: readonly AgentToolCall[]): string {
@@ -46,36 +51,46 @@ export class SemanticOutputGuardService {
   private readonly logger = new Logger(SemanticOutputGuardService.name);
   constructor(private readonly client: TypesafeClientService) {}
 
-  async assess(
-    reply: string,
-    toolCalls: readonly AgentToolCall[],
-    contactName?: string,
-  ): Promise<OutputSemanticAssessment> {
-    let text = redactCandidatePhones(removeVerifiedFormFields(reply, toolCalls), '[手机号]');
-    const name = contactName?.trim();
-    if (name) text = text.split(name).join('[候选人]');
-    if (!text) return { status: 'ok', scores: {} };
-    try {
-      const result = await this.client.systemOne(
-        {
-          model: OUTPUT_SEMANTIC_SETTINGS.model,
-          state: { replyText: text },
-          questions: OUTPUT_SEMANTIC_QUESTIONS,
-        },
-        OUTPUT_SEMANTIC_SETTINGS.timeoutMs,
-      );
-      if (result.model !== OUTPUT_SEMANTIC_SETTINGS.model) {
-        throw new TypesafeRequestError(
-          TYPESAFE_ERROR_KIND.INVALID_RESPONSE,
-          '出站 Jev 返回的模型版本与请求不符',
-        );
+  async assess(input: RuleCheckInput): Promise<OutputSemanticAssessment> {
+    const reply = removeVerifiedFormFields(input.replyText, input.toolCalls ?? []);
+    if (!reply) return { status: 'ok', scores: {} };
+    const requests = prepareSemanticOutputRequests(input, reply);
+    const results = await Promise.allSettled(requests.map((request) => this.score(request)));
+    const scores: Record<string, number> = {};
+    let unavailable: TypesafeErrorKind | undefined;
+    results.forEach((result, i) => {
+      if (result.status === 'fulfilled') {
+        Object.assign(scores, result.value);
+        return;
       }
-      return { status: 'ok', scores: result.nouls };
-    } catch (error) {
-      const errorKind =
-        error instanceof TypesafeRequestError ? error.kind : TYPESAFE_ERROR_KIND.NETWORK;
-      this.logger.warn(`出站 Jev 判定不可用 kind=${errorKind}`);
-      return { status: 'unavailable', errorKind };
-    }
+      const error = result.reason;
+      const kind = error instanceof TypesafeRequestError ? error.kind : TYPESAFE_ERROR_KIND.NETWORK;
+      const ids = requests[i].ids;
+      this.logger.warn(`出站 Jev 判定不可用 kind=${kind} rules=${ids.join(',')}`);
+      if (
+        ids.some((id) => !input.hardRuleOverrides?.[id] && getOutputRule(id).action !== 'observe')
+      )
+        unavailable ??= kind;
+    });
+    return unavailable
+      ? { status: 'unavailable', scores, errorKind: unavailable }
+      : { status: 'ok', scores };
+  }
+
+  private async score({ ids, state }: SemanticOutputRequest): Promise<Record<string, number>> {
+    const result = await this.client.systemOne(
+      {
+        model: OUTPUT_SEMANTIC_SETTINGS.model,
+        state,
+        questions: Object.fromEntries(ids.map((id) => [id, OUTPUT_SEMANTIC_QUESTIONS[id]])),
+      },
+      OUTPUT_SEMANTIC_SETTINGS.timeoutMs,
+    );
+    if (result.model !== OUTPUT_SEMANTIC_SETTINGS.model)
+      throw new TypesafeRequestError(
+        TYPESAFE_ERROR_KIND.INVALID_RESPONSE,
+        '出站 Jev 返回的模型版本与请求不符',
+      );
+    return Object.fromEntries(ids.map((id) => [id, result.nouls[id]]));
   }
 }

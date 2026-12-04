@@ -26,7 +26,7 @@
 - 验证：`tests/agent/generator/context/sections/identity.section.spec.ts`
 - 落点：`src/tools/request-handoff.tool.ts#buildRequestHandoffTool`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#human_service_phrase_leak`
-- 落点：`src/agent/guardrail/output/rules/internal-info-leaks.rule.ts#detectHumanServicePhraseLeak`
+- 落点：`src/agent/guardrail/output/rules/semantic-output.rule.ts#detectSemanticOutputFindings`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/request-handoff.tool.spec.ts`
 - 验证：`tests/agent/guardrail/output/rules/hard-rules.restored-sentinels.spec.ts`
@@ -91,6 +91,8 @@
 - DB 中现有红线与阶段策略是运行时输入；本次不读取或改写生产配置，文档不保证生产文本与仓库完全一致。冲突须记录具体配置版本再裁定。
 
 ## 变更记录
+
+- 2026-12-04，面向候选人的转人工措辞的出站语义判定使用 Jev。各项的样本、判定依据及处置见[逐项登记](../architecture/semantic-decision-taxonomy.md#出站守卫逐场景替换结论)。
 
 - 2026-12-04：HO-04 删除五类入站旧关键词和正则。Agent loop 可通过 `raise_risk_alert` 处理辱骂、投诉，通过 `request_handoff` 处理结果追问、主动要真人、残障披露。见 [逐场景登记](../architecture/semantic-decision-taxonomy.md#入站风险如何判定)。
 - 2026-12-03：HO-04 首次采用 TypeSafe Jev 判定，模型、阈值与超时随代码发布。当日保留的关键词回退于次日退役。见 `docs/technical/jev-input-guard-eval-2026-12-03.md`。

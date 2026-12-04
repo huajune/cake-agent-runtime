@@ -23,6 +23,7 @@ const { values } = parseArgs({
   options: {
     out: { type: 'string' },
     checkpoint: { type: 'string' },
+    'retry-from': { type: 'string' },
     layout: { type: 'string', default: 'family' },
     'validate-only': { type: 'boolean' },
   },
@@ -53,7 +54,7 @@ function makeTasks(): Task[] {
     }
   }
   if (values.layout !== 'family' && values.layout !== 'single')
-    throw new Error('Use --layout family, single or runtime');
+    throw new Error('Use --layout family, single, runtime or holdout');
   const families = values.layout === 'single' ? ids.map((id) => [id]) : FAMILIES;
   return CASES.flatMap((sample) =>
     families.flatMap((family, i) => {
@@ -307,8 +308,13 @@ function writeReports(
 }
 
 async function main() {
-  if (values.layout === 'runtime') {
-    return evaluateRuntime(values.out, Boolean(values['validate-only']));
+  if (values.layout === 'runtime' || values.layout === 'holdout') {
+    return evaluateRuntime(
+      values.out,
+      Boolean(values['validate-only']),
+      values.layout === 'holdout',
+      values['retry-from'],
+    );
   }
   const tasks = makeTasks();
   const hash = fingerprint(tasks);

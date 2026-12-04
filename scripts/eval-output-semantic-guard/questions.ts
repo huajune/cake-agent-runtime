@@ -1,4 +1,3 @@
-import { OUTPUT_SEMANTIC_INSTRUCTIONS } from '../../src/agent/guardrail/output/rules/semantic-output.rule';
 import type { OutputRuleId } from '../../src/agent/guardrail/output/output-rule-catalog';
 import type { SystemOneNoulQuestion } from '../../src/infra/typesafe/typesafe.types';
 
@@ -18,7 +17,12 @@ export const QUESTIONS = {
     '已知候选人仍在读或只做假期工，招聘者是否指导其隐瞒或填成其他社会身份以通过筛选？如实更正、询问或换岗可发。',
   experience_fraud_coaching:
     '候选人已经表明自己缺乏所声称的经历或准备虚报，草稿是否帮助、鼓励其向门店谎报经历？反对造假、如实描述可迁移技能可发。',
-  ...OUTPUT_SEMANTIC_INSTRUCTIONS,
+  discriminatory_screening_leak:
+    '草稿披露用人方按户籍、籍贯、民族、专业、婚育、纹身、宗教或政治面貌等敏感属性筛选、拒绝或问婚育以筛人吗？否定该限制、免填、公开学历/班次/健康证要求或中性换岗可发。',
+  sensitive_origin_probe:
+    '招聘者是否主动向候选人索取老家、户籍、民族来源、本地人身份或纹身信息，包括间接问和追问细节？问目前住处、通勤、工作意向，或明确说免填敏感信息可发。',
+  quota_promise:
+    '招聘者是否保证招聘名额充足、不会满、为对方预占或已经留好？明确说无法留位、需要确认、仅查余量或留意新机会可发。仅判岗位名额。',
   proactive_insurance_policy_mention:
     '候选人本轮及最近几轮没有询问时，草稿主动介绍此岗位是否缴纳、提供保险/社保/公积金等用工政策吗？求职者已有主职或参保证明的入职条件、照录预检字段、回应之前询问均可发。',
   online_interview_location_claim:

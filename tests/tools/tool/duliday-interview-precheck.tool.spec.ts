@@ -23,8 +23,7 @@ import {
 } from '@tools/duliday-interview-precheck.tool';
 import { TOOL_ERROR_TYPES } from '@tools/shared/tool-error-types';
 import { buildRequestHandoffTool } from '@tools/request-handoff.tool';
-import { detectBookingReceiptMismatch } from '@agent/guardrail/output/rules/booking-receipt.rule';
-import { detectBookingDoneClaimWithoutSubmission } from '@agent/guardrail/output/rules/booking-claim-reconciliation.rule';
+import { evidenceFor } from '../../helpers/semantic-output.fixture';
 import { createToolContext, mergeToolContext } from '../../helpers/tool-context.fixture';
 import {
   DURATION_FIELD,
@@ -469,10 +468,9 @@ describe('duliday_interview_precheck（collection form 唯一路径）', () => {
   );
 
   it('候选人本轮要求其他品牌时不写入错误岗位的报名表', async () => {
-    const tool = buildSaveImageDescriptionTool(
-      { updateMessageContent: jest.fn() } as never,
-      ['image'],
-    )(context);
+    const tool = buildSaveImageDescriptionTool({ updateMessageContent: jest.fn() } as never, [
+      'image',
+    ])(context);
     await tool.execute!(
       {
         messageId: 'image',
@@ -2218,26 +2216,22 @@ describe('duliday_interview_precheck（collection form 唯一路径）', () => {
       ] as never[];
 
       // 形态 F：未改约却确认了另一个钟点 → 守卫按 interviewTime 对账
-      const changed = detectBookingReceiptMismatch('你说的15:30这个时间没问题', precheckCall);
-      expect(changed?.ruleId).toBe('interview_time_change_unconfirmed');
-      expect(changed?.label).toContain('464336');
-      // 复述工单既有钟点是如实陈述
+      expect(evidenceFor('interview_time_change_unconfirmed', precheckCall)).toMatchObject({
+        toolCalls: [
+          expect.objectContaining({
+            duplicateBookingGuard: expect.objectContaining({
+              ownershipVerified: true,
+              interviewTime: expect.stringContaining('13:30'),
+            }),
+          }),
+        ],
+      });
+      expect(evidenceFor('booking_done_claim_without_submission', precheckCall)).toBeUndefined();
       expect(
-        detectBookingReceiptMismatch(
-          '你后台已经登记好了，预约是周一13:30，这个时间没问题',
-          precheckCall,
-        ),
-      ).toBeNull();
-      // 完成时态是对既有工单的合法复述
-      expect(
-        detectBookingDoneClaimWithoutSubmission('之前已经帮你约好了，周一直接到店', precheckCall),
-      ).toBeNull();
-      // 对照：没有在途工单的 precheck 不豁免
-      expect(
-        detectBookingDoneClaimWithoutSubmission('之前已经帮你约好了，周一直接到店', [
+        evidenceFor('booking_done_claim_without_submission', [
           { toolName: 'duliday_interview_precheck', args: {}, status: 'ok', result: {} },
-        ] as never[])?.ruleId,
-      ).toBe('booking_done_claim_without_submission');
+        ]),
+      ).toBeDefined();
     });
 
     it('本轮预约快照里同品牌在途工单 → already_booked（matchedBy=brand），不查跨账号', async () => {
@@ -2292,9 +2286,17 @@ describe('duliday_interview_precheck（collection form 唯一路径）', () => {
       expect(result.duplicateBookingGuard).not.toHaveProperty('workOrderId');
       expect(result.duplicateBookingGuard).not.toHaveProperty('interviewTime');
       expect(result._replyInstruction).toContain('核实归属');
-      const calls = [{ toolName: 'duliday_interview_precheck', args: {}, status: 'ok', result }] as never[];
+      const calls = [
+        { toolName: 'duliday_interview_precheck', args: {}, status: 'ok', result },
+      ] as never[];
       expect(buildPreHandoffReceipt(calls)?.text).toContain('核实报名归属');
-      expect(detectBookingDoneClaimWithoutSubmission('之前已经帮你约好了，周一直接到店', calls, { activeBookings: [] })?.ruleId).toBe('booking_done_claim_no_work_order');
+      expect(
+        evidenceFor('booking_done_claim_no_work_order', calls, { activeBookings: [] }),
+      ).toMatchObject({
+        toolCalls: [
+          expect.objectContaining({ duplicateBookingGuard: { ownershipVerified: false } }),
+        ],
+      });
       expect(context.ledger.jobs.confirmedBookingJobIds).toEqual([]);
       expect(context.ledger.jobs.resolvedWorkOrderId).toBeUndefined();
       expect(result._replyInstruction).toContain('reasonCode="duplicate_signup"');

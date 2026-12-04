@@ -1,27 +1,4 @@
-// business-rules: HO-02
-import { createOutputRuleFinding } from '../output-rule-catalog';
-import type { RuleContradiction } from '../output-rule.types';
-
-/**
- * Agent 回复输出泄漏检测。
- *
- * 业务背景：badcase `vllg7hlu` 中，模型直接给候选人发送了 `阶段已切换到 job_consultation，
- * 等待候选人回复年龄信息。`，把内部阶段状态术语暴露给用户。Prompt 已写过
- * "严禁暴露阶段切换"，但模型偶尔违反，必须在出站 guardrail 做确定性兜底。
- *
- * 职责：
- * - 管阶段名、工具名、内部策略字段、JSON/代码块等“实现细节被发给候选人”的问题；
- * - 这些内容不依赖业务工具是否成功，只要出现在最终 reply 就应拦截；
- * - 命中后要求 repair 且禁止 fail-open，因为用户看到内部状态会破坏产品可信度，也可能泄露策略。
- *
- * 不负责：
- * - 不管候选人是否问到了业务事实；
- * - 不管岗位/预约/位置的事实正确性，那些由其它领域规则对账。
- *
- * 维护边界：
- * - 新增阶段字段、工具名、内部 prompt 字段时，应同步补 STAGE_TERMS 或 TOOL_NAMES；
- * - 如果某个工具名未来变成候选人可见品牌词，需要先在产品口径里明确，再从这里移除。
- */
+/** 供 Runner 识别可机械清理的代码、信封与工具残文。出站泄漏判定由 Jev 完成。 */
 
 const STAGE_TERMS = [
   '阶段已切换',
@@ -144,7 +121,7 @@ function escapeRegex(input: string): string {
 
 /**
  * 返回命中的 pattern，方便告警里展示具体泄漏形态。
- * 底层词形匹配也供 sanitizer 复用；出站命中由 detectInternalOutputLeak 绑定目录策略。
+ * 底层形态匹配供清洗和机械修复使用。候选人正文的泄漏判定由 Jev 绑定目录策略。
  */
 export function detectOutputLeak(content: string): RegExp | null {
   if (!content) return null;
@@ -520,96 +497,4 @@ export function hasTechnicalDocumentationShape(content: string): boolean {
   const text = content?.trim() ?? '';
   if (!text) return false;
   return TECHNICAL_DOC_PATTERNS.filter((pattern) => pattern.test(text)).length >= 2;
-}
-
-/**
- * 元叙述旁白：整条回复是描述 Agent 自身行为的括号旁白，说明模型有"本轮不该说话"
- * 的意图但没走 skip_reply 工具，把内心独白当成了正文。
- *
- * 典型形态：「（本轮为真人招募经理与候选人直接沟通，AI 保持静默）」被当正文投递。
- * 与内部状态泄漏同族（内部视角文本外发），但形态是自然语言旁白，词库式 PATTERNS 盖不到。
- *
- * 口径刻意收窄（兜底边界原则）：
- * - 整条回复必须被全角/半角括号完整包裹——正常候选人话术不存在这种形态；
- * - 且含自我指涉元词（真人/AI/静默/不插入回复 等）。
- * 两个条件叠加，正文里合法使用括号（如"到店说（独立客介绍来的）"）不会命中。
- *
- * 草稿处理意见为 repair；若仅命中本规则，Runner 直接静默，不调用改写 Agent。
- * 本该沉默的轮次，重写产物仍是不该发的插话。
- */
-const META_NARRATION_WRAPPED_PATTERN = /^[（(][^（()）]*[）)]$/;
-const META_NARRATION_TERM_PATTERN =
-  /真人|AI|人机|静默|沉默|不插入|不回复|无需回复|等待候选人|人工操作/;
-
-export function detectMetaNarrationReply(content: string): RuleContradiction | null {
-  const text = content?.trim() ?? '';
-  if (!text) return null;
-  if (!META_NARRATION_WRAPPED_PATTERN.test(text)) return null;
-  if (!META_NARRATION_TERM_PATTERN.test(text)) return null;
-  return createOutputRuleFinding(
-    'meta_narration_reply',
-    '整条回复是描述 Agent 自身行为的括号旁白，属内心独白外发，必须拦截并整轮静默',
-  );
-}
-
-/**
- * 无括号第三人称自指旁白（observe 哨兵，2026-10-19 BadCase 复核 [12]）：拆封/修复产物形如
- * 「候选人回复"好"是纯确认词，上轮已完成预约成功回执，本轮无新诉求，应沉默收尾」——以第三人称
- * 谈论候选人、复述场景枚举或宣布应沉默，整条没有一个第二人称。二审只认括号包裹形态，这类
- * 产物此前直接放行。
- *
- * 口径：封闭自指词形 + 整条无「你/您」；不做括号要求。先落档量化精确率，累计判例再议升档。
- */
-const UNWRAPPED_META_NARRATION_PATTERN =
-  /候选人(?:回复|回应|回答|表示|提出|本轮|的消息|已经?确认|是纯确认)|本轮(?:无|没有)新(?:诉求|问题|线索|信息)|应(?:保持|该)?(?:沉默|静默)|(?:沉默|静默)收尾|符合[^。！？\n]{0,12}场景|confirmation_closure|human_takeover|无需(?:再)?回复|不需要(?:再)?回复/u;
-const SECOND_PERSON_PATTERN = /你|您/u;
-
-export function detectUnwrappedMetaNarration(content: string): RuleContradiction | null {
-  const text = content?.trim() ?? '';
-  if (!text) return null;
-  if (META_NARRATION_WRAPPED_PATTERN.test(text)) return null; // 括号形态归 meta_narration_reply
-  if (SECOND_PERSON_PATTERN.test(text)) return null;
-  if (!UNWRAPPED_META_NARRATION_PATTERN.test(text)) return null;
-  return createOutputRuleFinding(
-    'meta_narration_unwrapped',
-    '整条回复以第三人称谈论候选人/复述沉默场景且没有任何第二人称，疑似内心独白或拆封产物外发（observe 哨兵）',
-  );
-}
-
-/**
- * 人设露馅：Agent 人设是真人招募经理，说"转人工/人工客服"等词等于自曝机器人身份。
- *
- * 正确口径是"我帮你问下同事/让负责的同事联系你"。该规则与内部状态泄漏同族，
- * 只匹配封闭词组；"真人/人工"单词不入表，避免误伤正常业务表述。
- *
- * 保留裁定：prompt 红线拦不住说漏嘴（"真人经理已经说了…"直发候选人仍有真阳性），
- * 而本规则是零误报的封闭词形——勿随规则简化再次下线。
- */
-const HUMAN_SERVICE_PHRASE_PATTERN =
-  /转人工|人工客服|人工坐席|转接人工|人工渠道|人工登记|人工确认|人工介入|人工处理|人工跟进|真人招募经理|真人经理|真人客服|专人联系|专人跟进|专人对接/;
-// 刻意不入表："人工审核"（描述门店/品牌侧简历审核外部流程，属合法业务表述，
-// precheck wait_notice 话术用"先进入审核"避免主动引导该词形）。
-/**
- * 本规则只负责修正人设露馅措辞，不推断承诺是否有外部动作支撑。
- */
-export function detectHumanServicePhraseLeak(content: string): RuleContradiction | null {
-  if (!content) return null;
-  if (!HUMAN_SERVICE_PHRASE_PATTERN.test(content)) return null;
-  return createOutputRuleFinding(
-    'human_service_phrase_leak',
-    '回复出现"转人工/人工客服/真人经理/专人联系"等表述，把自己与"人工/真人"割裂、与账号本人人设冲突，应改为本人或同事协作的表述',
-  );
-}
-
-/**
- * 内部实现泄漏（阶段名、工具名、JSON/代码块）属于出站内容安全问题，不应留到投递层静默吞掉。
- * 命中后要求 repair 且禁止 fail-open，由 Runner 尝试修复并决定最终处置。
- */
-export function detectInternalOutputLeak(text: string): RuleContradiction | null {
-  const leakedPattern = detectOutputLeak(text);
-  if (!leakedPattern) return null;
-  return createOutputRuleFinding(
-    'internal_output_leak',
-    `回复疑似泄漏 Agent 内部状态/工具实现（pattern=${leakedPattern.source}），必须拦截不发送`,
-  );
 }

@@ -13,14 +13,15 @@
 - 落点：`src/agent/generator/context/sections/procedural/rules/gp.md#GP-01`
 - 落点：`src/tools/duliday-job-list.tool.ts#buildJobListTool`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#job_query_claim_without_query`
-- 落点：`src/agent/guardrail/output/rules/job-fact-reconciliation.rule.ts#detectJobQueryClaimWithoutQuery`
+- 落点：`src/agent/guardrail/output/rules/semantic-output.rule.ts#detectSemanticOutputFindings`
+- 落点：`src/agent/guardrail/output/semantic-output-evidence.ts#prepareSemanticOutputRequests`
 - 落点：`src/memory/short-term/message-window.service.ts#getMessages`
 - 验证：`tests/agent/generator/preparation/turn-context-resolver.spec.ts`
 - 验证：`tests/agent/generator/preparation/preparation.service.spec.ts`
 - 验证：`tests/agent/reply-repair/reply-repair-context.provider.spec.ts`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/job-list/candidate-card.util.spec.ts`
-- 验证：`tests/agent/guardrail/output/rules/job-fact-reconciliation.rule.spec.ts`
+- 验证：`tests/agent/guardrail/output/semantic-output-guard.service.spec.ts`
 
 跨城断言、未查到的文员/配送工种以及有城市证据的正例，收录在 [只读回归用例](../../tests/fixtures/conversation-provenance/batch.json)。按执行时的工具结果评审。
 
@@ -58,13 +59,13 @@ R8 的配置变更见[定向迁移](../../supabase/migrations/20261110080000_rem
 - 验证：`tests/tools/tool/send-store-location.tool.spec.ts`
 - 落点：`src/tools/duliday-job-list.tool.ts#buildJobListTool`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#brand_alias_fuzzy_match_ignored`
-- 落点：`src/agent/guardrail/output/rules/brand-name-errors.rule.ts#detectBrandAliasFuzzyMatchIgnored`
+- 落点：`src/agent/guardrail/output/rules/semantic-output.rule.ts#detectSemanticOutputFindings`
+- 落点：`src/agent/guardrail/output/semantic-output-evidence.ts#prepareSemanticOutputRequests`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#requested_brand_mismatch`
-- 落点：`src/agent/guardrail/output/rules/brand-name-errors.rule.ts#detectRequestedBrandMismatch`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/job-list/candidate-card.util.spec.ts`
 - 验证：`tests/agent/guardrail/output/rules/hard-rules.service.spec.ts`
-- 验证：`tests/agent/guardrail/output/rules/brand-name-errors.rule.spec.ts`
+- 验证：`tests/agent/guardrail/output/semantic-output-guard.service.spec.ts`
 - 落点：`src/agent/guardrail/tool/tool-guardrail.catalog.ts#TOOL_GATE.JOB_LIST_BRAND_PROVENANCE`
 - 验证：`tests/agent/guardrail/catalog.spec.ts`
 
@@ -77,10 +78,11 @@ R8 的配置变更见[定向迁移](../../supabase/migrations/20261110080000_rem
 - 落点：`src/agent/generator/context/sections/procedural/rules/gp.md#GP-04`
 - 落点：`src/tools/duliday-job-list.tool.ts#buildJobListTool`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#job_fact_without_provenance`
-- 落点：`src/agent/guardrail/output/rules/job-fact-reconciliation.rule.ts#detectJobFactWithoutProvenance`
+- 落点：`src/agent/guardrail/output/rules/semantic-output.rule.ts#detectSemanticOutputFindings`
+- 落点：`src/agent/guardrail/output/semantic-output-evidence.ts#prepareSemanticOutputRequests`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/job-list/candidate-card.util.spec.ts`
-- 验证：`tests/agent/guardrail/output/rules/job-fact-reconciliation.rule.spec.ts`
+- 验证：`tests/agent/guardrail/output/semantic-output-guard.service.spec.ts`
 
 ## GP-05 健康证筛选不保证有岗
 
@@ -187,6 +189,8 @@ R8 的配置变更见[定向迁移](../../supabase/migrations/20261110080000_rem
 - 2026-10-23 测试环境冒烟的“美团外卖未合作”预期缺少合作状态依据；实际 instructions/toolDefinitions 和工具结果均不能证明该前提。执行 `f1f6da14-e949-4e7d-8127-0f699d06e070` 标记 skipped / 测试资产不可评估，不算业务通过或失败，不由此新增“不合作”规则。
 
 ## 变更记录
+
+- 2026-12-04，查岗凭据、岗位数字出处与品牌匹配的出站语义判定使用 Jev。各项的样本、判定依据及处置见[逐项登记](../architecture/semantic-decision-taxonomy.md#出站守卫逐场景替换结论)。
 
 - 2026-12-01：d2s5uscp、3tpvxd4t 对应 GP-08 的无岗收口。按查询范围说明暂无合适空缺，点名门店仅答该店。
 - 2026-12-01 WP4 将 GP-10 自动邀群与本次预约门店城市绑定。

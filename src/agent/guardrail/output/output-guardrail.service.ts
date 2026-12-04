@@ -35,7 +35,6 @@ import {
 } from '@shared-types/guardrail.contract';
 import { HardRulesService, type HardRuleOverrideHit } from './rules/hard-rules.service';
 import { OUTPUT_SEMANTIC_UNAVAILABLE } from './semantic-output-guard.service';
-import { formatJobFactProvenanceTexts } from './rules/job-fact-reconciliation.rule';
 import {
   buildStudentAcceptanceEvidence,
   type StudentAcceptanceEvidence,
@@ -288,7 +287,6 @@ export class OutputGuardrailService {
         this.readAdditionalCandidateBooking(input),
       ]);
     const sessionJobs = sessionJobEvidence.jobs;
-    const sessionJobFactTexts = formatJobFactProvenanceTexts(sessionJobs, reply);
     const pruned = OutboundReplySanitizer.pruneRepeatedSegments(
       reply,
       recent.assistantTexts,
@@ -311,7 +309,6 @@ export class OutputGuardrailService {
       historyAvailable: recent.historyAvailable,
       priorAssistantTexts: recent.agentAssistantTexts,
       humanRecruiterTexts: recent.humanRecruiterTexts,
-      sessionJobFactTexts,
       previousJobQuery: sessionJobEvidence.previousJobQuery,
       lookupBrandName: input.turnLedger?.lookupBrandName,
       sessionJobs,

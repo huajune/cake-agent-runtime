@@ -119,7 +119,7 @@ supabase/migrations/    # 120+ 迁移；baseline 是 20260310000000
 ```
 
 出站守卫根目录 `output/` 保留门面、公共类型与 `output-rule-catalog.ts`；`output/rules/` 负责
-具体规则与调度。格式与工具回执由本地核对，敏感筛选、主动打听隐私、保留名额由 Jev 同次判定。`output/sanitizer/`
+具体规则与调度。22 项由 Jev 结合草稿和对应证据判定。无括号旁白、门店状态猜测、可约场次、学生准入和主动谈保险使用本地规则。`output/sanitizer/`
 做确定性清洗。Output 单次审查只返回 pass / observe / repair / replan；
 旧 revise 与 block 都映射为 repair，原严格拒发规则保留 `allowFailOpen: false`，不再用 recoverability 表达运行时权限。Runner 根据守卫派生的 repairMode 最多
 修复一次：rewrite 走机械清理或无工具 `ReplyRepairAgent`；replan 用同参数重进 Generator，首版

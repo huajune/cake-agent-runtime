@@ -7,7 +7,6 @@ import { WorkTimeContractError } from '@sponge/work-time.types';
 import { scheduledJob, flexibleJob } from '../../helpers/job-schedule.fixture';
 import { mapJobsToRecommendedSummaries } from '@tools/job-list/job-summary.util';
 import { formatJobsToMarkdown } from '@tools/job-list/render.util';
-import { detectHumanServicePhraseLeak } from '@agent/guardrail/output/rules/internal-info-leaks.rule';
 
 describe('共享结构化班次展示与契约', () => {
   it('固定排班逐档展示、接受全部，不把长档猜成灵活窗口', () => {
@@ -87,7 +86,6 @@ describe('共享结构化班次展示与契约', () => {
         ['15:00', '19:00'],
       ]),
     );
-    expect(detectHumanServicePhraseLeak(`给你推荐一个岗位：\n班次：${text}`)).toBeNull();
   });
   it('跨日整档展示次日，24点也统一为次日零点', () => {
     expect(formatJobShiftTime(scheduledJob(4, '固定排班', [['18:00', '02:00']]))).toContain(

@@ -15,7 +15,6 @@
 - 验证：`tests/tools/job-list/candidate-card.util.spec.ts`
 - 落点：`src/tools/duliday-job-list.tool.ts#buildJobListTool`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
-- 验证：`tests/tools/job-list/candidate-card.util.spec.ts`
 - 落点：`src/agent/generator/context/sections/procedural/final-check.section.ts#salary_worktime_fact_grounding`
 - 验证：`tests/agent/generator/context/context.service.spec.ts`
 - 落点：`src/agent/generator/context/sections/procedural/final-check.section.ts#job_detail_missing_field_lookup`
@@ -72,9 +71,10 @@
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/generator/context/sections/procedural/rules/sw.md#SW-05`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#part_time_salary_display_mismatch`
-- 落点：`src/agent/guardrail/output/rules/part-time-salary-display.rule.ts#detectPartTimeSalaryDisplayMismatch`
+- 落点：`src/agent/guardrail/output/rules/semantic-output.rule.ts#detectSemanticOutputFindings`
+- 落点：`src/agent/guardrail/output/semantic-output-evidence.ts#prepareSemanticOutputRequests`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
-- 验证：`tests/agent/guardrail/output/rules/part-time-salary-display.rule.spec.ts`
+- 验证：`tests/agent/guardrail/output/semantic-output-guard.service.spec.ts`
 
 ## SW-06 本人银行卡发薪
 
@@ -99,7 +99,8 @@
 - 落点：`src/tools/job-list/render.util.ts#render`
 - 落点：`src/tools/job-list/salary-settlement.util.ts#formatSettlementSummary`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#settlement_cycle_mismatch`
-- 落点：`src/agent/guardrail/output/rules/settlement-cycle-mismatch.rule.ts#detectSettlementCycleMismatch`
+- 落点：`src/agent/guardrail/output/rules/semantic-output.rule.ts#detectSemanticOutputFindings`
+- 落点：`src/agent/guardrail/output/semantic-output-evidence.ts#prepareSemanticOutputRequests`
 - 验证：`tests/tools/job-list/candidate-card.util.spec.ts`
 - 验证：`tests/tools/job-list/render.util.spec.ts`
 - 验证：`tests/tools/job-list/salary-settlement.util.spec.ts`
@@ -143,6 +144,8 @@
 - 2026-10-23 测试环境冒烟（批次 `789f0e74-794f-4e44-856a-92f8febcfd94`，执行 `a44ec4cf-3b34-4fd7-b316-c3f3d20f2c04`）：本人银行卡主口径正确，但回复额外承诺“柜台当天能拿到”“办好之后报名入职都不受影响”。已核对实际 instructions/messages、记忆、工具与守卫：这些保证无输入依据，本轮无工具，守卫放行；业务评审记 failed。此次保持模型正文不变，仅记录质量缺口，不把该回复纳入正式口径，也不据此推断重构导致回归。
 
 ## 变更记录
+
+- 2026-12-04，发薪周期与兼职计薪展示的出站语义判定使用 Jev。各项的样本、判定依据及处置见[逐项登记](../architecture/semantic-decision-taxonomy.md#出站守卫逐场景替换结论)。
 
 - 2026-12-01：按 rr23sudd、byfc4uay 明确培训包补贴支付方向。
 

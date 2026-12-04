@@ -1,1 +1,1 @@
-export { detectOutputLeak } from '@agent/guardrail/output/rules/internal-info-leaks.rule';
+export { detectOutputLeak } from '@agent/guardrail/output/sanitizer/internal-output-artifacts';

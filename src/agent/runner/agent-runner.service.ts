@@ -46,7 +46,7 @@ import {
   stripInternalReasoningArtifacts,
   stripMarkdownCodeFences,
   tryUnwrapEnvelopeReply,
-} from '../guardrail/output/rules/internal-info-leaks.rule';
+} from '../guardrail/output/sanitizer/internal-output-artifacts';
 import { OutboundReplySanitizer } from '../guardrail/output/sanitizer/outbound-reply-sanitizer';
 import { detectRepairRegression } from '../reply-repair/repair-regression.util';
 import {

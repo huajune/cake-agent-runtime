@@ -1,7 +1,7 @@
-import { detectSettlementCycleMismatch } from '@agent/guardrail/output/rules/settlement-cycle-mismatch.rule';
+import { evidenceFor } from '../../../../helpers/semantic-output.fixture';
 import { formatJobsToMarkdown } from '@tools/job-list/render.util';
 
-describe('settlement renderer ↔ guardrail parser contract', () => {
+describe('settlement renderer ↔ Jev evidence contract', () => {
   it('parses formal and supplemental settlement truth from the real job renderer', () => {
     const markdown = formatJobsToMarkdown(
       [
@@ -47,12 +47,6 @@ describe('settlement renderer ↔ guardrail parser contract', () => {
     expect(markdown).toContain('#### 薪资方案 1（正式）');
     expect(markdown).toContain('#### 薪资方案 2（培训期）');
 
-    const productionShapedReply = [
-      '[引用 候选人：这个岗位工资是日结吗]',
-      '[图片消息]',
-      '候选人连续两条消息合并后，回复：这边整份工资是按月结算的。',
-      '[消息发送时间：2026-08-13 10:24:31]',
-    ].join('\n');
     const toolCalls = [
       {
         toolName: 'duliday_job_list',
@@ -62,15 +56,11 @@ describe('settlement renderer ↔ guardrail parser contract', () => {
       },
     ];
 
-    expect(detectSettlementCycleMismatch(productionShapedReply, toolCalls, 439472)).toEqual(
-      expect.objectContaining({ ruleId: 'settlement_cycle_mismatch' }),
-    );
-    expect(
-      detectSettlementCycleMismatch(
-        '基础工资日结，培训费用月结。[消息发送时间：2026-08-13 10:24:31]',
-        toolCalls,
-        439472,
-      ),
-    ).toBeNull();
+    const evidence = evidenceFor('settlement_cycle_mismatch', toolCalls);
+    const projected = JSON.stringify(evidence?.toolCalls);
+    expect(projected).toContain('薪资方案 1（正式）');
+    expect(projected).toContain('日结算');
+    expect(projected).toContain('薪资方案 2（培训期）');
+    expect(projected).toContain('月结算');
   });
 });

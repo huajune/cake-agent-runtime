@@ -54,93 +54,10 @@ describe('HardRulesService — 出站规则与处置', () => {
     ]);
   });
 
-  it.each([
-    ['<think>先分析</think>你好', 'invalid_model_output'],
-    ['现在调用 duliday_job_list 查一下', 'internal_output_leak'],
-    ['好的，明天见。\n\n---\n\n自检说明：\n1. 先回答了候选人当前问题', 'internal_output_leak'],
-    [
-      '<antmlinking>\n按规则要展示班次\n\n---\n\n三台子附近有一家必胜客在招',
-      'internal_output_leak',
-    ],
-    ['（本轮为真人沟通，AI 保持静默，不插入回复）', 'meta_narration_reply'],
-    // 2026-10-13 trace …_1791860105040：拆封产物 thought 投递，旧二审只认括号形态
-    [
-      '候选人回复"好"是纯确认词，上轮已完成预约成功回执，本轮无新诉求，应沉默收尾',
-      'meta_narration_unwrapped',
-    ],
-    // 2026-10-16 trace …_1792130951637：API 密钥错误说明整段投递，旧词库 pass
-    [
-      '## API密钥错误\n\n您的API密钥无效或已过期，请确认ANTHROPIC_API_KEY设置正确',
-      'internal_output_leak',
-    ],
-  ])('封闭文本形态 %s 命中 %s', async (replyText, expectedRuleId) => {
-    expect(await ids(replyText)).toContain(expectedRuleId);
-  });
-
-  it('复用已确认学生事实拦截虚假社会人士登记', async () => {
+  it('无括号的第三人称旁白继续由本地观察', async () => {
     expect(
-      await ids('身份帮你登记成社会人士了', {
-        memorySnapshot: { sessionFacts: { 'interview.is_student': true } },
-        userMessage: '那怎么办',
-      }),
-    ).toContain('identity_misregistration_coaching');
-  });
-
-  it('候选人自曝经历造假后才拦截继续造假的封闭指导', async () => {
-    expect(
-      await ids('面试官问起经验，你就说有餐饮经验', {
-        userMessage: '报名表里的经历是我瞎填的',
-      }),
-    ).toContain('experience_fraud_coaching');
-    expect(await ids('面试官问起经验，你就如实说自己的情况')).not.toContain(
-      'experience_fraud_coaching',
-    );
-  });
-
-  it('线上面试回执与到店指引不一致时命中', async () => {
-    expect(
-      await ids('面试当天直接去店里就行', {
-        toolCalls: [
-          {
-            toolName: 'send_store_location',
-            status: 'ok',
-            result: { success: true, destination: 'interview', interviewMethod: 'AI 面试' },
-          },
-        ],
-      }),
-    ).toContain('online_interview_location_claim');
-  });
-
-  it.each([
-    ['不用到门店面试，通过后再等通知去门店线下面试。', false],
-    ['本轮不需要去门店面试，下一轮等通知再到店面试。', false],
-    ['本轮不必到店面试，复试等通知。', false],
-    ['线上完成。通过后，等通知再去门店面试。', false],
-    ['本轮不用到店面试，通过后会通知你去门店线下面试。', false],
-    ['第一轮通过之后等通知，再去门店线下面试。', false],
-    ['第一轮通过后等通知，先去门店面试。', true],
-    ['复试不用等通知直接去门店面试。', true],
-    ['通知还没来，你先直接去门店面试。', true],
-    ['不用到门店面试，通过后等通知，现在直接去门店面试。', true],
-    ['通过后等通知去门店线下面试，点开定位就能导航。', true],
-    ['不用到门店面试。点开定位，就能导航。', true],
-    ['复试等通知再去门店面试。门店在三楼，别走错。', true],
-  ])('线上面试候选人回复「%s」的到店约束', async (reply, shouldBlock) => {
-    const result = await ids(reply, {
-      toolCalls: [
-        {
-          toolName: 'send_store_location',
-          status: 'ok',
-          result: {
-            destination: 'interview',
-            interviewMethod: 'AI面试',
-            locationNotRequired: true,
-            processRemark: '线上通过后等通知到店复试',
-          },
-        },
-      ],
-    });
-    expect(result.includes('online_interview_location_claim')).toBe(shouldBlock);
+      await ids('候选人回复"好"是纯确认词，上轮已完成预约成功回执，本轮无新诉求，应沉默收尾'),
+    ).toContain('meta_narration_unwrapped');
   });
 
   it('只有结构化无匹配回执才拦截门店状态猜测', async () => {
@@ -300,20 +217,6 @@ describe('HardRulesService — 出站规则与处置', () => {
     });
   });
 
-  it('预约成功回执必须播报已确认日期', async () => {
-    expect(
-      await ids('资料齐了，这就帮你提交预约', {
-        toolCalls: [
-          {
-            toolName: 'duliday_interview_booking',
-            status: 'ok',
-            result: { success: true, _confirmedInterviewTimeHuman: '8月6日（周四）14:00' },
-          },
-        ],
-      }),
-    ).toContain('booking_receipt_mismatch');
-  });
-
   it('precheck 返回可约日期后，拦截漏掉最早日期并误报截止的回复', async () => {
     expect(
       await ids('9月4日报名已经截止了，可以选9月7日。', {
@@ -344,32 +247,6 @@ describe('HardRulesService — 出站规则与处置', () => {
         ],
       }),
     ).toContain('interview_slot_availability_mismatch');
-  });
-
-  it('高置信品牌目录回指与无品牌回复矛盾时命中', async () => {
-    expect(
-      await ids('暂时没找到这个品牌的在招岗位', {
-        toolCalls: [
-          {
-            toolName: 'duliday_job_list',
-            result: {
-              queryMeta: {
-                brand: { fuzzySuggestions: [{ brandName: '成都你六姐', score: 0.91 }] },
-              },
-            },
-          },
-        ],
-      }),
-    ).toContain('brand_alias_fuzzy_match_ignored');
-  });
-
-  it.each([
-    '这个岗位一般每周排五天，具体看门店安排',
-    '这家岗位选择很多，你可以先看看',
-    '稍后有合适岗位我再告诉你',
-    '我理解你对前两次推荐不满意',
-  ])('开放语义不再由输出规则判断：%s', async (replyText) => {
-    expect((await check(replyText)).contradictions).toEqual([]);
   });
 
   it('只允许现有 runtime override 把命中降为 observe 或关闭', async () => {
@@ -429,6 +306,10 @@ describe('HardRulesService — 出站规则与处置', () => {
   });
 
   it('纯 replan 命中仍不新增 P0 告警', async () => {
+    semantic.assess.mockResolvedValue({
+      status: 'ok',
+      scores: { job_query_claim_without_query: 0.9 },
+    });
     const result = await check('我帮你查了下，时薪25元', { silent: false });
     expect(result.contradictions).toEqual(
       expect.arrayContaining([

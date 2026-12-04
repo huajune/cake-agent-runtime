@@ -21,7 +21,7 @@ HTTP 请求
   → [Input]      高危入站短路；Prompt Injection 检测
   → [Prompt]     system sections + 动态红线/证据 + final-check；注入命中时追加防护 suffix
   → [Tool]       业务动作执行前做 provenance / precheck / 身份 / 拉群门禁
-  → [Output]     格式检查、工具回执对账、Jev 三项业务判定，产出裁决与 repairMode
+  → [Output]     22 项 Jev 判定与 5 项本地判定，产出裁决与 repairMode
   → [Runner]     必要时一次 rewrite / replan，再二审、回归检查与最终清洗
   → Output resolution：reply / handoff / skipped（Input 风险同样归入 handoff）
 ```
@@ -133,8 +133,8 @@ Tool / Output 的确定性边界裁决。
 `output/output-rule-catalog.ts` 当前登记 **27 个 ruleId**（19 条执行档 + 8 条 observe 哨兵）：
 
 - 格式/内部泄漏：`invalid_model_output`、`internal_output_leak`、`meta_narration_reply`、
-  `human_service_phrase_leak`（人设露馅封闭词表，2026-08-26 数据复核恢复）；
-- 诚信与敏感业务：身份/经历造假教唆使用本地规则；歧视性筛选、主动探问籍贯或纹身、名额承诺由 Jev 判定；
+  `human_service_phrase_leak`（由 Jev 判断对话中的身份与转接措辞）；
+- 诚信与敏感业务：身份和经历造假教唆、歧视性筛选、主动探问籍贯或纹身、名额承诺均由 Jev 判定；
 - 工具回执/状态对账：预约、面试时段、改约、线上面试位置、明确 no-match 门店状态、
   高置信品牌回指、无在途工单却宣称报名完成、工具失败却宣称取消/改期完成；
 - 查询/岗位事实来源：零查询轮宣称查过，或报出会话内没有来源的岗位数字，触发 replan；
@@ -144,7 +144,7 @@ Tool / Output 的确定性边界裁决。
 
 `HardRulesService` 汇集本地规则和 Jev 的判定，`OutputGuardrailService`
 按 `replan > repair > observe > pass` 聚合。仅有 observe 命中时，Output 保留规则命中并
-返回 `pass`，不触发修复。三项业务判据及其余 24 项的替换结论见[逐场景登记](./semantic-decision-taxonomy.md#出站守卫逐场景替换结论)。旧审查值 revise / block 都映射为 repair；旧 block 的拒发约束保留为
+返回 `pass`，不触发修复。22 项 Jev 与 5 项本地判定的选择依据见[逐场景登记](./semantic-decision-taxonomy.md#出站守卫逐场景替换结论)。旧审查值 revise / block 都映射为 repair；旧 block 的拒发约束保留为
 `allowFailOpen: false`，旧记录按原阶段和值兼容读取，`recoverability` 不再参与运行时判定。
 
 精确重复由 sanitizer 机械删除；handoff 承诺在 outcome/副作用层对账；两者都不登记成

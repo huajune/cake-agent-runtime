@@ -1,3 +1,4 @@
+import { OUTPUT_SEMANTIC_RULE_IDS } from '@agent/guardrail/output/rules/semantic-output.rule';
 import { existsSync, readFileSync, readdirSync } from 'fs';
 import { dirname, join, posix, resolve } from 'path';
 import * as ts from 'typescript';
@@ -96,7 +97,10 @@ function validateExecutionCatalog(sources: Sources, catalog: readonly Registrati
       ) {
         const id = node.arguments[0];
         if (id && ts.isStringLiteral(id)) register(id.text, source, node);
-        else errors.push(`Non-literal detector rule ID: ${source}`);
+        else if (source === `${RULES}/semantic-output.rule.ts` && id?.getText() === 'id') {
+          // 该入口只迭代生产问题表。作用域或实际调度变化仍会被 register 捕获。
+          for (const semanticId of OUTPUT_SEMANTIC_RULE_IDS) register(semanticId, source, node);
+        } else errors.push(`Non-literal detector rule ID: ${source}`);
       }
       if (!ts.isObjectLiteralExpression(node)) return;
       const fields = new Map(
@@ -190,13 +194,13 @@ describe('output catalog binds actual rule execution', () => {
       SERVICE,
       sources
         .get(SERVICE)!
-        .replace('detectInvalidModelOutput(text)', 'null')
-        .replace('detectSemanticOutputFindings(semantic.scores)', '[]'),
+        .replace('detectUnwrappedMetaNarration(text)', 'null')
+        .replace('detectSemanticOutputFindings(semantic.scores, toolCalls)', '[]'),
     );
     const errors = validateExecutionCatalog(altered, OUTPUT_RULE_CATALOG);
     expect(errors).toEqual(
       expect.arrayContaining([
-        expect.stringContaining('Unwired output rule: invalid_model_output'),
+        expect.stringContaining('Unwired output rule: meta_narration_unwrapped'),
         expect.stringContaining('Unwired output rule: quota_promise'),
       ]),
     );

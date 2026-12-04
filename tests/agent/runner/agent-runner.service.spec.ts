@@ -452,20 +452,18 @@ describe('AgentRunnerService.runInboundTurn', () => {
         mode: 'enforce',
         model: 'jev-1.14.0',
         threshold: 0.7,
-        screen: jest
-          .fn()
-          .mockResolvedValue(
-            state === 'timeout'
-              ? { status: 'failed', errorKind: 'timeout', latencyMs: 1500 }
-              : {
-                  status: 'ok',
-                  model: 'jev-1.14.0',
-                  latencyMs: 20,
-                  scores: {},
-                  riskType: null,
-                  riskScore: null,
-                },
-          ),
+        screen: jest.fn().mockResolvedValue(
+          state === 'timeout'
+            ? { status: 'failed', errorKind: 'timeout', latencyMs: 1500 }
+            : {
+                status: 'ok',
+                model: 'jev-1.14.0',
+                latencyMs: 20,
+                scores: {},
+                riskType: null,
+                riskScore: null,
+              },
+        ),
       };
       const realInputGuard = new InputGuardrailService(screen as never, tracer as never);
       inputGuard.evaluate.mockImplementation((input) => realInputGuard.evaluate(input));
@@ -1663,6 +1661,10 @@ describe('AgentRunnerService.runInboundTurn', () => {
       generator.invoke.mockResolvedValueOnce(
         makeResult({ text: JSON.stringify(envelope), confirmationClosureEligible: true }),
       );
+      semantic.assess.mockResolvedValueOnce({
+        status: 'ok',
+        scores: { internal_output_leak: 0.95 },
+      });
       outputGuard.check.mockImplementation((input) => actualOutputGuard.check(input));
 
       const outcome = await service.runInboundTurn({ sessionRef, input: { text: '好' } });
@@ -1696,6 +1698,7 @@ describe('AgentRunnerService.runInboundTurn', () => {
     );
     const reply = '您好，你想在哪个城市找工作？';
     replyRepairAgent.repair.mockResolvedValueOnce(reply);
+    semantic.assess.mockResolvedValueOnce({ status: 'ok', scores: { internal_output_leak: 0.95 } });
     outputGuard.check.mockImplementation((input) => actualOutputGuard.check(input));
 
     const outcome = await service.runInboundTurn({ sessionRef, input: { text } });
@@ -1732,6 +1735,7 @@ describe('AgentRunnerService.runInboundTurn', () => {
     );
     const reply = '您好，你想在哪个城市找工作？';
     replyRepairAgent.repair.mockResolvedValueOnce(reply);
+    semantic.assess.mockResolvedValueOnce({ status: 'ok', scores: { internal_output_leak: 0.95 } });
     outputGuard.check.mockImplementation((input) => actualOutputGuard.check(input));
     const outcome = await service.runInboundTurn({ sessionRef, input: { text: text as string } });
     expect(outcome.kind).toBe('reply');
@@ -1764,6 +1768,7 @@ describe('AgentRunnerService.runInboundTurn', () => {
         ? '已帮你约好面试，有其他问题可以直接告诉我。'
         : '您好，你想在哪个城市找工作？';
     replyRepairAgent.repair.mockResolvedValueOnce(reply);
+    semantic.assess.mockResolvedValueOnce({ status: 'ok', scores: { internal_output_leak: 0.95 } });
     outputGuard.check.mockImplementation((input) => actualOutputGuard.check(input));
 
     const outcome = await service.runInboundTurn({ sessionRef, input: { text: '好' } });
@@ -1788,6 +1793,7 @@ describe('AgentRunnerService.runInboundTurn', () => {
         text: JSON.stringify({ reply, thought: '候选人回复好，本轮无新诉求，应沉默收尾' }),
       }),
     );
+    semantic.assess.mockResolvedValueOnce({ status: 'ok', scores: { internal_output_leak: 0.95 } });
     outputGuard.check.mockImplementation((input) => actualOutputGuard.check(input));
 
     const outcome = await service.runInboundTurn({ sessionRef, input: { text: '好' } });
@@ -2074,8 +2080,16 @@ describe('AgentRunnerService.runInboundTurn', () => {
     'Jev 在 %s 审查不可用则停止自动投递，档案不伪造业务命中',
     async (stage) => {
       outputGuard.check.mockImplementation((input) => actualOutputGuard.check(input));
-      if (stage === 'revised') semantic.assess.mockResolvedValueOnce({ status: 'ok', scores: {} });
-      semantic.assess.mockResolvedValueOnce({ status: 'unavailable', errorKind: 'timeout' });
+      if (stage === 'revised')
+        semantic.assess.mockResolvedValueOnce({
+          status: 'ok',
+          scores: { human_service_phrase_leak: 0.95 },
+        });
+      semantic.assess.mockResolvedValueOnce({
+        status: 'unavailable',
+        scores: {},
+        errorKind: 'timeout',
+      });
       generator.invoke.mockResolvedValueOnce(
         makeResult({ text: stage === 'first' ? '我可以帮你看看。' : '我帮你转人工' }),
       );

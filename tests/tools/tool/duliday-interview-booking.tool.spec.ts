@@ -1,5 +1,8 @@
 import { collectCityGateContextInputs } from '@tools/invite/invite-city-gate';
-import { resolveEffectiveBookingWorkOrders, resolveEffectiveOwnedBookings } from '@tools/shared/turn-job-context';
+import {
+  resolveEffectiveBookingWorkOrders,
+  resolveEffectiveOwnedBookings,
+} from '@tools/shared/turn-job-context';
 import { finalizeVisualFactSheet } from '@resolution/signal/visual';
 import { spongeActionCompletion } from '@tools/actions/business-action.util';
 import type { ToolActionService } from '@tools/actions/tool-action.service';
@@ -20,7 +23,8 @@ import { STALE_INPUT_REASON_CODE, TOOL_ERROR_TYPES } from '@tools/shared/tool-er
 import { createToolContext } from '../../helpers/tool-context.fixture';
 import { generateText, stepCountIs } from 'ai';
 import { MockLanguageModelV3 } from 'ai/test';
-import { detectBookingReceiptMismatch } from '@agent/guardrail/output/rules/booking-receipt.rule';
+import { evidenceFor } from '../../helpers/semantic-output.fixture';
+import { detectSemanticOutputFindings } from '@agent/guardrail/output/rules/semantic-output.rule';
 
 const CONTRACT: ContractFieldDef[] = [
   {
@@ -372,10 +376,10 @@ describe('duliday_interview_booking（form → labelList）', () => {
     expect(result._confirmedInterviewTimeHuman).toBeUndefined();
     expect(result._waitNoticeReplyGuide).toContain('面试官会电话联系');
     expect(
-      detectBookingReceiptMismatch('报名成功啦，面试官会电话联系你，保持电话畅通哈', [
-        { toolName: 'duliday_interview_booking', status: 'ok', result } as never,
+      evidenceFor('booking_receipt_mismatch', [
+        { toolName: 'duliday_interview_booking', args: {}, status: 'ok', result },
       ]),
-    ).toBeNull();
+    ).toMatchObject({ toolCalls: [{ success: true }] });
     const [payload] = sponge.bookInterview.mock.calls[0];
     expect(Object.keys(payload).sort()).toEqual(['interviewTime', 'jobId', 'labelList']);
     expect(payload.interviewTime).toBeUndefined();
@@ -1085,14 +1089,10 @@ describe('duliday_interview_booking（form → labelList）', () => {
         expect(longTerm.setActiveBooking).not.toHaveBeenCalled();
         expect(verdictOf(currentForm)).toBe('ready');
       }
-      expect(
-        detectBookingReceiptMismatch(
-          owns
-            ? '你已经报过名了，不用再提交。'
-            : '这个手机号查到同岗位或品牌的报名，我让同事核实归属和面试安排。',
-          [{ toolName: 'duliday_interview_booking', status: 'ok', result } as never],
-        ),
-      ).toBeNull();
+      const evidence = evidenceFor('booking_receipt_mismatch', [
+        { toolName: 'duliday_interview_booking', args: {}, status: 'ok', result },
+      ]);
+      expect(evidence?.toolCalls).toEqual([expect.objectContaining({ ownershipVerified: owns })]);
     });
 
     it.each(['cross-account', 'ownership'])(
@@ -1241,7 +1241,7 @@ describe('duliday_interview_booking（form → labelList）', () => {
     it('未核实工单时的修复反馈不会把申请时间升级成已确认', async () => {
       rejectAsDuplicate(...duplicateMessages[0]);
       const result = await execute({ jobId: 100 });
-      const finding = detectBookingReceiptMismatch('系统出了点问题，明天再帮你提交。', [
+      const [finding] = detectSemanticOutputFindings({ booking_receipt_mismatch: 0.9 }, [
         { toolName: 'duliday_interview_booking', status: 'ok', result } as never,
       ]);
       expect(finding?.feedbackToGenerator).toContain('已有报名的归属和面试安排由同事核实');

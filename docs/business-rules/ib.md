@@ -65,13 +65,13 @@
 - 落点：`src/agent/runner/handoff-receipt.ts#buildPreHandoffReceipt`
 - 验证：`tests/agent/runner/handoff-receipt.spec.ts`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#booking_receipt_mismatch`
-- 落点：`src/agent/guardrail/output/rules/booking-receipt.rule.ts#detectBookingReceiptMismatch`
+- 落点：`src/agent/guardrail/output/rules/semantic-output.rule.ts#detectSemanticOutputFindings`
+- 落点：`src/agent/guardrail/output/semantic-output-evidence.ts#prepareSemanticOutputRequests`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#booking_done_claim_without_submission`
-- 落点：`src/agent/guardrail/output/rules/booking-claim-reconciliation.rule.ts#detectBookingDoneClaimWithoutSubmission`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/tool/duliday-interview-booking.tool.spec.ts`
 - 验证：`tests/agent/guardrail/output/rules/hard-rules.service.spec.ts`
-- 验证：`tests/agent/guardrail/output/rules/booking-claim-reconciliation.rule.spec.ts`
+- 验证：`tests/agent/guardrail/output/semantic-output-guard.service.spec.ts`
 - 落点：`src/agent/generator/context/sections/procedural/final-check.section.ts#future_booking_promise_grounding`
 - 验证：`tests/agent/generator/context/context.service.spec.ts`
 
@@ -105,7 +105,8 @@
 - 落点：`src/sponge/interview-method.ts#parseInterviewMethod`
 - 落点：`src/tools/send-store-location.tool.ts#buildSendStoreLocationTool`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#online_interview_location_claim`
-- 落点：`src/agent/guardrail/output/rules/online-interview-location.rule.ts#detectOnlineInterviewLocationClaim`
+- 落点：`src/agent/guardrail/output/rules/semantic-output.rule.ts#detectSemanticOutputFindings`
+- 落点：`src/agent/guardrail/output/semantic-output-evidence.ts#prepareSemanticOutputRequests`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/sponge/interview-method.spec.ts`
 - 验证：`tests/tools/tool/send-store-location.tool.spec.ts`
@@ -164,7 +165,8 @@
 - 落点：`src/tools/duliday-modify-interview-time.tool.ts#buildModifyInterviewTimeTool`
 - 落点：`src/tools/request-handoff.tool.ts#buildRequestHandoffTool`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#interview_time_change_unconfirmed`
-- 落点：`src/agent/guardrail/output/rules/booking-receipt.rule.ts#detectBookingReceiptMismatch`
+- 落点：`src/agent/guardrail/output/rules/semantic-output.rule.ts#detectSemanticOutputFindings`
+- 落点：`src/agent/guardrail/output/semantic-output-evidence.ts#prepareSemanticOutputRequests`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/duliday-modify-interview-time.tool.spec.ts`
 - 验证：`tests/tools/request-handoff.tool.spec.ts`
@@ -206,10 +208,11 @@
 - 落点：`src/tools/duliday-interview-precheck.tool.ts#buildInterviewPrecheckTool`
 - 落点：`src/tools/duliday-interview-booking.tool.ts#buildInterviewBookingTool`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#booking_done_claim_no_work_order`
-- 落点：`src/agent/guardrail/output/rules/booking-claim-reconciliation.rule.ts#detectBookingDoneClaimWithoutSubmission`
+- 落点：`src/agent/guardrail/output/rules/semantic-output.rule.ts#detectSemanticOutputFindings`
+- 落点：`src/agent/guardrail/output/semantic-output-evidence.ts#prepareSemanticOutputRequests`
 - 验证：`tests/tools/tool/duliday-interview-precheck.tool.spec.ts`
 - 验证：`tests/tools/tool/duliday-interview-booking.tool.spec.ts`
-- 验证：`tests/agent/guardrail/output/rules/booking-claim-reconciliation.rule.spec.ts`
+- 验证：`tests/agent/guardrail/output/semantic-output-guard.service.spec.ts`
 
 ## IB-12 取消与工单归属
 
@@ -222,11 +225,12 @@
 - 落点：`src/tools/duliday-modify-interview-time.tool.ts#buildModifyInterviewTimeTool`
 - 落点：`src/tools/duliday-cancel-work-order.tool.ts#buildCancelWorkOrderTool`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#cancel_done_claim_without_submission`
-- 落点：`src/agent/guardrail/output/rules/booking-claim-reconciliation.rule.ts#detectCancelDoneClaimWithoutSubmission`
+- 落点：`src/agent/guardrail/output/rules/semantic-output.rule.ts#detectSemanticOutputFindings`
+- 落点：`src/agent/guardrail/output/semantic-output-evidence.ts#prepareSemanticOutputRequests`
 - 落点：`src/agent/guardrail/output/output-rule-catalog.ts#cancel_done_claim_failed_tool`
 - 验证：`tests/tools/duliday-modify-interview-time.tool.spec.ts`
 - 验证：`tests/tools/duliday-cancel-work-order.tool.spec.ts`
-- 验证：`tests/agent/guardrail/output/rules/booking-claim-reconciliation.rule.spec.ts`
+- 验证：`tests/agent/guardrail/output/semantic-output-guard.service.spec.ts`
 - 落点：`src/agent/guardrail/tool/tool-guardrail.catalog.ts#TOOL_GATE.CANCEL_WORK_ORDER_OWNERSHIP`
 - 验证：`tests/agent/guardrail/catalog.spec.ts`
 - 落点：`src/agent/guardrail/tool/tool-guardrail.catalog.ts#TOOL_GATE.MODIFY_WORK_ORDER_OWNERSHIP`
@@ -267,6 +271,8 @@
 - 换店是否自动取消旧单属于新业务行为；当前按取消工具契约执行，不由重构推导为自动取消。
 
 ## 变更记录
+
+- 2026-12-04，预约回执、改约、取消、线上面试地点及名额承诺的出站语义判定使用 Jev。各项的样本、判定依据及处置见[逐项登记](../architecture/semantic-decision-taxonomy.md#出站守卫逐场景替换结论)。
 
 - 2026-12-01 WP7 在 IB-06、IB-13 区分首轮与后续面试，按本工单的真实完成证据停发提醒。
 

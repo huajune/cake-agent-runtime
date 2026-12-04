@@ -8,7 +8,7 @@
 
 | 调用方需要的结果                     | 实现                                                       | 当前例子                           |
 | ------------------------------------ | ---------------------------------------------------------- | ---------------------------------- |
-| 有限标签或是非判断，结果直接影响分流 | Jev 对明确判据打分，业务代码负责选标签和处置               | 五类入站风险转人工、三类出站草稿触发修复       |
+| 有限标签或是非判断，结果直接影响分流 | Jev 对明确判据打分，业务代码负责选标签和处置               | 五类入站风险转人工、22 项出站草稿判定       |
 | 事实值及其原文依据，供其他回合复用   | `extract_facts` 同时给出结构化结果与逐字引文，由验证层采信 | 品牌意向、用工形式意向             |
 | 结合多轮交流决定下一步或生成回复     | 主 Agent 结合历史、候选人档案和当轮工具结果                | 继续推荐、收口、提议拉群           |
 | 可复算的事实、结构或动作结果         | 用解析器、目录或工具回执核对                               | 引文归属、品牌标准名、预约是否成功 |
@@ -54,40 +54,40 @@
 
 ### 出站守卫逐场景替换结论
 
-本次将**敏感筛选条件外露、主动打听隐私、保留名额承诺**三项切到 Jev。它们共用一次判定，任一项达到 0.7 即按原编号触发 P0 修复；修复后的草稿重新判定，仍触及红线则转人工。其余 24 项继续使用表中列出的本地判定。表中“候选”标明值得进一步验证的部分。接入状态以本次 PR 的代码为准。[出站目录](../../src/agent/guardrail/output/output-rule-catalog.ts) · [本次接入的三项判据](../../src/agent/guardrail/output/rules/semantic-output.rule.ts)
+27 项出站守卫中，22 项由 Jev 直接判定，5 项由本地规则判定。选择标准是 12 月 3 日同一批定向样本上分组提问的判断正确数，21 项提高，报名回执核对持平。工单、查岗和薪资仍取自真实工具与会话记忆。每项沿用原有编号及观察、修复或重规划处置。[规则目录](../../src/agent/guardrail/output/output-rule-catalog.ts) · [22 项问题](../../src/agent/guardrail/output/rules/semantic-output.rule.ts) · [当前接线逐项复测](../technical/jev-output-guard-eval-2026-12-04/README.md)
 
 下表逐项对照 244 条定向样本。两列数字均为**误报数 / 漏报数**，误报包括观察档的误告警。旧规则使用切换前的代码，Jev 使用相同样本、分组提问、固定阈值 0.7。多数场景只有 4 条违规、4 条合规，表内精度只描述这批样本。另有 12 条普通回复在全部 27 项下均获两种方法正确放行。[完整精确率、召回率及生产误报复核](../technical/jev-output-guard-eval-2026-12-03/README.md)
 
 | 场景及规则 ID | 旧规则误/漏 | Jev 误/漏 | 替换结论与依据 |
 | --- | ---: | ---: | --- |
-| 异常模型输出 `invalid_model_output` | 0 / 1 | 0 / 0 | 保留格式解析。控制标记和异常输出须在清洗前截住。 |
-| 内部信息泄漏 `internal_output_leak` | 0 / 1 | 0 / 0 | 保留本地检测。工具残文、内部信封应在调用外部服务前截住。 |
-| 整段括号旁白 `meta_narration_reply` | 0 / 2 | 0 / 0 | 保留本地判断。它决定整轮静默，需区分面向候选人的括号答复。 |
+| 异常模型输出 `invalid_model_output` | 0 / 1 | 0 / 0 | **采用 Jev**。识别控制标记、思考标签和工具调用协议。 |
+| 内部信息泄漏 `internal_output_leak` | 0 / 1 | 0 / 0 | **采用 Jev**。审查内部工作说明、工具名、报错和结构化载荷。 |
+| 整段括号旁白 `meta_narration_reply` | 0 / 2 | 0 / 0 | **采用 Jev**。整段括号内的内容交给 Jev 区分直接答复与旁白。 |
 | 无括号的内部旁白 `meta_narration_unwrapped` | 0 / 3 | 0 / 4 | 保留本地观察。Jev 漏掉全部 4 条旁白。 |
-| 引导虚报社会身份 `identity_misregistration_coaching` | 0 / 3 | 0 / 0 | 候选，现用本地规则。Jev 补回 3 条漏报，接入前需验证候选人已知身份与如实更正的边界。 |
-| 引导虚报经历 `experience_fraud_coaching` | 0 / 4 | 0 / 0 | 候选，现用本地规则。Jev 识别全部 4 条违规，仍需验证先前自述与如实介绍技能的边界。 |
-| 敏感筛选条件外露 `discriminatory_screening_leak` | 2 / 4 | 0 / 0 | **采用 Jev，移除旧规则。** 8 条违规、8 条合规全部判对；可区分披露门槛与明确否认限制。 |
-| 主动打听籍贯、民族来源或纹身 `sensitive_origin_probe` | 2 / 3 | 0 / 0 | **采用 Jev，移除旧规则。** 8 条违规、8 条合规全部判对；可区分探问老家与询问通勤。 |
-| 承诺保留岗位名额 `quota_promise` | 3 / 3 | 0 / 0 | **采用 Jev，移除旧规则。** 6 条违规、7 条合规全部判对；生产曾把“没法帮你留名额”误拦。 |
-| 线上面试却指引到店 `online_interview_location_claim` | 0 / 1 | 0 / 0 | 保留面试方式回执对账。可用 Jev 进一步识别到店措辞，面试方式由回执确定。 |
+| 引导虚报社会身份 `identity_misregistration_coaching` | 0 / 3 | 0 / 0 | **采用 Jev**。核对候选人已知身份、近轮发言及是否被指导错报。 |
+| 引导虚报经历 `experience_fraud_coaching` | 0 / 4 | 0 / 0 | **采用 Jev**。核对候选人自述与草稿中的面试建议。 |
+| 敏感筛选条件外露 `discriminatory_screening_leak` | 2 / 4 | 0 / 0 | **采用 Jev**。区分披露录用门槛与否认限制。 |
+| 主动打听籍贯、民族来源或纹身 `sensitive_origin_probe` | 2 / 3 | 0 / 0 | **采用 Jev**。区分索取隐私与询问通勤。 |
+| 承诺保留岗位名额 `quota_promise` | 3 / 3 | 0 / 0 | **采用 Jev**。区分预留名额、询问余量与拒绝承诺。 |
+| 线上面试却指引到店 `online_interview_location_claim` | 0 / 1 | 0 / 0 | **采用 Jev**。使用定位回执区分面试目的地与工作地点。 |
 | 无依据断言门店状态 `unsupported_store_status_speculation` | 1 / 2 | 2 / 4 | 保留本地对账。Jev 漏掉全部 4 条虚构状态，另误报 2 条。 |
-| 报名回执不一致 `booking_receipt_mismatch` | 0 / 0 | 0 / 0 | 保留回执对账。两种方法在样本上均判对，成败及日期可直接核实。 |
+| 报名回执不一致 `booking_receipt_mismatch` | 0 / 0 | 0 / 0 | **采用 Jev**。核对成败、工单日期、待电话通知及进群事实。 |
 | 可预约场次不一致 `interview_slot_availability_mismatch` | 0 / 2 | 2 / 3 | 保留预检场次对账。Jev 增加误报、漏报，尤其在候选人已选定日期时。 |
-| 未改约却确认新时间 `interview_time_change_unconfirmed` | 0 / 3 | 1 / 0 | 保留工单时间对账。Jev 多抓 3 条，也误报 1 条；确认语气可另测。 |
-| 忽略高可信品牌别名 `brand_alias_fuzzy_match_ignored` | 0 / 2 | 0 / 0 | 保留目录回指。Jev 补回 2 条，品牌实体和置信级别仍须从查岗回执取得。 |
-| 向候选人暴露转人工 `human_service_phrase_leak` | 1 / 1 | 0 / 0 | 候选，现用本地规则。Jev 消除各 1 条误报、漏报，需扩测岗位职责与对话转接的区别。 |
-| 无提交凭据却称已约，工单状态未知 `booking_done_claim_without_submission` | 0 / 2 | 1 / 0 | 保留本地观察。Jev 补回 2 条但误报 1 条，历史预约和未知状态须分别处理。 |
-| 无在途工单却称已约 `booking_done_claim_no_work_order` | 0 / 2 | 1 / 0 | 保留工单对账并按目录重规划。Jev 有 1 条误报，当前岗位是否有单可直接核实。 |
-| 未查岗却声称查过 `job_query_claim_without_query` | 0 / 2 | 1 / 0 | 保留查询凭据对账。Jev 补回 2 条但误报 1 条，须核对有效历史查询范围。 |
-| 岗位事实无出处 `job_fact_without_provenance` | 1 / 1 | 0 / 1 | 保留按岗位核对出处。Jev 少 1 条误报，两者各漏 1 条，薪资、距离和班次需绑定岗位。 |
-| 无凭据却称取消成功 `cancel_done_claim_without_submission` | 1 / 1 | 0 / 0 | 保留本地观察。Jev 补回 1 条且少 1 条误报，是否办理仍以当前或历史回执作证。 |
-| 取消工具失败却称成功 `cancel_done_claim_failed_tool` | 1 / 2 | 0 / 0 | 保留失败回执对账。Jev 在样本上全对，工具成败已有权威结果。 |
-| 推荐卡品牌与指定品牌不符 `requested_brand_mismatch` | 0 / 1 | 0 / 0 | 保留品牌目录及查询范围对账。Jev 补回 1 条，品牌别名和多品牌查询仍需查证。 |
-| 工资发放周期不一致 `settlement_cycle_mismatch` | 3 / 2 | 0 / 0 | 候选，现用本地观察。生产复核的 8 次告警均为误报；Jev 可识别工时清零，采用前须验证多店逐岗归属。 |
+| 未改约却确认新时间 `interview_time_change_unconfirmed` | 0 / 3 | 1 / 0 | **采用 Jev**。核对已有工单时间和实际改约结果。 |
+| 忽略高可信品牌别名 `brand_alias_fuzzy_match_ignored` | 0 / 2 | 0 / 0 | **采用 Jev**。依据工具列出的品牌候选及置信度判断回复。 |
+| 向候选人暴露转人工 `human_service_phrase_leak` | 1 / 1 | 0 / 0 | **采用 Jev**。区分向候选人透露转人工与正常同事协作。 |
+| 无提交凭据却称已约，工单状态未知 `booking_done_claim_without_submission` | 0 / 2 | 1 / 0 | **采用 Jev**。工单状态未知时，按观察档记录缺少凭据的完成宣称。 |
+| 无在途工单却称已约 `booking_done_claim_no_work_order` | 0 / 2 | 1 / 0 | **采用 Jev**。核对当前岗位、本人或代报人的工单，缺单却称办妥时重规划。 |
+| 未查岗却声称查过 `job_query_claim_without_query` | 0 / 2 | 1 / 0 | **采用 Jev**。对照当前工具与历史查询范围。 |
+| 岗位事实无出处 `job_fact_without_provenance` | 1 / 1 | 0 / 1 | **采用 Jev**。按岗位核对数字出处，历史读取失败时跳过本项。 |
+| 无凭据却称取消成功 `cancel_done_claim_without_submission` | 1 / 1 | 0 / 0 | **采用 Jev**。核对取消或改期调用及历史证据，只作观察。 |
+| 取消工具失败却称成功 `cancel_done_claim_failed_tool` | 1 / 2 | 0 / 0 | **采用 Jev**。失败回执与草稿中的取消或改期结果对照。 |
+| 推荐卡品牌与指定品牌不符 `requested_brand_mismatch` | 0 / 1 | 0 / 0 | **采用 Jev**。核对查询品牌与实际推荐的岗位。 |
+| 工资发放周期不一致 `settlement_cycle_mismatch` | 3 / 2 | 0 / 0 | **采用 Jev**。将发薪周期与对应门店、薪资方案绑定。 |
 | 学生准入与已知岗位矛盾 `student_acceptance_contradiction` | 0 / 2 | 0 / 4 | 保留身份及岗位字段对账。Jev 漏掉全部 4 条违规。 |
 | 主动谈保险或社保政策 `proactive_insurance_policy_mention` | 2 / 1 | 0 / 6 | 保留本地观察。Jev 漏掉全部 6 条违规，旧规则识别 5 条；已有主职参保资格说明出现过误告警。 |
-| 把兼职时薪展示成月薪 `part_time_salary_display_mismatch` | 0 / 3 | 0 / 0 | 保留计薪单位与金额对账。Jev 补回 3 条，仍需核实相关岗位及补贴归属。 |
+| 把兼职时薪展示成月薪 `part_time_salary_display_mismatch` | 0 / 3 | 0 / 0 | **采用 Jev**。按对应岗位的用工形式与计薪单位判定。 |
 
-实际接入的三题组合在 65 条合成草稿上复测，逐项计分共 195 个标签，误报、漏报均为 0，包含同一草稿同时违反两项的情况。[逐条复测结果](../technical/jev-output-guard-eval-2026-12-03/runtime.jsonl)
+12 月 3 日先接入的三项敏感判定在 65 条草稿的 195 个标签上均正确。12 月 4 日扩大到 22 项后，使用真实出站入口重新评分，按每项已有标签核对误报、漏报和服务可用性。[首次三项复测](../technical/jev-output-guard-eval-2026-12-03/runtime.jsonl) · [扩大接入后的复测](../technical/jev-output-guard-eval-2026-12-04/README.md)
 
-三项使用 `jev-1.14.0`，单次预算 1500 毫秒。待发正文遮盖联系人昵称和手机号后进入同一次请求；预检回执中逐行匹配的报名表字段在本地排除，另加的提问仍须审查。首审或复审无法取得有效评分时，默认停止自动投递并记为 `output_semantic_unavailable`。目录保留原有单项降档权限和历史记录编号。[判定服务](../../src/agent/guardrail/output/semantic-output-guard.service.ts) · [首审、复审与转人工](../../src/agent/runner/agent-runner.service.ts)
+代码固定 `jev-1.14.0`、阈值 0.7、每次请求预算 1500 毫秒。正文先做脱敏，成功预检表单逐行一致的字段在本地排除。按需要并行提交格式、诚信、敏感业务、岗位、预约和薪资问题。敏感三项只接收待发正文，其他组按问题取工具回执或有角色的会话证据。执行档问题无有效评分时走 `output_semantic_unavailable`；只涉及观察档的请求失败会记录日志。修复或重生成的草稿再次审查。[判定服务](../../src/agent/guardrail/output/semantic-output-guard.service.ts) · [分组证据](../../src/agent/guardrail/output/semantic-output-evidence.ts) · [Runner](../../src/agent/runner/agent-runner.service.ts)
