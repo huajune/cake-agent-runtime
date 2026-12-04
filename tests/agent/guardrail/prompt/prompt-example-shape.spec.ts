@@ -3,6 +3,7 @@ import { relative, resolve } from 'node:path';
 import * as ts from 'typescript';
 import { REGISTERED_PROMPT_EXAMPLE_VALUES } from '@agent/guardrail/prompt/example-registry';
 import { BUSINESS_TOPICS } from '@agent/generator/context/manual-loader';
+import { OUTPUT_TOPICS } from '@agent/guardrail/output/rules/topics';
 import { CANDIDATE_PHONE_RE } from '@resolution/candidate/phone';
 
 interface PromptSurface {
@@ -149,14 +150,10 @@ const AUXILIARY_PROMPTS: readonly PromptSurface[] = [
   { id: 'welfare-guidance', source: 'src/tools/job-list/welfare-facts.util.ts' },
   { id: 'repeat-query-guidance', source: 'src/tools/shared/job-list-query-signature.ts' },
   { id: 'guardrail-catalog', source: 'src/agent/guardrail/output/output-rule-catalog.ts' },
-  {
-    id: 'booking-receipt-feedback',
-    source: 'src/agent/guardrail/output/rules/booking/topic.ts',
-  },
-  {
-    id: 'interview-change-feedback',
-    source: 'src/agent/guardrail/output/rules/interview/topic.ts',
-  },
+  ...Object.keys(OUTPUT_TOPICS).map((theme) => ({
+    id: `output-guard-${theme}`,
+    source: `src/agent/guardrail/output/rules/${theme}/topic.ts`,
+  })),
   {
     id: 'internal-info-feedback',
     source: 'src/agent/guardrail/output/sanitizer/internal-output-artifacts.ts',
@@ -291,7 +288,7 @@ describe('prompt example shape CI guard', () => {
     expect(PROMPT_SECTION_BUILDERS).toHaveLength(13);
     expect(TOOL_DESCRIPTION_BUILDERS.length).toBeGreaterThanOrEqual(13);
     expect(EXTRACTION_PROMPTS).toHaveLength(1);
-    expect(AUXILIARY_PROMPTS).toHaveLength(17);
+    expect(AUXILIARY_PROMPTS).toHaveLength(22);
     expect(new Set(ALL_SURFACES.map((surface) => surface.id)).size).toBe(ALL_SURFACES.length);
   });
 
