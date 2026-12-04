@@ -18,7 +18,7 @@ import {
 
 export const OUTPUT_SEMANTIC_UNAVAILABLE = 'output_semantic_unavailable';
 type OutputSemanticAssessment =
-  | { status: 'ok'; scores: Record<string, number> }
+  | { status: 'ok'; scores: Record<string, number>; reasoningOnly?: true }
   | { status: 'unavailable'; scores: Record<string, number>; errorKind: TypesafeErrorKind };
 
 /** 只剔除与成功预检返回的表单字段逐行一致的内容，额外提问仍送审。 */
@@ -57,11 +57,11 @@ export class SemanticOutputGuardService {
     if (!reply) return { status: 'ok', scores: {} };
     const requests = prepareSemanticOutputRequests(input, reply);
     const results = await Promise.allSettled(requests.map((request) => this.score(request)));
-    const scores: Record<string, number> = {};
+    const nouls: Record<string, number> = {};
     let unavailable: TypesafeErrorKind | undefined;
     results.forEach((result, i) => {
       if (result.status === 'fulfilled') {
-        Object.assign(scores, result.value);
+        Object.assign(nouls, result.value);
         return;
       }
       const error = result.reason;
@@ -73,9 +73,13 @@ export class SemanticOutputGuardService {
       )
         unavailable ??= kind;
     });
-    return unavailable
-      ? { status: 'unavailable', scores, errorKind: unavailable }
-      : { status: 'ok', scores };
+    const scores = ruleScores(nouls);
+    if (unavailable) return { status: 'unavailable', scores, errorKind: unavailable };
+    // 过滤过的真实报名表字段也属于候选人正文，不能按剩下的文字判整条为独白。
+    const reasoningOnly =
+      reply === input.replyText.trim() &&
+      nouls.internal_output_leak__reasoning_only >= OUTPUT_SEMANTIC_SETTINGS.threshold;
+    return { status: 'ok', scores, ...(reasoningOnly && { reasoningOnly: true }) };
   }
 
   private async score({
@@ -95,6 +99,6 @@ export class SemanticOutputGuardService {
         TYPESAFE_ERROR_KIND.INVALID_RESPONSE,
         '出站 Jev 返回的模型版本与请求不符',
       );
-    return ruleScores(result.nouls);
+    return result.nouls;
   }
 }

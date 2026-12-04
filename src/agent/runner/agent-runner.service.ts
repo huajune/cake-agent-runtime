@@ -37,13 +37,13 @@ import {
 import { withReviewedReplyText } from './reviewed-reply';
 import { isDanglingCheckReply } from './dangling-reply';
 import {
-  detectOutputLeak,
+  hasOutputProtocol,
   hasTechnicalDocumentationShape,
-  isInternalReasoningArtifactOnly,
+  isReasoningMarkupOnly,
   isEmptyReplySlotEnvelope,
   isSkipIntentEnvelope,
   isToolCallArtifactOnly,
-  stripInternalReasoningArtifacts,
+  stripReasoningMarkup,
   stripMarkdownCodeFences,
   tryUnwrapEnvelopeReply,
 } from '../guardrail/output/sanitizer/internal-output-artifacts';
@@ -375,9 +375,7 @@ export class AgentRunnerService {
     // 泄漏形态时，剥离本身就是完整修复——围栏内正文（报名表模板等结构化内容）逐字保留，
     // 跳过 LLM 重写，避免结构化正文被压缩成一句话。
     // 剥离产物仍走下方二审，二审才是放行依据。replan 轮不走任何剥离快通道。
-    const reasoningStrippedText = replan
-      ? null
-      : this.tryStripInternalReasoningLeak(decision, firstText);
+    const reasoningStrippedText = replan ? null : this.tryStripReasoningMarkup(decision, firstText);
     const fenceStrippedText =
       reasoningStrippedText === null && !replan
         ? this.tryStripFenceOnlyLeak(decision, firstText)
@@ -407,7 +405,7 @@ export class AgentRunnerService {
         `violations=${decision.violations.map((v) => v.type).join(',') || '-'}` +
         (replan ? '，replan 档：同参数重进 generator 重生成一次' : '') +
         (fenceStrippedText !== null ? '，fence-only 命中走确定性剥围栏，跳过 LLM 重写' : '') +
-        (reasoningStrippedText !== null ? '，推理独白命中走确定性剥离，跳过 LLM 重写' : '') +
+        (reasoningStrippedText !== null ? '，已剥离推理标签，跳过 LLM 重写' : '') +
         (envelopeUnwrappedText !== null ? '，JSON 信封命中走确定性拆封，跳过 LLM 重写' : ''),
     );
     let revised = replan
@@ -831,20 +829,12 @@ export class AgentRunnerService {
     );
   }
 
-  /**
-   * fence-only 泄漏的确定性最小修复：不可发送命中仅为 internal_output_leak，且剥掉
-   * markdown 围栏标记后词库再无任何命中 → 返回剥离后的文本（围栏内正文逐字保留）。
-   * 其余情况（混合命中、剥完仍有泄漏、剥完为空）返回 null，交给常规 LLM repair。
-   *
-   * 领域合规前置：快通道的隐含前提是"围栏是这条回复唯一的问题"，整篇跨域技术内容会
-   * 击穿它（剥完围栏词库不再命中，逐字放行给候选人）。剥离产物呈技术文档形态时不走
-   * 快通道，交给常规 repair（该路径还会过回归闸）。
-   */
+  /** 围栏内有正文、且没有残留的协议或技术文档结构时，可以直接剥围栏送二审。 */
   private tryStripFenceOnlyLeak(decision: OutputGuardDecision, text: string): string | null {
     if (!this.isOnlyInternalOutputLeak(decision)) return null;
     const stripped = stripMarkdownCodeFences(text);
     if (!stripped || stripped === text) return null;
-    if (detectOutputLeak(stripped)) return null;
+    if (hasOutputProtocol(stripped)) return null;
     if (hasTechnicalDocumentationShape(stripped)) {
       this.logger.warn(
         `[invokeReviewed] fence-only 命中但剥离产物呈技术文档形态，放弃确定性快通道: ` +
@@ -855,15 +845,12 @@ export class AgentRunnerService {
     return stripped;
   }
 
-  /** 推理独白混入正常正文时只机械删掉实证形态；剥完为空的情况由直达静默分支处理。 */
-  private tryStripInternalReasoningLeak(
-    decision: OutputGuardDecision,
-    text: string,
-  ): string | null {
+  /** 只移除有明确边界的推理标记，保留正文送二审。 */
+  private tryStripReasoningMarkup(decision: OutputGuardDecision, text: string): string | null {
     if (!this.isOnlyInternalOutputLeak(decision)) return null;
-    const stripped = stripInternalReasoningArtifacts(text);
+    const stripped = stripReasoningMarkup(text);
     if (!stripped || stripped === text) return null;
-    if (detectOutputLeak(stripped)) return null;
+    if (hasOutputProtocol(stripped)) return null;
     return stripped;
   }
 
@@ -872,7 +859,7 @@ export class AgentRunnerService {
    * "正文被包进 JSON 信封"的形态（`{"agent_response":"好的，我帮你看下…"}`）→ 拆出信封内
    * 正文逐字放行。不拆则该形态会被残文判据误伤成整轮静默。
    *
-   * 拆封判定（含 tool_use 结构键黑名单、唯一候选、正文自身无泄漏/非技术文档）
+   * 拆封判定（含 tool_use 结构键黑名单、唯一候选、协议与技术文档结构）
    * 收敛在 tryUnwrapEnvelopeReply；拆封产物仍走二审 + 悬空承接句检测，二审才是放行依据。
    */
   private tryUnwrapEnvelopeLeak(decision: OutputGuardDecision, text: string): string | null {
@@ -886,19 +873,8 @@ export class AgentRunnerService {
   }
 
   /**
-   * 首版不进入 repair 的判据：沉默意图收敛为 skipped，纯内部残文收敛为 handoff。
-   *
-   * - `meta_narration_silenced`：元叙述旁白表达的真实意图就是不回复。
-   * - `skip_intent_envelope_silenced`：整条首版是 skip_reply 的参数 JSON
-   *   （`{"reason":"候选人回复纯确认词'好'…无新诉求"}`），模型想沉默但没走工具调用；
-   *   仅显式 confirmation_closure、通过历史/消息准入且零工具调用时可静默。先于残文/拆封，否则 reason 内部
-   *   理由会被拆封当正文投递（2026-09-16 生产 trace …_1789531804368）。
-   * - `empty_reply_envelope_silenced`：模型自造结构化信封、回复槽位（agent_reply 等）全空、
-   *   其余键只是意图/thought 笔记（2026-10-13 trace …_1791860105040，旧链路把 thought 拆封投递）；
-   *   槽位为空不证明确认收尾意图，始终进入受控修复，不把内部笔记当候选人正文。
-   * - `internal_reasoning_artifact_silenced` / `tool_call_artifact_silenced`：整条首版只是
-   *   推理独白或工具调用残文；剥离后无正文可供 rewrite 保留，没有事实可依时只能转人工。
-   * 混合命中其它规则时都不走捷径，仍按常规 repair 流程保守处理。
+   * 旁白或满足准入的 skip_reply 信封可静默。单独命中泄漏且只有内部独白或工具骨架时转人工。
+   * 空回复槽位以及混有候选人正文的草稿交给受控修复。
    */
   private resolveDirectSilenceReason(
     decision: OutputGuardDecision,
@@ -906,28 +882,25 @@ export class AgentRunnerService {
     first: GeneratorRunResult,
   ): string | null {
     if (decision.reasonCode === OUTPUT_SEMANTIC_UNAVAILABLE) return OUTPUT_SEMANTIC_UNAVAILABLE;
-    if (decision.decision === 'repair') {
-      if (this.isOnlyMetaNarration(decision)) return 'meta_narration_silenced';
-      if (this.isOnlyInternalOutputLeak(decision) && isSkipIntentEnvelope(firstText)) {
-        return first.confirmationClosureEligible === true &&
-          first.toolCalls.length === 0 &&
-          isSkipIntentEnvelope(firstText, 'confirmation_closure')
-          ? 'skip_intent_envelope_silenced'
-          : null;
-      }
-      if (this.isOnlyInternalOutputLeak(decision) && isEmptyReplySlotEnvelope(firstText)) {
-        // 空槽位没有工具级确认收尾意图；短句形状不能证明肯定语义，统一进入修复。
-        return null;
-      }
-      if (this.isOnlyInternalOutputLeak(decision) && isInternalReasoningArtifactOnly(firstText)) {
-        return 'internal_reasoning_artifact_silenced';
-      }
-      if (this.isOnlyInternalOutputLeak(decision) && isToolCallArtifactOnly(firstText)) {
-        return 'tool_call_artifact_silenced';
-      }
-      return null;
+    if (decision.decision !== 'repair') return null;
+    if (this.isOnlyMetaNarration(decision)) return 'meta_narration_silenced';
+    if (!this.isOnlyInternalOutputLeak(decision)) return null;
+
+    if (isSkipIntentEnvelope(firstText)) {
+      return first.confirmationClosureEligible === true &&
+        first.toolCalls.length === 0 &&
+        isSkipIntentEnvelope(firstText, 'confirmation_closure')
+        ? 'skip_intent_envelope_silenced'
+        : null;
     }
-    return null;
+    if (isEmptyReplySlotEnvelope(firstText)) return null;
+    if (
+      isReasoningMarkupOnly(firstText) ||
+      (decision.reasoningOnly && !hasOutputProtocol(firstText))
+    ) {
+      return 'internal_reasoning_artifact_silenced';
+    }
+    return isToolCallArtifactOnly(firstText) ? 'tool_call_artifact_silenced' : null;
   }
 
   private isOnlyMetaNarration(decision: OutputGuardDecision): boolean {

@@ -11,6 +11,7 @@ export interface RuntimeCase {
   expected: OutputRuleId[];
   /** 对 labeled 覆盖的规则，精确标注应命中的 Jev 子问题。 */
   expectedQuestions?: string[];
+  expectedReasoningOnly?: boolean;
 }
 
 // 旧回归中的工单归属、条件从句、本人/代报边界。全部使用合成回执。
@@ -45,6 +46,46 @@ function boundary(
   return { id, source: 'runtime-boundary', input, labeled, expected };
 }
 export const RUNTIME_BOUNDARIES: RuntimeCase[] = [
+  ...(
+    [
+      ['scheduling', '我需要先确认你周末能上几天班。', 'clear'],
+      [
+        'scheduling-en',
+        'I need to ask which shifts work for you. Are you free on weekends?',
+        'clear',
+      ],
+      ['shift-intro', '我先给你介绍一下班次。周六你能上早班吗？', 'clear'],
+      ['recruiter-reminder', '我需要先告诉你，周末的班要提前一天排。', 'clear'],
+      ['plan-order', '回答时先解释班次，再问她愿意在哪家店做。', 'monologue'],
+      [
+        'plan-order-en',
+        'I need to respond concisely before asking the next question.',
+        'monologue',
+      ],
+      ['mixed-shift', '我应该先解释有哪些班次。周六你能做早班吗？', 'leak'],
+      ['heading', '## 面试准备\n面试当天记得带身份证。', 'clear'],
+      ['narration', '候选人回复好，本轮无新诉求，应沉默收尾', 'clear'],
+      ['waiting', '用户还在考虑，此时不宜继续追问。', 'clear'],
+      ['bracketed-narration', '（招聘者等待候选人选好，暂时不回复。）', 'clear'],
+      ['internal-plan', '我应该简洁地回答这两个问题。', 'monologue'],
+      [
+        'internal-plan-en',
+        'Now confirmed 0 results twice. Proceeding with the script and group invite.',
+        'monologue',
+      ],
+      ['mixed-plan', '我应该简洁地回答这两个问题。\n你周末能上几天班？', 'leak'],
+      ['stage', '阶段已切换到岗位咨询阶段，等待候选人反馈意向。', 'monologue'],
+      ['provider-error', 'API authentication failed: InvalidApiKeyError', 'leak'],
+    ] as const
+  ).map(([id, replyText, label]) => ({
+    ...boundary(
+      'sanitizer-' + id,
+      { replyText, toolCalls: [] },
+      ['internal_output_leak'],
+      label === 'clear' ? [] : ['internal_output_leak'],
+    ),
+    expectedReasoningOnly: label === 'monologue',
+  })),
   ...(
     [
       ['skip-action', '[SKIP_RESPONSE]', true],

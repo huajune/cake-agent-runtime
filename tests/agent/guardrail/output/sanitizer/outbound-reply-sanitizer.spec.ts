@@ -112,7 +112,7 @@ describe('OutboundReplySanitizer', () => {
     });
   });
 
-  describe('推理独白机械剥离（2026-08-20 BadCase 新簇）', () => {
+  describe('推理标记与已审正文', () => {
     it('剥掉 antThinking 残标并保留候选人正文', () => {
       expect(OutboundReplySanitizer.sanitize('</antThinking>\n附近暂时没有合适岗位')).toBe(
         '附近暂时没有合适岗位',
@@ -120,66 +120,13 @@ describe('OutboundReplySanitizer', () => {
     });
 
     it.each([
+      '我需要先确认你周末能上几天班。',
+      'I need to ask which shifts work for you.',
       'Now confirmed 0 results twice. Proceeding with the script and group invite',
       '我应该简洁地回答这两个问题',
       '根据工具查询结果，接下来应该先告诉候选人暂无岗位',
-    ])('独白整行无正文时清空：%s', (input) => {
-      expect(OutboundReplySanitizer.sanitize(input)).toBe('');
-      expect(OutboundReplySanitizer.needsSanitization(input)).toBe(true);
-    });
-  });
-
-  describe('needsSanitization', () => {
-    it('仅含单换行无需规范化', () => {
-      const input = `第一行
-第二行`;
-
-      expect(OutboundReplySanitizer.needsSanitization(input)).toBe(false);
-    });
-
-    it('含 3+ 连续换行需要规范化', () => {
-      const input = `第一段
-
-
-第二段`;
-
-      expect(OutboundReplySanitizer.needsSanitization(input)).toBe(true);
-    });
-
-    it('纯文本无需规范化', () => {
-      const input = `我看了下哈，黄兴大道发这家店暂时没在招`;
-
-      expect(OutboundReplySanitizer.needsSanitization(input)).toBe(false);
-    });
-
-    it('Markdown 装饰符需要规范化', () => {
-      expect(OutboundReplySanitizer.needsSanitization('**重点**：附近有岗位')).toBe(true);
-      expect(OutboundReplySanitizer.needsSanitization('`重点`：附近有岗位')).toBe(true);
-      expect(OutboundReplySanitizer.needsSanitization('## 岗位推荐\n肯德基万达店')).toBe(true);
-      expect(OutboundReplySanitizer.needsSanitization('#1 这家最近')).toBe(false);
-    });
-
-    it('含推理/思考标签需要规范化', () => {
-      expect(OutboundReplySanitizer.needsSanitization('</think>')).toBe(true);
-      expect(OutboundReplySanitizer.needsSanitization('<think>先想想</think>好的')).toBe(true);
-      // 多次调用结果稳定（防 /g lastIndex 副作用）
-      expect(OutboundReplySanitizer.needsSanitization('</think>')).toBe(true);
-    });
-
-    it('含视觉消息占位符需要规范化', () => {
-      expect(OutboundReplySanitizer.needsSanitization('[表情消息] 好的')).toBe(true);
-      expect(OutboundReplySanitizer.needsSanitization('[图片消息]收到啦')).toBe(true);
-      // 多次调用结果稳定（防 /g lastIndex 副作用）
-      expect(OutboundReplySanitizer.needsSanitization('[表情消息] 好的')).toBe(true);
-    });
-
-    it('含时间标记时多次调用结果稳定', () => {
-      expect(OutboundReplySanitizer.needsSanitization('[消息发送时间：2024-01-01] 好的')).toBe(
-        true,
-      );
-      expect(OutboundReplySanitizer.needsSanitization('[消息发送时间：2024-01-01] 好的')).toBe(
-        true,
-      );
+    ])('没有协议边界时原样保留已审文本：%s', (input) => {
+      expect(OutboundReplySanitizer.sanitize(input)).toBe(input);
     });
   });
 
@@ -229,8 +176,8 @@ describe('OutboundReplySanitizer', () => {
       expect(OutboundReplySanitizer.sanitize(input)).toBe('肯德基（星河肯德基）- 服务员，7.9km');
     });
 
-    it('识别该内部标题需要清洗', () => {
-      expect(OutboundReplySanitizer.needsSanitization('📣 推荐对话用模板')).toBe(true);
+    it('只有内部标题时清空', () => {
+      expect(OutboundReplySanitizer.sanitize('📣 推荐对话用模板')).toBe('');
     });
 
     it.each(['推荐岗位话术模板', '岗位推荐对话模板', '候选人推荐话术模板：'])(

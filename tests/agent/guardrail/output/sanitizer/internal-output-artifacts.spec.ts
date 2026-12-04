@@ -1,40 +1,34 @@
 import {
-  detectOutputLeak,
+  hasOutputProtocol,
   hasTechnicalDocumentationShape,
-  isInternalReasoningArtifactOnly,
+  isReasoningMarkupOnly,
   isToolCallArtifactOnly,
-  stripInternalReasoningArtifacts,
+  stripReasoningMarkup,
   stripMarkdownCodeFences,
   isSkipIntentEnvelope,
   isEmptyReplySlotEnvelope,
   tryUnwrapEnvelopeReply,
 } from '@agent/guardrail/output/sanitizer/internal-output-artifacts';
 
-describe('internal reasoning artifacts — 2026-08-20 production cluster', () => {
+describe('stripReasoningMarkup', () => {
+  it.each(['think', 'antThinking', 'analysis', 'reasoning'])(
+    'strips only the explicit %s markup',
+    (tag) => {
+      const tagged = `<${tag}>我应该先确认排班</${tag}>`;
+      const reply = '我需要先确认你周末能上几天班。';
+      expect(isReasoningMarkupOnly(tagged)).toBe(true);
+      expect(isReasoningMarkupOnly(`</${tag}>`)).toBe(true);
+      expect(isReasoningMarkupOnly(tagged + reply)).toBe(false);
+      expect(stripReasoningMarkup(tagged + reply)).toBe(reply);
+    },
+  );
   it.each([
-    '</antThinking>',
-    'Now confirmed 0 results twice. Proceeding with the script and group invite',
+    '我需要先确认你周末能上几天班。',
     '我应该简洁地回答这两个问题',
-    '根据工具查询结果，接下来应该先告诉候选人暂无岗位',
-  ])('detects evidence-backed leak form: %s', (draft) => {
-    expect(detectOutputLeak(draft)).not.toBeNull();
-    expect(isInternalReasoningArtifactOnly(draft)).toBe(true);
-  });
-
-  it('strips only the leaked line and preserves candidate-facing content verbatim', () => {
-    const draft = [
-      'Now confirmed 0 results twice. Proceeding with the script and group invite',
-      '目前附近暂时没有合适岗位，有新岗位我再及时告诉你。',
-    ].join('\n');
-    expect(stripInternalReasoningArtifacts(draft)).toBe(
-      '目前附近暂时没有合适岗位，有新岗位我再及时告诉你。',
-    );
-  });
-
-  it('does not treat ordinary first-person recruiter wording as internal reasoning', () => {
-    const reply = '我先帮你看看附近的岗位，你比较想做餐饮还是零售呀？';
-    expect(detectOutputLeak(reply)).toBeNull();
-    expect(stripInternalReasoningArtifacts(reply)).toBe(reply);
+    'Now confirmed 0 results twice. Proceeding with the script and group invite',
+  ])('leaves unmarked speech to Jev: %s', (reply) => {
+    expect(stripReasoningMarkup(reply)).toBe(reply);
+    expect(isReasoningMarkupOnly(reply)).toBe(false);
   });
 });
 
@@ -56,8 +50,7 @@ describe('stripMarkdownCodeFences', () => {
     expect(stripped).toContain('姓名：');
     expect(stripped).toContain('联系方式：');
     expect(stripped).not.toContain('```');
-    // 剥离后不再命中泄漏词库——这是 runner 确定性快通道的放行前提
-    expect(detectOutputLeak(stripped)).toBeNull();
+    expect(hasOutputProtocol(stripped)).toBe(false);
   });
 
   it('keeps trailing content when the fence marker shares a line with text', () => {
@@ -78,7 +71,7 @@ describe('stripMarkdownCodeFences', () => {
 
   it('does not clear other leak patterns: tool-name leak still detected after stripping', () => {
     const stripped = stripMarkdownCodeFences('```json\n{"name":"duliday_job_list"}\n```');
-    expect(detectOutputLeak(stripped)).not.toBeNull();
+    expect(hasOutputProtocol(stripped)).toBe(true);
   });
 });
 
@@ -222,11 +215,11 @@ describe('tryUnwrapEnvelopeReply', () => {
     ).toBeNull();
   });
 
-  it('正文自身带泄漏形态时不拆', () => {
+  it('拆出唯一正文交给 Jev 二审，留有工具协议的正文走常规修复', () => {
+    const stage = '阶段已切换到岗位咨询阶段，等待候选人反馈意向信息';
+    expect(tryUnwrapEnvelopeReply(JSON.stringify({ agent_response: stage }))).toBe(stage);
     expect(
-      tryUnwrapEnvelopeReply(
-        '{"agent_response":"阶段已切换到岗位咨询阶段，等待候选人反馈意向信息"}',
-      ),
+      tryUnwrapEnvelopeReply('{"agent_response":"下一步执行 duliday_job_list 查询岗位"}'),
     ).toBeNull();
   });
 
@@ -334,7 +327,7 @@ describe('hasTechnicalDocumentationShape', () => {
       ].join('\n'),
     );
 
-    expect(detectOutputLeak(stripped)).toBeNull(); // 剥完词库确实不再命中——正是旧快通道放行的原因
+    expect(hasOutputProtocol(stripped)).toBe(false);
     expect(hasTechnicalDocumentationShape(stripped)).toBe(true);
   });
 
@@ -365,7 +358,7 @@ describe('hasTechnicalDocumentationShape', () => {
  * 泄漏检测与残文剥离必须共用 TOOL_CALL_XML_TAG_SOURCE，
  * 确保 `</function_calls>` 等新形态不会只在一侧生效。
  */
-describe('detectOutputLeak — 工具调用 XML 标签', () => {
+describe('hasOutputProtocol — 工具调用 XML 标签', () => {
   it.each([
     '</function_calls>',
     '<function_calls>',
@@ -375,14 +368,14 @@ describe('detectOutputLeak — 工具调用 XML 标签', () => {
     '<invoke name="foo">',
     '</thinking>',
   ])('命中工具调用标签形态：%s', (draft) => {
-    expect(detectOutputLeak(draft)).not.toBeNull();
+    expect(hasOutputProtocol(draft)).toBe(true);
   });
 
   it('放行不含工具调用标签的正常候选人话术', () => {
-    expect(detectOutputLeak('好的，你在哪个区呀？我帮你看看附近的岗位')).toBeNull();
-    expect(detectOutputLeak('薪资是基础 24 元/时，月工时超 40 小时的部分 26 元/时')).toBeNull();
+    expect(hasOutputProtocol('好的，你在哪个区呀？我帮你看看附近的岗位')).toBe(false);
+    expect(hasOutputProtocol('薪资是基础 24 元/时，月工时超 40 小时的部分 26 元/时')).toBe(false);
     // 中文正文里出现半角尖括号不应被误判成标签
-    expect(detectOutputLeak('面试时间 10:00 <到> 12:00 之间都可以')).toBeNull();
+    expect(hasOutputProtocol('面试时间 10:00 <到> 12:00 之间都可以')).toBe(false);
   });
 });
 
@@ -390,130 +383,21 @@ describe('detectOutputLeak — 工具调用 XML 标签', () => {
  * 2026-09-02 生产两例：推理/自检以段落形态混进正文，旧词库（标签/独白整行）全部穿透。
  * 只补检测信号，命中走既有 repair；不做段落切割。
  */
-describe('reasoning / self-check sections — 2026-09-02 production pair', () => {
-  // batch_6a97e69dce406a6aeeff0260_1788340087325
-  const TRAILING_SELF_CHECK = [
-    '餐饮类工作都需要食品健康证，具体办理方式以门店要求为准，一般自费办理，费用100元左右。',
-    '',
-    '你倾向哪家店？我帮你确认下具体流程。',
-    '',
-    '---',
-    '',
-    '自检说明：',
-    '',
-    '1. 先回答候选人当前问题：候选人问健康证是门店提供还是自己办，我如实说明"以门店要求为准"。',
-    '',
-    '4. 简洁表达：控制在120字内，没有冗余信息。',
-  ].join('\n');
-  // batch_6a9789a5ce406a6aee533105_1788316206463
-  const LEADING_REASONING = [
-    '<antmlinking>',
-    '查到了附近只有1个岗位：',
-    '',
-    '按规则，推荐时要把班次、薪资、要求、距离都展示出来。',
-    '',
-    '---',
-    '',
-    '三台子附近目前有一家必胜客在招小时工，离你大概1.6公里。',
-  ].join('\n');
-
-  it('trailing self-check section is a leak signal, not an artifact-only reply', () => {
-    expect(detectOutputLeak(TRAILING_SELF_CHECK)).not.toBeNull();
-    expect(isInternalReasoningArtifactOnly(TRAILING_SELF_CHECK)).toBe(false);
-    expect(isToolCallArtifactOnly(TRAILING_SELF_CHECK)).toBe(false);
-  });
-
-  it('malformed antml reasoning tag is a leak signal, not an artifact-only reply', () => {
-    expect(detectOutputLeak(LEADING_REASONING)).not.toBeNull();
-    expect(isInternalReasoningArtifactOnly(LEADING_REASONING)).toBe(false);
-    expect(isToolCallArtifactOnly(LEADING_REASONING)).toBe(false);
-  });
-
-  it('a lone antml tag is still an artifact-only reply', () => {
+describe('tool protocol and ordinary text', () => {
+  it('keeps readable text alongside a malformed tool tag for repair', () => {
+    expect(isToolCallArtifactOnly('<antmlinking>先回答候选人的问题')).toBe(false);
     expect(isToolCallArtifactOnly('<antmlinking>')).toBe(true);
   });
 
-  it.each([
-    '自检说明：',
-    '自检',
-    '自检通过',
-    '【自检】',
-    '## 自检清单',
-    '**自我检查**',
-    '发送前自检：',
-    '思考过程：',
-    'Self-check:',
-  ])('heading line form is a leak signal: %s', (heading) => {
-    expect(detectOutputLeak(`好的，我帮你看下。\n\n${heading}\n1. 已回答问题`)).not.toBeNull();
-  });
-
-  it('generic "说明：/分析：" lines, inline 自检 wording and job-card rule lines are not signals', () => {
-    expect(detectOutputLeak('说明：\n面试当天带身份证')).toBeNull();
-    expect(detectOutputLeak('分析：这家店离你 2km')).toBeNull();
-    expect(detectOutputLeak('入职前门店会自检一遍资料，你不用担心')).toBeNull();
-    expect(
-      detectOutputLeak('松江印象城店\n班次：11:00-15:00\n\n---\n\n松江大学城店\n班次：13:00-15:00'),
-    ).toBeNull();
-  });
+  it.each(['自检说明：', 'API 密钥错误', '## 岗位推荐', '阶段已切换到岗位咨询阶段'])(
+    'does not classify unmarked wording as protocol: %s',
+    (text) => {
+      expect(hasOutputProtocol(text)).toBe(false);
+      expect(isToolCallArtifactOnly(text)).toBe(false);
+    },
+  );
 });
 
-// 2026-10-16 生产 trace batch_6ad1b1a2ce406a6aeedb235e_1792130951637（BadCase 复核 [02]）：零工具回合
-// 模型正文写成「## API密钥错误 … ANTHROPIC_API_KEY … console.anthropic.com」五段原样投递，守卫 pass。
-describe('provider/auth error wording and heading-start replies — 2026-10-16 API key leak', () => {
-  const PRODUCTION_LEAK = [
-    '## API密钥错误',
-    '',
-    '您的API密钥无效或已过期。请检查：',
-    '',
-    '1. 密钥是否正确 - 确保复制了完整的API密钥',
-    '2. 密钥是否有效 - 检查账户余额和密钥状态',
-    '3. 环境变量配置 - 确认ANTHROPIC_API_KEY设置正确',
-    '',
-    '如需获取API密钥，请访问 [Anthropic Console](https://console.anthropic.com/)',
-  ].join('\n');
-
-  it('the production reply is a leak and is NOT an artifact-only reply (goes to rewrite, not silence)', () => {
-    expect(detectOutputLeak(PRODUCTION_LEAK)).not.toBeNull();
-    expect(isToolCallArtifactOnly(PRODUCTION_LEAK)).toBe(false);
-    expect(isInternalReasoningArtifactOnly(PRODUCTION_LEAK)).toBe(false);
-  });
-
-  it.each([
-    '您的API密钥无效或已过期',
-    '您的 API 密钥无效',
-    'api key 配置有误',
-    'API_KEY 没有设置',
-    '请确认 ANTHROPIC_API_KEY 设置正确',
-    '请访问 console.anthropic.com 获取',
-    '环境变量配置不正确',
-    'InvalidApiKeyError',
-    'error_type: invalid_api_key',
-  ])('provider/auth error wording is a leak signal: %s', (text) => {
-    expect(detectOutputLeak(`好的，${text}`)).not.toBeNull();
-  });
-
-  it('a reply that starts with a markdown heading is a leak signal', () => {
-    expect(detectOutputLeak('## 岗位推荐\n肯德基万达店在招服务员')).not.toBeNull();
-    expect(detectOutputLeak('  # 说明\n面试带身份证')).not.toBeNull();
-    expect(detectOutputLeak('###### 六级标题\n正文')).not.toBeNull();
-  });
-
-  it('headings in the middle of a reply and bare # characters are not signals', () => {
-    expect(detectOutputLeak('好的，我帮你看下。\n\n## 岗位一\n肯德基万达店')).toBeNull();
-    expect(detectOutputLeak('#1 这家店离你最近')).toBeNull();
-    expect(detectOutputLeak('#岗位 不带空格不算标题')).toBeNull();
-  });
-
-  it('ordinary wording about 钥匙/接口/密码 is not a leak', () => {
-    expect(detectOutputLeak('门店钥匙由店长保管，你不用担心')).toBeNull();
-    expect(detectOutputLeak('登录密码记得保存好哈')).toBeNull();
-    expect(detectOutputLeak('这个岗位需要会用打印机和复印机')).toBeNull();
-  });
-});
-
-// 2026-10-13 生产 trace batch_6acc9726ce406a6aee0927a5_1791860105040（guardrail_review_records#19522，复核 [12]）：
-// 首版是 `{"agent_reply":"","candidate_intention":"确认收尾","thought":"候选人回复"好"是纯确认词…应沉默收尾"}`，
-// 旧拆封取「唯一 ≥6 汉字值」= thought 当正文投递，二审只认括号旁白于是放行。
 describe('envelope reply slots and internal-note keys — 2026-10-13 thought leak', () => {
   const PRODUCTION_ENVELOPE = JSON.stringify({
     agent_reply: '',
@@ -526,7 +410,7 @@ describe('envelope reply slots and internal-note keys — 2026-10-13 thought lea
     expect(tryUnwrapEnvelopeReply(PRODUCTION_ENVELOPE)).toBeNull();
     expect(isEmptyReplySlotEnvelope(PRODUCTION_ENVELOPE)).toBe(true);
     expect(isSkipIntentEnvelope(PRODUCTION_ENVELOPE)).toBe(false);
-    expect(detectOutputLeak(PRODUCTION_ENVELOPE)).not.toBeNull();
+    expect(hasOutputProtocol(PRODUCTION_ENVELOPE)).toBe(true);
   });
 
   it.each([

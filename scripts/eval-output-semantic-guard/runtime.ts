@@ -154,6 +154,10 @@ export async function evaluateRuntime(
       questionScores,
       expectedQuestions: sample.expectedQuestions?.slice().sort(),
       questionHits,
+      ...(sample.expectedReasoningOnly !== undefined && {
+        expectedReasoningOnly: sample.expectedReasoningOnly,
+        reasoningOnly: result.reasoningOnly === true,
+      }),
       errors,
       latencyMs: Date.now() - start,
     });
@@ -167,8 +171,12 @@ export async function evaluateRuntime(
     throw new Error('Unavailable Jev decisions recorded in the evaluation results');
   const mismatches = rows.filter(
     (row) =>
-      row.expectedQuestions &&
-      JSON.stringify(row.expectedQuestions) !== JSON.stringify(row.questionHits),
+      (row.expectedQuestions &&
+        JSON.stringify(row.expectedQuestions) !== JSON.stringify(row.questionHits)) ||
+      (row.expectedReasoningOnly !== undefined &&
+        (row.expectedReasoningOnly !== row.reasoningOnly ||
+          row.expected.includes('internal_output_leak') !==
+            row.hits.includes('internal_output_leak'))),
   );
   if (mismatches.length)
     throw new Error('Unexpected atomic decisions: ' + mismatches.map((row) => row.id).join(', '));

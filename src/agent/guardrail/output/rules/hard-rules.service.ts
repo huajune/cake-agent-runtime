@@ -90,6 +90,7 @@ interface RuleCheckResult {
   /** 仅 override 真正作用到命中时返回；off 命中即使被丢弃也保留此审计信号。 */
   overrideHits?: HardRuleOverrideHit[];
   semanticUnavailable?: TypesafeErrorKind;
+  reasoningOnly?: true;
 }
 
 /**
@@ -131,9 +132,12 @@ export class HardRulesService {
       ...local,
       ...detectSemanticOutputFindings(semantic.scores, toolCalls),
     ]);
-    return semantic.status === 'unavailable'
-      ? { ...result, semanticUnavailable: semantic.errorKind }
-      : result;
+    if (semantic.status === 'unavailable')
+      return { ...result, semanticUnavailable: semantic.errorKind };
+    if (semantic.reasoningOnly && !params.hardRuleOverrides?.internal_output_leak) {
+      return { ...result, reasoningOnly: true };
+    }
+    return result;
   }
 
   private resolve(params: RuleCheckInput, contradictions: RuleContradiction[]): RuleCheckResult {

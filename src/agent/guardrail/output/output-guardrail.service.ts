@@ -342,6 +342,7 @@ export class OutputGuardrailService {
         violations: actionable.map((rule) => this.ruleToViolation(rule)),
         ruleIds,
         blockedRuleIds,
+        ...(ruleResult.reasoningOnly && { reasoningOnly: true }),
         // 任一不可发送命中声明 replan，本轮修复即为同参重生成：首版整体作废，局部重写没有意义。
         repairMode: actionable.some((rule) => rule.repairMode === GUARDRAIL_REPAIR_MODE.REPLAN)
           ? GUARDRAIL_REPAIR_MODE.REPLAN
@@ -471,4 +472,6 @@ export interface OutputGuardDecision {
   reasonCode?: string;
   overrideMarkers?: string[];
   deterministicReply?: string;
+  /** Jev 判整条草稿只有内部独白，供 Runner 处置无可用正文的首版。 */
+  reasoningOnly?: true;
 }

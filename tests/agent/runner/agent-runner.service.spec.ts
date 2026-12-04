@@ -1398,47 +1398,57 @@ describe('AgentRunnerService.runInboundTurn', () => {
     );
   });
 
-  it('mixed reasoning leak is stripped deterministically and archived', async () => {
-    const draft = [
-      '我应该简洁地回答这两个问题',
-      '附近暂时没有合适岗位，有新岗位我及时告诉你。',
-    ].join('\n');
-    generator.invoke.mockResolvedValueOnce(makeResult({ text: draft }));
-    outputGuard.check
-      .mockResolvedValueOnce({
-        decision: 'repair',
-        riskLevel: 'high',
-        violations: [
-          {
-            type: 'internal_output_leak',
-            evidence: '回复疑似泄漏推理独白',
-            suggestion: '删除泄漏内容',
-            allowFailOpen: false,
-            repairMode: 'rewrite',
-          },
-        ],
-        ruleIds: ['internal_output_leak'],
-        blockedRuleIds: ['internal_output_leak'],
-        repairMode: 'rewrite',
-      })
-      .mockResolvedValueOnce(passDecision);
-
-    const outcome = await service.runInboundTurn({
-      sessionRef,
-      input: { text: '附近有岗位吗' },
-      context: { messageId: 'trace-reasoning-strip-1' },
-    });
-
-    expect(replyRepairAgent.repair).not.toHaveBeenCalled();
-    expect(outcome.reply?.text).toBe('附近暂时没有合适岗位，有新岗位我及时告诉你。');
-    expect(guardrailReviews.recordReview).toHaveBeenCalledWith(
-      expect.objectContaining({
-        finalOutcome: 'reply',
-        reasonCode: 'internal_reasoning_stripped',
-        repaired: true,
+  it('delivers the reviewed scheduling question without deleting it at turn end', async () => {
+    const reply = '我需要先确认你周末能上几天班。';
+    generator.invoke.mockResolvedValueOnce(
+      makeResult({
+        text: reply,
+        responseMessages: [{ role: 'assistant', content: [{ type: 'text', text: reply }] }],
       }),
     );
+    outputGuard.check.mockImplementation((input) => actualOutputGuard.check(input));
+    const outcome = await service.runInboundTurn({ sessionRef, input: { text: '周末可以' } });
+    expect(outcome.kind).toBe('reply');
+    expect(outcome.reply?.text).toBe(reply);
+    expect(outcome.generatedText).toBe(reply);
+    expect(outcome.responseMessages).toEqual([
+      { role: 'assistant', content: [{ type: 'text', text: reply }] },
+    ]);
+    expect(replyRepairAgent.repair).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['<analysis>我应该简洁地回答这两个问题</analysis>', 0],
+    ['我应该简洁地回答这两个问题', 1],
+  ] as const)(
+    'preserves the candidate reply and reviews the repair of %s',
+    async (intro, repairs) => {
+      const reply = '附近暂时没有合适岗位，有新岗位我及时告诉你。';
+      generator.invoke.mockResolvedValueOnce(makeResult({ text: intro + '\n' + reply }));
+      semantic.assess.mockResolvedValueOnce({
+        status: 'ok',
+        scores: { internal_output_leak: 0.95 },
+      });
+      outputGuard.check.mockImplementation((input) => actualOutputGuard.check(input));
+      replyRepairAgent.repair.mockResolvedValueOnce(reply);
+
+      const outcome = await service.runInboundTurn({
+        sessionRef,
+        input: { text: '附近有岗位吗' },
+        context: { messageId: 'trace-mixed-reasoning' },
+      });
+      expect(replyRepairAgent.repair).toHaveBeenCalledTimes(repairs);
+      expect(outputGuard.check).toHaveBeenNthCalledWith(2, expect.objectContaining({ reply }));
+      expect(outcome.reply?.text).toBe(reply);
+      expect(guardrailReviews.recordReview).toHaveBeenCalledWith(
+        expect.objectContaining({
+          finalOutcome: 'reply',
+          repaired: true,
+          ...(repairs === 0 && { reasonCode: 'internal_reasoning_stripped' }),
+        }),
+      );
+    },
+  );
 
   it('trailing self-check section goes through the existing repair path (batch …_1788340087325)', async () => {
     generator.invoke.mockResolvedValueOnce(
@@ -1482,41 +1492,37 @@ describe('AgentRunnerService.runInboundTurn', () => {
     );
   });
 
-  it('reasoning-only leak converges to logged silence without repair', async () => {
-    generator.invoke.mockResolvedValueOnce(makeResult({ text: '</antThinking>' }));
-    outputGuard.check.mockResolvedValueOnce({
-      decision: 'repair',
-      riskLevel: 'high',
-      violations: [
-        {
-          type: 'internal_output_leak',
-          evidence: '回复疑似泄漏推理残标',
-          suggestion: '删除泄漏内容',
-          allowFailOpen: false,
-          repairMode: 'rewrite',
-        },
-      ],
-      ruleIds: ['internal_output_leak'],
-      blockedRuleIds: ['internal_output_leak'],
-      repairMode: 'rewrite',
-    });
+  it.each([
+    ['</antThinking>', false],
+    ['根据工具查询结果，接下来应该先告诉候选人暂无岗位。', true],
+  ] as const)(
+    'hands off a pure reasoning tag or Jev-confirmed monologue: %s',
+    async (text, reasoningOnly) => {
+      generator.invoke.mockResolvedValueOnce(makeResult({ text }));
+      semantic.assess.mockResolvedValueOnce({
+        status: 'ok',
+        scores: { internal_output_leak: 0.95 },
+        reasoningOnly,
+      });
+      outputGuard.check.mockImplementation((input) => actualOutputGuard.check(input));
 
-    const outcome = await service.runInboundTurn({
-      sessionRef,
-      input: { text: '在吗' },
-      context: { messageId: 'trace-reasoning-silence-1' },
-    });
+      const outcome = await service.runInboundTurn({
+        sessionRef,
+        input: { text: '在吗' },
+        context: { messageId: 'trace-reasoning-silence-1' },
+      });
 
-    expect(outcome.kind).toBe('handoff');
-    expect(replyRepairAgent.repair).not.toHaveBeenCalled();
-    expect(guardrailReviews.recordReview).toHaveBeenCalledWith(
-      expect.objectContaining({
-        finalOutcome: 'handoff',
-        reasonCode: 'internal_reasoning_artifact_silenced',
-        repaired: false,
-      }),
-    );
-  });
+      expect(outcome.kind).toBe('handoff');
+      expect(replyRepairAgent.repair).not.toHaveBeenCalled();
+      expect(guardrailReviews.recordReview).toHaveBeenCalledWith(
+        expect.objectContaining({
+          finalOutcome: 'handoff',
+          reasonCode: 'internal_reasoning_artifact_silenced',
+          repaired: false,
+        }),
+      );
+    },
+  );
 
   // 2026-08-04 审计 P0-1（trace …_1785489639414）：首版整条只有"让同事确认"承诺，
   // 删承诺后无内容可保留，rewrite 曾编出"衣服方面店里没有特殊要求"投递。该形态
@@ -1806,6 +1812,26 @@ describe('AgentRunnerService.runInboundTurn', () => {
       finalOutcome: 'reply',
       reasonCode: 'envelope_unwrapped',
     });
+  });
+
+  it('hands off when Jev rejects the text inside a JSON reply slot on second review', async () => {
+    const reply = '阶段已切换到岗位咨询阶段，等待候选人反馈意向。';
+    generator.invoke.mockResolvedValueOnce(
+      makeResult({ text: JSON.stringify({ agent_response: reply }) }),
+    );
+    semantic.assess
+      .mockResolvedValueOnce({ status: 'ok', scores: { internal_output_leak: 0.95 } })
+      .mockResolvedValueOnce({
+        status: 'ok',
+        scores: { internal_output_leak: 0.95 },
+        reasoningOnly: true,
+      });
+    outputGuard.check.mockImplementation((input) => actualOutputGuard.check(input));
+    const outcome = await service.runInboundTurn({ sessionRef, input: { text: '怎么安排？' } });
+    expect(outputGuard.check).toHaveBeenNthCalledWith(2, expect.objectContaining({ reply }));
+    expect(replyRepairAgent.repair).not.toHaveBeenCalled();
+    expect(outcome.kind).toBe('handoff');
+    expect(outcome.reply).toBeUndefined();
   });
 
   it('real output guard keeps unwrapped narration as observation only', async () => {

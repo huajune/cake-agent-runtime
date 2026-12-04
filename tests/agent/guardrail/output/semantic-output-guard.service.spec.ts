@@ -190,6 +190,31 @@ describe('出站 Jev 的真实调度和规则处置', () => {
       },
     },
   };
+  it('只有整条草稿得分达标才标记纯独白，保留用户可见的预检表单', async () => {
+    const input = { ...base, replyText: '我应该先询问排班。' };
+    const only = 'internal_output_leak__reasoning_only';
+    score.mockImplementation(async (q) =>
+      signed(q, { [only]: 0.699, internal_output_leak__model_instruction: 0.91 }),
+    );
+    expect((await rules.check(input)).reasoningOnly).toBeUndefined();
+    score.mockImplementation(async (q) => signed(q, { [only]: 0.7 }));
+    expect((await rules.check(input)).reasoningOnly).toBe(true);
+    for (const mode of ['off', 'observe'] as const) {
+      const downgraded = await rules.check({
+        ...input,
+        hardRuleOverrides: { internal_output_leak: mode },
+      });
+      expect(downgraded.reasoningOnly).toBeUndefined();
+    }
+    const withForm = await rules.check({
+      ...input,
+      replyText: '籍贯：\n' + input.replyText,
+      toolCalls: [precheck],
+    });
+    expect(withForm.contradictions.map((c) => c.ruleId)).toContain('internal_output_leak');
+    expect(withForm.reasoningOnly).toBeUndefined();
+  });
+
   it('表单字段逐行豁免，候选人身份和工具私有字段不进请求，三项敏感题只看脱敏草稿', async () => {
     await rules.check({
       ...base,

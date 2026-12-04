@@ -1,4 +1,4 @@
-import { stripInternalReasoningArtifacts } from './internal-output-artifacts';
+import { stripReasoningMarkup } from './internal-output-artifacts';
 
 /**
  * 确定性出站回复清洗。
@@ -22,15 +22,6 @@ export class OutboundReplySanitizer {
    */
   private static readonly TIME_MARKER_PATTERN =
     /[\[【](?:消息发送时间[:：]|t:|当前时间[:：])[^\]\】\n]*(?:[\]\】]|$)/gm;
-  private static readonly TIME_MARKER_TEST_PATTERN =
-    /[\[【](?:消息发送时间[:：]|t:|当前时间[:：])[^\]\】\n]*(?:[\]\】]|$)/m;
-
-  /**
-   * 推理/思考标签：成对的 `<think>...</think>` 块整体删除；落单标签删除标签本身。
-   */
-  private static readonly THINK_BLOCK_PATTERN = /<think>[\s\S]*?<\/think>/gi;
-  private static readonly THINK_TAG_PATTERN = /<\/?think\s*>/gi;
-
   /**
    * 视觉消息占位符（`[图片消息]` / `[表情消息]`）只服务于模型读历史，不应发给候选人。
    */
@@ -38,11 +29,9 @@ export class OutboundReplySanitizer {
 
   /**
    * markdown 标题标记（行首 `#`~`######` + 空白）。企微不渲染 markdown，候选人会看到裸
-   * `## `；只剥标记、标题文字原样保留。整条以标题开场的回复由 internal_output_leak 先拦，
-   * 这里兜 observe/pass 路径与正文中段的标题行。
+   * `## `；只剥标记，保留标题正文。
    */
   private static readonly MARKDOWN_HEADING_MARKER_PATTERN = /^[ \t]*#{1,6}[ \t]+(?=\S)/gm;
-  private static readonly MARKDOWN_HEADING_MARKER_TEST_PATTERN = /^[ \t]*#{1,6}[ \t]+\S/m;
 
   /**
    * 兼容历史工具结果及模型自造的岗位模板元标题。若标题前后带空行，MessageSplitter
@@ -65,17 +54,15 @@ export class OutboundReplySanitizer {
   static sanitize(text: string): string {
     if (!text || typeof text !== 'string') return text;
 
-    const cleaned = this.removeMarkdownDecoration(
-      this.removeInternalJobCardBanner(
-        this.removeTimeMarkers(
-          this.removeVisualPlaceholders(
-            this.removeThinkTags(stripInternalReasoningArtifacts(text)),
-          ),
-        ),
-      ),
+    const withoutPlaceholders = stripReasoningMarkup(text).replace(
+      this.VISUAL_PLACEHOLDER_PATTERN,
+      '',
     );
-
-    return this.removeEmptyResidue(this.cleanWhitespace(cleaned));
+    const withoutBanner = this.removeInternalJobCardBanner(
+      this.removeTimeMarkers(withoutPlaceholders),
+    );
+    const plainText = this.removeMarkdownDecoration(withoutBanner);
+    return this.removeEmptyResidue(this.cleanWhitespace(plainText));
   }
 
   /**
@@ -130,24 +117,12 @@ export class OutboundReplySanitizer {
     return text.replace(this.TIME_MARKER_PATTERN, '').trim();
   }
 
-  private static removeThinkTags(text: string): string {
-    return text.replace(this.THINK_BLOCK_PATTERN, '').replace(this.THINK_TAG_PATTERN, '').trim();
-  }
-
-  private static removeVisualPlaceholders(text: string): string {
-    return text.replace(this.VISUAL_PLACEHOLDER_PATTERN, '').trim();
-  }
-
   private static removeInternalJobCardBanner(text: string): string {
     return text
       .split(/\r?\n/)
-      .filter((line) => !this.isInternalJobCardBannerLine(line))
+      .filter((line) => !this.INTERNAL_JOB_CARD_BANNER_LINE_PATTERN.test(line.trim()))
       .join('\n')
       .trim();
-  }
-
-  private static isInternalJobCardBannerLine(line: string): boolean {
-    return this.INTERNAL_JOB_CARD_BANNER_LINE_PATTERN.test(line.trim());
   }
 
   private static removeMarkdownDecoration(text: string): string {
@@ -176,18 +151,5 @@ export class OutboundReplySanitizer {
 
   private static removeEmptyResidue(text: string): string {
     return /^[\s✅【】\[\]（）()，,。.!！?？:：;；\-_*]+$/.test(text) ? '' : text;
-  }
-
-  static needsSanitization(text: string): boolean {
-    if (!text) return false;
-    if (stripInternalReasoningArtifacts(text) !== text.trim()) return true;
-    if (/<\/?think\s*>/i.test(text)) return true;
-    if (/\[(?:图片|表情)消息\]/.test(text)) return true;
-    if (this.TIME_MARKER_TEST_PATTERN.test(text)) return true;
-    if (text.split(/\r?\n/).some((line) => this.isInternalJobCardBannerLine(line))) return true;
-    if (/\*\*|__|`/.test(text)) return true;
-    if (this.MARKDOWN_HEADING_MARKER_TEST_PATTERN.test(text)) return true;
-    if (/\n{3,}/.test(text)) return true;
-    return false;
   }
 }
