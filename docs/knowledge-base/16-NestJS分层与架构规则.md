@@ -36,7 +36,7 @@ channels 内部再分四段是**管道模式**：接收（快速 200 返回）�
 
 `guardrail/catalog.ts` 只聚合 Input、Tool、Output 子目录的审计信息，不重复手写规则 ID、默认动作与源码映射。Input/Output 的执行器消费各自规则定义；Tool catalog 仅登记，实际门禁留在 tools/resolution，避免工具为了被审计而反向依赖 agent。
 
-Output 根目录保留门面、公共类型与 catalog，具体检测及调度归 `output/rules/`，确定性清洗归 `output/sanitizer/`。修复证据包、`RepairEvidenceBuilder` 与回归检查归 `reply-repair/`，Builder 由 `AgentModule` 注册，`GuardrailModule` 不提供或导出修复证据。Runner 负责有限次数的修复编排与最终处置，不能把修复回归和恢复流程也塞进规则登记表。
+Output 门面调度 `output/topics/` 的场景，`output/jev/` 执行语义评分，`decision.ts` 合并命中，`agent/reply-text/` 处理文本结构。修复证据包、`RepairEvidenceBuilder` 与回归检查归 `reply-repair/`，Builder 由 `AgentModule` 注册，`GuardrailModule` 不提供或导出修复证据。Runner 负责有限次数的修复编排与最终处置，不能把修复回归和恢复流程也塞进规则登记表。
 
 这是一种所有权约束：检测回答“本次审查发现什么”，修复负责“如何安全得到可投递结果”，Runner 决定最终 `reply/handoff/skipped`。入口：[聚合 catalog](../../src/agent/guardrail/catalog.ts)、[AgentModule](../../src/agent/agent.module.ts)、[GuardrailModule](../../src/agent/guardrail/guardrail.module.ts)。
 

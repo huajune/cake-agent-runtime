@@ -25,11 +25,10 @@
 - 落点：`src/agent/generator/context/sections/procedural/identity.section.ts#IdentitySection`
 - 验证：`tests/agent/generator/context/sections/identity.section.spec.ts`
 - 落点：`src/tools/request-handoff.tool.ts#buildRequestHandoffTool`
-- 落点：`src/agent/guardrail/output/output-rule-catalog.ts#human_service_phrase_leak`
-- 落点：`src/agent/guardrail/output/rules/reply/topic.ts#human_service_phrase_leak`
+- 落点：`src/agent/guardrail/output/topics/reply/human-service-disclosure.jev.ts#rule`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/request-handoff.tool.spec.ts`
-- 验证：`tests/agent/guardrail/output/rules/hard-rules.restored-sentinels.spec.ts`
+- 验证：`tests/agent/guardrail/output/local-sentinels.spec.ts`
 
 ## HO-03 面试后事项交真人
 

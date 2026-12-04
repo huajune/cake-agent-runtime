@@ -1,13 +1,11 @@
-import type { RuleCheckInput } from '@agent/guardrail/output/rules/hard-rules.service';
-import {
-  prepareSemanticOutputRequests,
-  type SemanticOutputRuleId,
-} from '@agent/guardrail/output/rules/topics';
+import type { OutputGuardContext } from '@agent/guardrail/output/types';
+import { type SemanticOutputRuleId } from '@agent/guardrail/output/topics';
+import { prepareSemanticOutputRequests } from '@agent/guardrail/output/jev/questions';
 
 export function evidenceFor(
   id: SemanticOutputRuleId,
-  toolCalls: RuleCheckInput['toolCalls'],
-  context: Partial<RuleCheckInput> = {},
+  toolCalls: OutputGuardContext['toolCalls'],
+  context: Partial<OutputGuardContext> = {},
 ) {
   return prepareSemanticOutputRequests(
     { replyText: '测试草稿', toolCalls, ...context },

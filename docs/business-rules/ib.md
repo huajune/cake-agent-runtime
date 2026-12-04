@@ -24,11 +24,10 @@
 - 状态：现行基线
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/generator/context/sections/procedural/rules/ib.md#IB-02`
-- 落点：`src/agent/guardrail/output/output-rule-catalog.ts#quota_promise`
-- 落点：`src/agent/guardrail/output/rules/recruitment/topic.ts#quota_promise`
-- 验证：`tests/agent/guardrail/output/semantic-output-guard.service.spec.ts`
+- 落点：`src/agent/guardrail/output/topics/recruitment/quota-promise.jev.ts#rule`
+- 验证：`tests/agent/guardrail/output/jev/evaluator.service.spec.ts`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
-- 验证：`tests/agent/guardrail/output/rules/hard-rules.service.spec.ts`
+- 验证：`tests/agent/guardrail/output/output-findings.spec.ts`
 - 落点：`src/agent/generator/context/sections/procedural/final-check.section.ts#quota_reservation_promise`
 - 验证：`tests/agent/generator/context/context.service.spec.ts`
 
@@ -64,14 +63,12 @@
 - 落点：`src/tools/duliday-interview-booking.tool.ts#buildInterviewBookingTool`
 - 落点：`src/agent/runner/handoff-receipt.ts#buildPreHandoffReceipt`
 - 验证：`tests/agent/runner/handoff-receipt.spec.ts`
-- 落点：`src/agent/guardrail/output/output-rule-catalog.ts#booking_receipt_mismatch`
-- 落点：`src/agent/guardrail/output/rules/booking/topic.ts#booking_receipt_mismatch`
-- 落点：`src/agent/guardrail/output/rules/booking/topic.ts#booking_done_claim_without_submission`
-- 落点：`src/agent/guardrail/output/output-rule-catalog.ts#booking_done_claim_without_submission`
+- 落点：`src/agent/guardrail/output/topics/booking/booking-receipt.jev.ts#rule`
+- 落点：`src/agent/guardrail/output/topics/booking/booking-without-submission.jev.ts#rule`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/tool/duliday-interview-booking.tool.spec.ts`
-- 验证：`tests/agent/guardrail/output/rules/hard-rules.service.spec.ts`
-- 验证：`tests/agent/guardrail/output/semantic-output-guard.service.spec.ts`
+- 验证：`tests/agent/guardrail/output/output-findings.spec.ts`
+- 验证：`tests/agent/guardrail/output/jev/evaluator.service.spec.ts`
 - 落点：`src/agent/generator/context/sections/procedural/final-check.section.ts#future_booking_promise_grounding`
 - 验证：`tests/agent/generator/context/context.service.spec.ts`
 
@@ -83,11 +80,11 @@
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/generator/context/sections/procedural/rules/ib.md#IB-05`
 - 落点：`src/tools/send-store-location.tool.ts#buildSendStoreLocationTool`
-- 落点：`src/agent/guardrail/output/output-rule-catalog.ts#unsupported_store_status_speculation`
-- 落点：`src/agent/guardrail/output/rules/jobs/store-status-speculation.rule.ts#detectUnsupportedStoreStatusSpeculation`
+- 落点：`src/agent/guardrail/output/topics/jobs/store-status-speculation.local.ts#rule`
+- 落点：`src/agent/guardrail/output/topics/jobs/store-status-speculation.local.ts#detectUnsupportedStoreStatusSpeculation`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/tool/send-store-location.tool.spec.ts`
-- 验证：`tests/agent/guardrail/output/rules/hard-rules.service.spec.ts`
+- 验证：`tests/agent/guardrail/output/output-findings.spec.ts`
 
 ## IB-06 面试形式与AI完成时限
 
@@ -104,12 +101,11 @@
 - 落点：`src/agent/generator/context/sections/procedural/rules/ib.md#IB-06`
 - 落点：`src/sponge/interview-method.ts#parseInterviewMethod`
 - 落点：`src/tools/send-store-location.tool.ts#buildSendStoreLocationTool`
-- 落点：`src/agent/guardrail/output/output-rule-catalog.ts#online_interview_location_claim`
-- 落点：`src/agent/guardrail/output/rules/interview/topic.ts#online_interview_location_claim`
+- 落点：`src/agent/guardrail/output/topics/interview/online-interview-location.jev.ts#rule`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/sponge/interview-method.spec.ts`
 - 验证：`tests/tools/tool/send-store-location.tool.spec.ts`
-- 验证：`tests/agent/guardrail/output/rules/hard-rules.service.spec.ts`
+- 验证：`tests/agent/guardrail/output/output-findings.spec.ts`
 - 落点：`src/agent/reengagement/ai-interview-deadline.ts#hasAttestedAiDeadline`
 - 落点：`src/memory/memory.service.ts#recallForProactiveFollowUp`
 - 验证：`tests/memory/memory.service.spec.ts`
@@ -163,12 +159,11 @@
 - 落点：`src/agent/generator/context/sections/procedural/rules/ib.md#IB-09`
 - 落点：`src/tools/duliday-modify-interview-time.tool.ts#buildModifyInterviewTimeTool`
 - 落点：`src/tools/request-handoff.tool.ts#buildRequestHandoffTool`
-- 落点：`src/agent/guardrail/output/output-rule-catalog.ts#interview_time_change_unconfirmed`
-- 落点：`src/agent/guardrail/output/rules/interview/topic.ts#interview_time_change_unconfirmed`
+- 落点：`src/agent/guardrail/output/topics/interview/unconfirmed-time-change.jev.ts#rule`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/duliday-modify-interview-time.tool.spec.ts`
 - 验证：`tests/tools/request-handoff.tool.spec.ts`
-- 验证：`tests/agent/guardrail/output/rules/hard-rules.service.spec.ts`
+- 验证：`tests/agent/guardrail/output/output-findings.spec.ts`
 - 落点：`src/agent/generator/context/sections/semantic/memory.section.ts#BOOKING_CONTEXT_SHARED_RULES`
 - 验证：`tests/agent/generator/context/sections/memory.section.spec.ts`
 
@@ -185,12 +180,12 @@
 - 落点：`src/tools/duliday-interview-precheck.tool.ts#buildInterviewPrecheckTool`
 - 落点：`src/tools/duliday-interview-booking.tool.ts#buildInterviewBookingTool`
 - 落点：`src/tools/booking/interview-window.util.ts#findSameDayCutoffViolation`
-- 落点：`src/agent/guardrail/output/output-rule-catalog.ts#interview_slot_availability_mismatch`
-- 落点：`src/agent/guardrail/output/rules/interview/interview-slot-availability.rule.ts#detectInterviewSlotAvailabilityMismatch`
+- 落点：`src/agent/guardrail/output/topics/interview/interview-slot-availability.local.ts#rule`
+- 落点：`src/agent/guardrail/output/topics/interview/interview-slot-availability.local.ts#detectInterviewSlotAvailabilityMismatch`
 - 验证：`tests/tools/tool/duliday-interview-precheck.tool.spec.ts`
 - 验证：`tests/tools/tool/duliday-interview-booking.tool.spec.ts`
 - 验证：`tests/tools/booking/interview-window.util.spec.ts`
-- 验证：`tests/agent/guardrail/output/rules/interview-slot-availability.rule.spec.ts`
+- 验证：`tests/agent/guardrail/output/topics/interview/interview-slot-availability.local.spec.ts`
 - 落点：`src/agent/generator/context/sections/procedural/final-check.section.ts#interview_date_precheck_first`
 - 验证：`tests/agent/generator/context/context.service.spec.ts`
 - 落点：`src/agent/generator/context/sections/procedural/final-check.section.ts#interview_time_only_precheck_first`
@@ -205,11 +200,10 @@
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/tools/duliday-interview-precheck.tool.ts#buildInterviewPrecheckTool`
 - 落点：`src/tools/duliday-interview-booking.tool.ts#buildInterviewBookingTool`
-- 落点：`src/agent/guardrail/output/output-rule-catalog.ts#booking_done_claim_no_work_order`
-- 落点：`src/agent/guardrail/output/rules/booking/topic.ts#booking_done_claim_no_work_order`
+- 落点：`src/agent/guardrail/output/topics/booking/booking-without-work-order.jev.ts#rule`
 - 验证：`tests/tools/tool/duliday-interview-precheck.tool.spec.ts`
 - 验证：`tests/tools/tool/duliday-interview-booking.tool.spec.ts`
-- 验证：`tests/agent/guardrail/output/semantic-output-guard.service.spec.ts`
+- 验证：`tests/agent/guardrail/output/jev/evaluator.service.spec.ts`
 
 ## IB-12 取消与工单归属
 
@@ -221,13 +215,11 @@
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/tools/duliday-modify-interview-time.tool.ts#buildModifyInterviewTimeTool`
 - 落点：`src/tools/duliday-cancel-work-order.tool.ts#buildCancelWorkOrderTool`
-- 落点：`src/agent/guardrail/output/output-rule-catalog.ts#cancel_done_claim_without_submission`
-- 落点：`src/agent/guardrail/output/rules/booking/topic.ts#cancel_done_claim_without_submission`
-- 落点：`src/agent/guardrail/output/rules/booking/topic.ts#cancel_done_claim_failed_tool`
-- 落点：`src/agent/guardrail/output/output-rule-catalog.ts#cancel_done_claim_failed_tool`
+- 落点：`src/agent/guardrail/output/topics/booking/cancel-without-submission.jev.ts#rule`
+- 落点：`src/agent/guardrail/output/topics/booking/failed-cancel-or-reschedule.jev.ts#rule`
 - 验证：`tests/tools/duliday-modify-interview-time.tool.spec.ts`
 - 验证：`tests/tools/duliday-cancel-work-order.tool.spec.ts`
-- 验证：`tests/agent/guardrail/output/semantic-output-guard.service.spec.ts`
+- 验证：`tests/agent/guardrail/output/jev/evaluator.service.spec.ts`
 - 落点：`src/agent/guardrail/tool/tool-guardrail.catalog.ts#TOOL_GATE.CANCEL_WORK_ORDER_OWNERSHIP`
 - 验证：`tests/agent/guardrail/catalog.spec.ts`
 - 落点：`src/agent/guardrail/tool/tool-guardrail.catalog.ts#TOOL_GATE.MODIFY_WORK_ORDER_OWNERSHIP`

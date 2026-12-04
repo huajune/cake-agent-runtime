@@ -29,15 +29,15 @@
 - 落点：`src/tools/job-list/welfare-facts.util.ts#extractWelfareFacts`
 - 落点：`src/tools/job-list/render.util.ts#renderWelfareSection`
 - 落点：`src/agent/generator/context/sections/procedural/red-lines.section.ts#RedLinesSection`
-- 落点：`src/agent/guardrail/output/output-rule-catalog.ts#proactive_insurance_policy_mention`
-- 落点：`src/agent/guardrail/output/rules/pay/insurance-policy-claims.rule.ts#detectProactiveInsurancePolicyMention`
+- 落点：`src/agent/guardrail/output/topics/pay/insurance-policy-claims.local.ts#rule`
+- 落点：`src/agent/guardrail/output/topics/pay/insurance-policy-claims.local.ts#detectProactiveInsurancePolicyMention`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/job-list/welfare-facts.util.spec.ts`
 - 验证：`tests/tools/job-list/insurance-fields.render.spec.ts`
 - 验证：`tests/agent/generator/context/red-lines-insurance.spec.ts`
 - 来源：2026-11-04 用户明确要求接入五险一金字段、修正保险摘要与 SW-02；同日海绵岗位 527946 返回 `haveInsurance=独立日不购买` 且 `insuranceFundList` 明确含六个项目，线上岗位文本遗漏明细并将购买设置压为“内部事实：无”。
 - 来源：同日真实 Agent 回归 `05322033-e496-4d52-b621-0aacf84d8a15` 发现旧策略 R6 仍教“兼职岗不缴纳社保”，覆盖空明细处理。运行时精确排除历史三个版本的废止文本，当前回答口径统一归 SW-02，不修改策略库或过滤其他运营规则。
-- 验证：`tests/agent/guardrail/output/rules/hard-rules.restored-sentinels.spec.ts`
+- 验证：`tests/agent/guardrail/output/local-sentinels.spec.ts`
 
 ## SW-03 关键用工事实缺失转人工
 
@@ -70,10 +70,9 @@
 - 状态：现行基线
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/generator/context/sections/procedural/rules/sw.md#SW-05`
-- 落点：`src/agent/guardrail/output/output-rule-catalog.ts#part_time_salary_display_mismatch`
-- 落点：`src/agent/guardrail/output/rules/pay/topic.ts#part_time_salary_display_mismatch`
+- 落点：`src/agent/guardrail/output/topics/pay/part-time-salary.jev.ts#rule`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
-- 验证：`tests/agent/guardrail/output/semantic-output-guard.service.spec.ts`
+- 验证：`tests/agent/guardrail/output/jev/evaluator.service.spec.ts`
 
 ## SW-06 本人银行卡发薪
 
@@ -97,12 +96,11 @@
 - 落点：`src/tools/duliday-job-list.tool.ts#buildJobListTool`
 - 落点：`src/tools/job-list/render.util.ts#render`
 - 落点：`src/tools/job-list/salary-settlement.util.ts#formatSettlementSummary`
-- 落点：`src/agent/guardrail/output/output-rule-catalog.ts#settlement_cycle_mismatch`
-- 落点：`src/agent/guardrail/output/rules/pay/topic.ts#settlement_cycle_mismatch`
+- 落点：`src/agent/guardrail/output/topics/pay/settlement-cycle.jev.ts#rule`
 - 验证：`tests/tools/job-list/candidate-card.util.spec.ts`
 - 验证：`tests/tools/job-list/render.util.spec.ts`
 - 验证：`tests/tools/job-list/salary-settlement.util.spec.ts`
-- 验证：`tests/agent/guardrail/output/rules/settlement-renderer-contract.spec.ts`
+- 验证：`tests/agent/guardrail/output/topics/pay/settlement-renderer-contract.spec.ts`
 
 ## SW-08 餐宿与福利字段
 

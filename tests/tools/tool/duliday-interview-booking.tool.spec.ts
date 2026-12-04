@@ -24,7 +24,7 @@ import { createToolContext } from '../../helpers/tool-context.fixture';
 import { generateText, stepCountIs } from 'ai';
 import { MockLanguageModelV3 } from 'ai/test';
 import { evidenceFor } from '../../helpers/semantic-output.fixture';
-import { detectSemanticOutputFindings } from '@agent/guardrail/output/rules/topics';
+import { detectSemanticOutputFindings } from '@agent/guardrail/output/jev/questions';
 
 const CONTRACT: ContractFieldDef[] = [
   {

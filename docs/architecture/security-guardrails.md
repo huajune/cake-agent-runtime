@@ -142,12 +142,12 @@ Tool / Output 的确定性边界裁决。
   零调用完成时态报名宣称、零调用完成时态取消/改期宣称、兼职月薪口径、接受学生对账、
   无括号第三人称自指旁白（`meta_narration_unwrapped`）。
 
-`HardRulesService` 汇集本地规则和 Jev 的判定，`OutputGuardrailService`
+`OutputGuardrailService` 调度本地规则和 Jev 判定，`decision.ts`
 按 `replan > repair > observe > pass` 聚合。仅有 observe 命中时，Output 保留规则命中并
 返回 `pass`，不触发修复。22 项 Jev 与 5 项本地判定的选择依据见[逐场景登记](./semantic-decision-taxonomy.md#出站守卫逐场景替换结论)。旧审查值 revise / block 都映射为 repair；旧 block 的拒发约束保留为
 `allowFailOpen: false`，旧记录按原阶段和值兼容读取，`recoverability` 不再参与运行时判定。
 
-精确重复由 sanitizer 机械删除；handoff 承诺在 outcome/副作用层对账；两者都不登记成
+精确重复由 `pruneRepeatedSegments` 机械删除；handoff 承诺在 outcome/副作用层对账；两者都不登记成
 Output ruleId，直接由所属实现和行为测试维护。
 
 ### 6.2 一次有界修复与收敛
@@ -182,11 +182,10 @@ Runner 用 `resolution: { outcome: reply | handoff | skipped, reasonCode? }` 收
 
 ### 6.3 最终清洗
 
-`OutboundReplySanitizer` 负责确定性清理时间标记、投递格式残留与近期已投递长段落的精确
-全等去重。清洗不是新的语义裁决器，不做相似度判断。
+`formatReply` 规整时间标记和投递格式。审查前由 `pruneRepeatedSegments` 精确比对近期已投递的长段落。
 
 代码入口：[Output 门面](../../src/agent/guardrail/output/output-guardrail.service.ts)、
-[rules](../../src/agent/guardrail/output/rules/)、[sanitizer](../../src/agent/guardrail/output/sanitizer/)、
+[场景定义](../../src/agent/guardrail/output/topics/)、[回复文本处理](../../src/agent/reply-text/)、
 [修复证据](../../src/agent/reply-repair/repair-evidence.builder.ts)、
 [修复回归闸](../../src/agent/reply-repair/repair-regression.util.ts)。
 

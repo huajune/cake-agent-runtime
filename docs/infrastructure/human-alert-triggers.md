@@ -102,7 +102,7 @@
 
 ### 9. Output P0 确定性规则命中
 
-- **位置**：[hard-rules.service.ts](../../src/agent/guardrail/output/rules/hard-rules.service.ts)
+- **位置**：[output-guardrail.service.ts](../../src/agent/guardrail/output/output-guardrail.service.ts)
 - **code**：`output_guardrail_p0_intercepted`
 - **条件**：P0 hard rule 命中；首版不可发送，Runner 可能经一次有界修复后放行，也可能最终拦截
 

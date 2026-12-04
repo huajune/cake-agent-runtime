@@ -1,15 +1,15 @@
 import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConfigService } from '@nestjs/config';
-import { HardRulesService } from '../../src/agent/guardrail/output/rules/hard-rules.service';
+import { evaluateOutputFindings } from '../../src/agent/guardrail/output/output-guardrail.service';
 import { OUTPUT_RULE_IDS } from '../../src/agent/guardrail/output/output-rule-catalog';
-import { SemanticOutputGuardService } from '../../src/agent/guardrail/output/semantic-output-guard.service';
+import { JevEvaluatorService } from '../../src/agent/guardrail/output/jev/evaluator.service';
 import { TypesafeClientService } from '../../src/infra/typesafe/typesafe-client.service';
 import {
   ruleScores,
   ruleForQuestion,
   OUTPUT_SEMANTIC_SETTINGS,
-} from '../../src/agent/guardrail/output/rules/topics';
+} from '../../src/agent/guardrail/output/jev/questions';
 import { CASES } from './cases';
 import type { OutputRuleId } from '../../src/agent/guardrail/output/output-rule-catalog';
 import {
@@ -118,21 +118,21 @@ export async function evaluateRuntime(
       }
     },
   };
-  const guard = new HardRulesService(
-    { sendAlert: async () => undefined } as never,
-    new SemanticOutputGuardService(instrumented as TypesafeClientService),
-  );
+  const jev = new JevEvaluatorService(instrumented as TypesafeClientService);
   const rows = [];
   for (const sample of samples) {
     questionScores = {};
     errors = {};
     const start = Date.now();
-    const result = await guard.check({
-      historyAvailable: true,
-      ...sample.input,
-      chatId: 'offline-synthetic',
-      silent: true,
-    });
+    const result = await evaluateOutputFindings(
+      {
+        historyAvailable: true,
+        ...sample.input,
+        chatId: 'offline-synthetic',
+        silent: true,
+      },
+      jev,
+    );
     const hits = result.contradictions.map((c) => c.ruleId);
     const questionHits =
       sample.expectedQuestions &&

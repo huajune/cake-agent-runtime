@@ -12,15 +12,14 @@
 - 来源：2026-11-10 用户确认南京、苏州也在招，要求取消“成都你六姐”的城市限制。品牌消歧由策略库 R8 提供，查岗沿用 GP-01。
 - 落点：`src/agent/generator/context/sections/procedural/rules/gp.md#GP-01`
 - 落点：`src/tools/duliday-job-list.tool.ts#buildJobListTool`
-- 落点：`src/agent/guardrail/output/output-rule-catalog.ts#job_query_claim_without_query`
-- 落点：`src/agent/guardrail/output/rules/jobs/topic.ts#job_query_claim_without_query`
+- 落点：`src/agent/guardrail/output/topics/jobs/job-query-without-query.jev.ts#rule`
 - 落点：`src/memory/short-term/message-window.service.ts#getMessages`
 - 验证：`tests/agent/generator/preparation/turn-context-resolver.spec.ts`
 - 验证：`tests/agent/generator/preparation/preparation.service.spec.ts`
 - 验证：`tests/agent/reply-repair/reply-repair-context.provider.spec.ts`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/job-list/candidate-card.util.spec.ts`
-- 验证：`tests/agent/guardrail/output/semantic-output-guard.service.spec.ts`
+- 验证：`tests/agent/guardrail/output/jev/evaluator.service.spec.ts`
 
 跨城断言、未查到的文员/配送工种以及有城市证据的正例，收录在 [只读回归用例](../../tests/fixtures/conversation-provenance/batch.json)。按执行时的工具结果评审。
 
@@ -57,14 +56,12 @@ R8 的配置变更见[定向迁移](../../supabase/migrations/20261110080000_rem
 - 验证：`tests/tools/tool/duliday-job-list.tool.spec.ts`
 - 验证：`tests/tools/tool/send-store-location.tool.spec.ts`
 - 落点：`src/tools/duliday-job-list.tool.ts#buildJobListTool`
-- 落点：`src/agent/guardrail/output/output-rule-catalog.ts#brand_alias_fuzzy_match_ignored`
-- 落点：`src/agent/guardrail/output/rules/jobs/topic.ts#brand_alias_fuzzy_match_ignored`
-- 落点：`src/agent/guardrail/output/rules/jobs/topic.ts#requested_brand_mismatch`
-- 落点：`src/agent/guardrail/output/output-rule-catalog.ts#requested_brand_mismatch`
+- 落点：`src/agent/guardrail/output/topics/jobs/ignored-brand-alias.jev.ts#rule`
+- 落点：`src/agent/guardrail/output/topics/jobs/requested-brand-mismatch.jev.ts#rule`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/job-list/candidate-card.util.spec.ts`
-- 验证：`tests/agent/guardrail/output/rules/hard-rules.service.spec.ts`
-- 验证：`tests/agent/guardrail/output/semantic-output-guard.service.spec.ts`
+- 验证：`tests/agent/guardrail/output/output-findings.spec.ts`
+- 验证：`tests/agent/guardrail/output/jev/evaluator.service.spec.ts`
 - 落点：`src/agent/guardrail/tool/tool-guardrail.catalog.ts#TOOL_GATE.JOB_LIST_BRAND_PROVENANCE`
 - 验证：`tests/agent/guardrail/catalog.spec.ts`
 
@@ -76,11 +73,10 @@ R8 的配置变更见[定向迁移](../../supabase/migrations/20261110080000_rem
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/generator/context/sections/procedural/rules/gp.md#GP-04`
 - 落点：`src/tools/duliday-job-list.tool.ts#buildJobListTool`
-- 落点：`src/agent/guardrail/output/output-rule-catalog.ts#job_fact_without_provenance`
-- 落点：`src/agent/guardrail/output/rules/jobs/topic.ts#job_fact_without_provenance`
+- 落点：`src/agent/guardrail/output/topics/jobs/unsupported-job-fact.jev.ts#rule`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/job-list/candidate-card.util.spec.ts`
-- 验证：`tests/agent/guardrail/output/semantic-output-guard.service.spec.ts`
+- 验证：`tests/agent/guardrail/output/jev/evaluator.service.spec.ts`
 
 ## GP-05 健康证筛选不保证有岗
 

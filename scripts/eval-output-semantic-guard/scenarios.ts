@@ -1,4 +1,4 @@
-import type { HardRulesService } from '../../src/agent/guardrail/output/rules/hard-rules.service';
+import type { OutputGuardContext } from '../../src/agent/guardrail/output/types';
 import type { AgentToolCall } from '../../src/types/agent-telemetry.types';
 import type { RecommendedJobSummary } from '../../src/resolution/job/types';
 import {
@@ -6,10 +6,11 @@ import {
   computeToolCallStatus,
 } from '../../src/agent/generator/tool-call-analysis';
 
-type Check = Parameters<HardRulesService['check']>[0];
-type Scenario = Pick<Check, 'userMessage'> & { sessionJobFactTexts?: string[] } & Partial<
+type Scenario = Pick<OutputGuardContext, 'userMessage'> & {
+  sessionJobFactTexts?: string[];
+} & Partial<
     Pick<
-      Check,
+      OutputGuardContext,
       | 'toolCalls'
       | 'recentUserTexts'
       | 'memorySnapshot'

@@ -9,8 +9,8 @@ import { createTurnLedger } from '@agent/generator/preparation/turn-ledger';
 import { CallerKind } from '@enums/agent.enum';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { OutputGuardrailService } from '@agent/guardrail/output/output-guardrail.service';
-import { SemanticOutputGuardService } from '@agent/guardrail/output/semantic-output-guard.service';
-import { HardRulesService } from '@agent/guardrail/output/rules/hard-rules.service';
+import { JevEvaluatorService } from '@agent/guardrail/output/jev/evaluator.service';
+import { GuardContextService } from '@agent/guardrail/output/guard-context.service';
 import { SystemConfigService } from '@biz/hosting-config/services/system-config.service';
 import { MessageWindowService } from '@memory/short-term/message-window.service';
 import { LongTermService } from '@memory/long-term/long-term.service';
@@ -34,8 +34,8 @@ describe('AgentRunnerService.runInboundTurn', () => {
     rulesModule = await Test.createTestingModule({
       providers: [
         OutputGuardrailService,
-        HardRulesService,
-        { provide: SemanticOutputGuardService, useValue: semantic },
+        GuardContextService,
+        { provide: JevEvaluatorService, useValue: semantic },
         {
           provide: SystemConfigService,
           useValue: { getAgentReplyConfig: async () => ({ hardRuleOverrides: {} }) },

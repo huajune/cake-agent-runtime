@@ -46,14 +46,11 @@ import {
   stripReasoningMarkup,
   stripMarkdownCodeFences,
   tryUnwrapEnvelopeReply,
-} from '../guardrail/output/sanitizer/internal-output-artifacts';
-import { OutboundReplySanitizer } from '../guardrail/output/sanitizer/outbound-reply-sanitizer';
+} from '../reply-text/model-output-artifacts';
+import { stripTimeMarkers } from '../reply-text/format-reply';
 import { detectRepairRegression } from '../reply-repair/repair-regression.util';
-import {
-  OutputGuardrailService,
-  type OutputGuardDecision,
-} from '../guardrail/output/output-guardrail.service';
-import { OUTPUT_SEMANTIC_UNAVAILABLE } from '../guardrail/output/semantic-output-guard.service';
+import { OutputGuardrailService } from '../guardrail/output/output-guardrail.service';
+import { OUTPUT_SEMANTIC_UNAVAILABLE, type OutputGuardDecision } from '../guardrail/output/types';
 import {
   type InputGuardrailRequest,
   type PreAgentRiskPrecheckResult,
@@ -275,7 +272,7 @@ export class AgentRunnerService {
     // 审查前先剥模型模仿输出的 `[消息发送时间：…]` 标记，避免噪声进入 LLM 审查
     // 上下文与守卫档案。只剥时间标记，不跑完整 sanitize——后者会剥
     // 反引号，破坏 internal_output_leak 的围栏检测。投递文本另由 turn-outcome 统一清洗。
-    let firstText = OutboundReplySanitizer.stripTimeMarkers((first.text ?? '').trim());
+    let firstText = stripTimeMarkers((first.text ?? '').trim());
     const firstSkipped = (first.toolCalls ?? []).some(isShortCircuitedToolCall);
     // 生成器空响应恢复在"候选人已确认待提交资料"节点主动放弃补文本：空正文不是静默，而是转人工
     // （trace batch_6accb41bce406a6aee72e009_1791805375446，恢复补出"这就帮你提交，约的是周三下午两点"）。
@@ -299,7 +296,7 @@ export class AgentRunnerService {
     const decision = await this.outputGuard.check(this.buildGuardInput(first, ctx));
     if (decision.deterministicReply !== undefined) {
       first = withReviewedReplyText(first, decision.deterministicReply);
-      firstText = OutboundReplySanitizer.stripTimeMarkers(first.text.trim());
+      firstText = stripTimeMarkers(first.text.trim());
     }
     const firstStep = this.toGuardrailStep('first', decision);
 
@@ -434,7 +431,7 @@ export class AgentRunnerService {
             }),
           );
 
-    let revisedText = OutboundReplySanitizer.stripTimeMarkers((revised.text ?? '').trim());
+    let revisedText = stripTimeMarkers((revised.text ?? '').trim());
     // replan 是完整 Agent 回合，可能已通过工具转人工或主动跳过回复。
     // 这些终态不需要可投递正文，也不能把它们误作空修复再追加守卫介入。
     if (replan) {
@@ -471,7 +468,7 @@ export class AgentRunnerService {
       : [firstStep];
     if (decision2?.deterministicReply !== undefined) {
       revised = withReviewedReplyText(revised, decision2.deterministicReply);
-      revisedText = OutboundReplySanitizer.stripTimeMarkers(revised.text.trim());
+      revisedText = stripTimeMarkers(revised.text.trim());
     }
     // 若去重删光了已投递段落，本轮自然静默；删段后只剩悬空承诺，仍执行修复失败策略。
     const prunedPass =
@@ -965,7 +962,7 @@ export class AgentRunnerService {
   ) {
     return {
       // 与 invokeReviewed 的 firstText/revisedText 同口径：审查剥时间标记后的文本。
-      reply: OutboundReplySanitizer.stripTimeMarkers((result.text ?? '').trim()),
+      reply: stripTimeMarkers((result.text ?? '').trim()),
       toolCalls,
       memorySnapshot: result.memorySnapshot,
       turnLedger: result.turnLedger,

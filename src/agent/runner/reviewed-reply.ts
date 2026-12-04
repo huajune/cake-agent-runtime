@@ -1,6 +1,6 @@
 import { asRecord } from '@infra/utils/object.util';
 import type { GeneratorRunResult } from '../generator/generator.types';
-import { OutboundReplySanitizer } from '../guardrail/output/sanitizer/outbound-reply-sanitizer';
+import { formatReply } from '../reply-text/format-reply';
 
 /** 采用守卫审过的正文时，回合结果、最后一条助手消息与记忆收尾使用同一文本。 */
 export function withReviewedReplyText(
@@ -13,8 +13,7 @@ export function withReviewedReplyText(
     text,
     responseMessages: replaceFinalResponseText(result.responseMessages, text),
     runTurnEnd: runTurnEnd
-      ? (options) =>
-          runTurnEnd({ assistantTextOverride: OutboundReplySanitizer.sanitize(text), ...options })
+      ? (options) => runTurnEnd({ assistantTextOverride: formatReply(text), ...options })
       : undefined,
   };
 }

@@ -12,8 +12,9 @@ Prompt 生成首版
   → Tool gate 已约束本轮动作
   → Runner 剥离时间标记
   → OutputGuardrailService
-      ├─ 精确分段去重
-      └─ HardRulesService：22 项 Jev 判定与 5 项本地判定
+      ├─ GuardContextService 读取事实并精确去重
+      ├─ 七个主题，22 项 Jev 判定与 5 项本地判定
+      └─ decision.ts 应用覆盖并合并处置
   → pass / observe：跳过修复
   → 需要修复时，Runner 按 repairMode 执行最多一次：
       ├─ rewrite：确定性最小修复，或 ReplyRepairAgent 无工具局部重写
@@ -21,7 +22,7 @@ Prompt 生成首版
       两路 → 同一出站守卫复审
           → 适用的修复回归检查
           → resolution：reply（含有记录的 fail-open）/ handoff / skipped
-  → OutboundReplySanitizer
+  → formatReply
   → TurnOutcome 分类
   → Replay 定局
   → 投递 / TurnOutcomeInterventionService.commit 提交人工介入
@@ -61,7 +62,7 @@ replan 档——它们的问题不是文案而是"该发生的查询没发生"�
 
 仅有 observe 命中时，Output 保留 `ruleIds` 并以 `pass` 返回；Runner 不为观察命中启动修复。
 
-精确重复由确定性清洗处理，不占用 Output ruleId：`OutboundReplySanitizer.pruneRepeatedSegments()` 只删除与近期真实投递
+精确重复由确定性清洗处理，不占用 Output ruleId：`pruneRepeatedSegments()` 只删除与近期真实投递
 段落在去空白标点后全等的长段落；候选人明确要求重发时不删，不做相似度判断。
 
 handoff 承诺也不登记 Output ruleId：`turn-outcome.ts` 将封闭承诺词形与本轮成功
@@ -105,8 +106,8 @@ replan 的语义自 2026-07-03 契约首版起就是"重走工具再生成"。20
 
 | 组件                             | 可以做什么                                                                      | 不能做什么                                      |
 | -------------------------------- | ------------------------------------------------------------------------------- | ----------------------------------------------- |
-| `HardRulesService`               | 合并 22 项 Jev 判定与 5 项本地规则命中                           | 改文案、调工具、猜开放语义                      |
-| `OutputGuardrailService`         | 精确去重、运行规则、聚合裁决并派生 repairMode                                   | 执行修复、提交副作用              |
+| `GuardContextService` | 读取会话、岗位和工单事实，准备审查正文 | 执行修复、提交副作用 |
+| `OutputGuardrailService`         | 调度本地和 Jev 判定，应用处置并报告 P0 命中                                   | 执行修复、提交副作用              |
 | `AgentRunnerService`             | 按守卫派生的 repairMode 执行一次修复（rewrite / replan），二审并收敛 outcome    | 在 rewrite 中重跑业务工具、带反馈重进 Generator |
 | `RepairEvidenceBuilder`          | 将工具事实与策略投影为 `RepairEvidencePacket`，供 ReplyRepairAgent 组装修复输入 | 裁决是否放行、取代规则证据对账                  |
 | `ReplyRepairAgent`               | 消费修复证据与上下文，执行无工具局部重写                                        | 调业务工具、决定修复次数或最终投递              |
@@ -118,10 +119,13 @@ replan 的语义自 2026-07-03 契约首版起就是"重走工具再生成"。20
 ```text
 agent/guardrail/output/
   output-guardrail.service.ts       # 出站审查门面
-  output-rule.types.ts              # 规则公共契约
-  output-rule-catalog.ts            # 规则元数据与默认策略
-  rules/                           # hard-rules.service、*.rule、job-fact-signals
-  sanitizer/                       # outbound-reply-sanitizer，确定性清洗
+  guard-context.service.ts           # 会话、工单、岗位与本轮工具事实
+  decision.ts                       # 覆盖、风险与草稿处置
+  types.ts                          # 公共契约
+  output-rule-catalog.ts            # 由运行中的场景派生
+  topics/                           # 七个主题，每个守卫各有一个 .jev.ts 或 .local.ts
+  jev/                              # 证据脱敏、请求、响应验证与评分
+agent/reply-text/                   # 精确去重、协议解析和投递格式清理
 agent/reply-repair/
   reply-repair.agent.ts             # 无工具修复模型
   reply-repair-context.provider.ts  # 修复上下文读取与投影
@@ -142,12 +146,12 @@ Catalog 仅管理可独立识别与治理的规则。保留 Input、Tool、Outpu
 `guardrail/catalog.ts` 按这三个执行层聚合审计，不再手写 Output 源码映射或 Input 服务级占位项。
 
 - Input：20 个注入模式与 5 类风险直接由执行器消费目录定义，保留原匹配顺序。
-- Output：25 条默认策略集中定义；检测函数保留匹配和证据对账，默认动作不在检测器重复写。
+- Output：27 项守卫在各自场景文件中定义适用条件、判据与默认动作，审计目录从运行时主题生成。
   改约/预约的场景化反馈可引用本轮真实时间，但必须显式声明 `feedbackSource: 'per_hit'`。
 - Tool：从现有工具门禁清单聚合，执行仍在 tools / resolution；目录不声称枚举了工具内全部参数校验。
 
 修复回归直接看 `reply-repair/repair-regression.util.ts`，恢复分支直接看
-`runner/agent-runner.service.ts`，清洗直接看 `output/sanitizer/outbound-reply-sanitizer.ts`，
+`runner/agent-runner.service.ts`，清洗直接看 `reply-text/format-reply.ts`，
 并结合各自行为测试理解。回归结果、恢复理由码和判据、清洗步骤均在所属实现中维护，不另设登记目录。
 
 Input 行为探针和 Output 源码/调度审计验证执行与定义的一致性；根目录测试验证三层聚合、
@@ -166,7 +170,7 @@ Input 行为探针和 Output 源码/调度审计验证执行与定义的一致�
 
 1. 结构、目录和回执由本地提取，是否与草稿矛盾按逐项登记选择执行器。独立语义分类使用 Jev，并在正反例与边界样本上验证；
 2. 通过 `createOutputRuleFinding(ruleId, label, feedback?)` 生成命中，默认 action / severity / allowFailOpen / feedback 由目录提供；未登记 ID 明确抛错，只有声明 `per_hit` 的规则允许动态反馈；
-3. 执行源码与目录双向校验：检测入口、HardRules 调度、来源路径都必须对应，负例必须证明漏登记、孤立条目、未调度规则及默认动作覆盖会失败；
+3. 从文件系统枚举场景，与运行时注册和验证路径逐项核对。通过实际出站入口验证本地调度，用阈值两侧的分数验证每项 Jev 判定；
 4. Prompt 教侧配对变化同步更新 [Prompt 规则台账](../prompt-rule-ledger.md)；
 5. 对话理解问题优先修主 Agent Prompt、既有抽取标签或工具契约；
 6. precheck 只暴露统一 `fieldValueProposals`，字段全集与标签原文由岗位契约负责，不在 Output 修补。
@@ -174,8 +178,8 @@ Input 行为探针和 Output 源码/调度审计验证执行与定义的一致�
 ## 相关代码
 
 - [Output 审查门面](../../src/agent/guardrail/output/output-guardrail.service.ts)
-- [出站规则编排](../../src/agent/guardrail/output/rules/hard-rules.service.ts) / [规则目录](../../src/agent/guardrail/output/output-rule-catalog.ts)
-- [最终清洗](../../src/agent/guardrail/output/sanitizer/outbound-reply-sanitizer.ts)
+- [出站规则编排](../../src/agent/guardrail/output/output-guardrail.service.ts) / [规则目录](../../src/agent/guardrail/output/output-rule-catalog.ts)
+- [最终清洗](../../src/agent/reply-text/format-reply.ts)
 - [修复证据构建](../../src/agent/reply-repair/repair-evidence.builder.ts) / [证据契约](../../src/agent/reply-repair/repair-evidence.types.ts)
 - [修复模型](../../src/agent/reply-repair/reply-repair.agent.ts) / [修复上下文](../../src/agent/reply-repair/reply-repair-context.provider.ts) / [回归闸](../../src/agent/reply-repair/repair-regression.util.ts)
 - [Runner](../../src/agent/runner/agent-runner.service.ts) / [Outcome 分类](../../src/agent/runner/turn-outcome.ts)

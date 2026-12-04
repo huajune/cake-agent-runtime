@@ -3,13 +3,11 @@ import { OutputGuardrailService } from '@agent/guardrail/output/output-guardrail
 import { createTurnLedger } from '@agent/generator/preparation/turn-ledger';
 import { buildBrandQueryPlan } from '@tools/job-list/brand-query.util';
 import { buildJobListQuerySignature } from '@tools/shared/job-list-query-signature';
-import { SemanticOutputGuardService } from '@agent/guardrail/output/semantic-output-guard.service';
-import {
-  ruleForQuestion,
-  type SemanticOutputRuleId,
-} from '@agent/guardrail/output/rules/topics';
+import { JevEvaluatorService } from '@agent/guardrail/output/jev/evaluator.service';
+import { type SemanticOutputRuleId } from '@agent/guardrail/output/topics';
+import { ruleForQuestion } from '@agent/guardrail/output/jev/questions';
 import type { SystemOneRequest } from '@infra/typesafe/typesafe.types';
-import { HardRulesService } from '@agent/guardrail/output/rules/hard-rules.service';
+import { GuardContextService } from '@agent/guardrail/output/guard-context.service';
 import { AlertNotifierService } from '@notification/services/alert-notifier.service';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { StorageMessageSource, StorageMessageType } from '@enums/storage-message.enum';
@@ -32,29 +30,40 @@ describe('OutputGuardrailService', () => {
       Object.keys(questions).map((id) => [id, predicted.includes(ruleForQuestion(id)) ? 0.9 : 0.1]),
     ),
   }));
-  const semantic = new SemanticOutputGuardService({ systemOne } as never);
+  const semantic = new JevEvaluatorService({ systemOne } as never);
   let rulesModule: TestingModule;
-  let actualRules: HardRulesService;
+  let actualRules: OutputGuardrailService;
 
   beforeAll(async () => {
     rulesModule = await Test.createTestingModule({
       providers: [
-        HardRulesService,
-        { provide: SemanticOutputGuardService, useValue: semantic },
+        OutputGuardrailService,
+        { provide: GuardContextService, useValue: {} },
+        { provide: JevEvaluatorService, useValue: semantic },
         {
           provide: AlertNotifierService,
           useValue: { sendAlert: jest.fn().mockResolvedValue(undefined) },
         },
       ],
     }).compile();
-    actualRules = rulesModule.get(HardRulesService);
+    actualRules = rulesModule.get(OutputGuardrailService);
   });
 
   afterAll(() => rulesModule.close());
 
   function useActualRules(...hits: SemanticOutputRuleId[]) {
     predicted = hits;
-    ruleGuard.check.mockImplementation((input) => actualRules.check({ ...input, silent: true }));
+    ruleGuard.check.mockImplementation((input) => actualRules.evaluate({ ...input, silent: true }));
+  }
+
+  function makeGuard(...context: ConstructorParameters<typeof GuardContextService>) {
+    const guard = new OutputGuardrailService(
+      new GuardContextService(...context),
+      semantic,
+      {} as never,
+    );
+    jest.spyOn(guard, 'evaluate').mockImplementation(ruleGuard.check);
+    return guard;
   }
 
   beforeEach(() => {
@@ -63,11 +72,7 @@ describe('OutputGuardrailService', () => {
     systemConfig.getAgentReplyConfig.mockResolvedValue({ hardRuleOverrides: {} });
     ruleGuard.check.mockReturnValue({ hit: false, contradictions: [] });
     shortTerm.readMessages.mockResolvedValue([]);
-    service = new OutputGuardrailService(
-      systemConfig as never,
-      ruleGuard as never,
-      shortTerm as never,
-    );
+    service = makeGuard(systemConfig as never, shortTerm as never);
   });
 
   it('distinguishes unavailable history from a confirmed empty window for salary provenance', async () => {
@@ -159,22 +164,16 @@ describe('OutputGuardrailService', () => {
       brandFilterMode: 'enforce',
     });
     expect(JSON.parse(signature)).toMatchObject({ brandAlias: [], brandId: [42] });
-    const guard = new OutputGuardrailService(
-      systemConfig as never,
-      ruleGuard as never,
-      shortTerm as never,
-      undefined,
-      {
-        getSessionState: jest.fn().mockResolvedValue({
-          presentedJobs: [{ jobId: 1, brandName: '品牌A' }],
-          lastJobListQuery: {
-            signature,
-            turnId: 'other',
-            resultCount: 0,
-          },
-        }),
-      } as never,
-    );
+    const guard = makeGuard(systemConfig as never, shortTerm as never, undefined, {
+      getSessionState: jest.fn().mockResolvedValue({
+        presentedJobs: [{ jobId: 1, brandName: '品牌A' }],
+        lastJobListQuery: {
+          signature,
+          turnId: 'other',
+          resultCount: 0,
+        },
+      }),
+    } as never);
     const input = {
       chatId: 'chat',
       corpId: 'c',
@@ -216,9 +215,8 @@ describe('OutputGuardrailService', () => {
           workOrderId,
         }),
       };
-      const guard = new OutputGuardrailService(
+      const guard = makeGuard(
         systemConfig as never,
-        ruleGuard as never,
         shortTerm as never,
         { tryGetActiveBookings: jest.fn().mockResolvedValue([]) } as never,
         undefined,
@@ -264,9 +262,8 @@ describe('OutputGuardrailService', () => {
     { receiptOrder: 9002, formOrder: 9002, scope: 'additional', before: true, blocked: true },
   ])('仅本次预检之后属于当前追加表单的成功预约可作证：%j', async (row) => {
     useActualRules('booking_done_claim_no_work_order');
-    const guard = new OutputGuardrailService(
+    const guard = makeGuard(
       systemConfig as never,
-      ruleGuard as never,
       shortTerm as never,
       { tryGetActiveBookings: jest.fn().mockResolvedValue([]) } as never,
       undefined,
@@ -304,12 +301,7 @@ describe('OutputGuardrailService', () => {
 
   it('带会话身份时读取在途工单并把 activeBookings / 历史助手文本传给规则层', async () => {
     const longTerm = { tryGetActiveBookings: jest.fn().mockResolvedValue([]) };
-    const withLongTerm = new OutputGuardrailService(
-      systemConfig as never,
-      ruleGuard as never,
-      shortTerm as never,
-      longTerm as never,
-    );
+    const withLongTerm = makeGuard(systemConfig as never, shortTerm as never, longTerm as never);
     shortTerm.readMessages.mockResolvedValue([{ role: 'assistant', content: '肯德基 2.7km' }]);
 
     await withLongTerm.check({
@@ -398,9 +390,8 @@ describe('OutputGuardrailService', () => {
         currentFocusJob: null,
       }),
     };
-    const withSession = new OutputGuardrailService(
+    const withSession = makeGuard(
       systemConfig as never,
-      ruleGuard as never,
       shortTerm as never,
       undefined,
       sessionFacts as never,
@@ -456,9 +447,8 @@ describe('OutputGuardrailService', () => {
         ],
       }),
     };
-    const withSnapshot = new OutputGuardrailService(
+    const withSnapshot = makeGuard(
       systemConfig as never,
-      ruleGuard as never,
       shortTerm as never,
       longTerm as never,
       undefined,
@@ -515,9 +505,8 @@ describe('OutputGuardrailService', () => {
     '完成态守卫核对工单归属 $ownedByCandidate 后使用同岗指针 $pointerId',
     async ({ pointerId, ownedByCandidate, blocked }) => {
       useActualRules('booking_done_claim_no_work_order');
-      const guard = new OutputGuardrailService(
+      const guard = makeGuard(
         systemConfig as never,
-        ruleGuard as never,
         shortTerm as never,
         {
           tryGetActiveBookings: jest
@@ -563,9 +552,8 @@ describe('OutputGuardrailService', () => {
         currentFocusJob: null,
       }),
     };
-    const withSession = new OutputGuardrailService(
+    const withSession = makeGuard(
       systemConfig as never,
-      ruleGuard as never,
       shortTerm as never,
       undefined,
       sessionFacts as never,
@@ -597,9 +585,8 @@ describe('OutputGuardrailService', () => {
 
   it('缺 sessionId 或会话记忆读失败时 sessionJobs 为空数组（退回只按历史回复对账）', async () => {
     const sessionFacts = { getSessionState: jest.fn().mockRejectedValue(new Error('redis down')) };
-    const withSession = new OutputGuardrailService(
+    const withSession = makeGuard(
       systemConfig as never,
-      ruleGuard as never,
       shortTerm as never,
       undefined,
       sessionFacts as never,
@@ -629,12 +616,7 @@ describe('OutputGuardrailService', () => {
   it('缺会话身份或长期记忆读失败时 activeBookings 为 undefined（保持 observe）', async () => {
     // 长期记忆读失败在 LongTermService 内被吞成 null（不是 []），守卫必须把它当未知
     const longTerm = { tryGetActiveBookings: jest.fn().mockResolvedValue(null) };
-    const withLongTerm = new OutputGuardrailService(
-      systemConfig as never,
-      ruleGuard as never,
-      shortTerm as never,
-      longTerm as never,
-    );
+    const withLongTerm = makeGuard(systemConfig as never, shortTerm as never, longTerm as never);
 
     await withLongTerm.check({ reply: '已经帮你约好了', toolCalls: [], chatId: 'chat-1' });
     await withLongTerm.check({

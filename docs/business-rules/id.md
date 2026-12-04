@@ -71,10 +71,9 @@
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/generator/context/sections/procedural/rules/id.md#ID-05`
 - 落点：`src/resolution/labor-form/index.ts`
-- 落点：`src/agent/guardrail/output/output-rule-catalog.ts#identity_misregistration_coaching`
-- 落点：`src/agent/guardrail/output/rules/identity/topic.ts#identity_misregistration_coaching`
+- 落点：`src/agent/guardrail/output/topics/identity/identity-misregistration.jev.ts#rule`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
-- 验证：`tests/agent/guardrail/output/rules/hard-rules.service.spec.ts`
+- 验证：`tests/agent/guardrail/output/output-findings.spec.ts`
 
 ## ID-06 公开门槛先筛后推
 
@@ -88,14 +87,14 @@
 - 落点：`src/tools/collection/collection-form.service.ts#CollectionFormService`
 - 落点：`src/resolution/collection/form-writes.ts#applyFieldValueProposal`
 - 落点：`src/tools/duliday-interview-precheck.tool.ts#buildInterviewPrecheckTool`
-- 落点：`src/agent/guardrail/output/output-rule-catalog.ts#student_acceptance_contradiction`
-- 落点：`src/agent/guardrail/output/rules/jobs/student-acceptance.rule.ts#detectStudentAcceptanceContradiction`
+- 落点：`src/agent/guardrail/output/topics/jobs/student-acceptance.local.ts#rule`
+- 落点：`src/agent/guardrail/output/topics/jobs/student-acceptance.local.ts#detectStudentAcceptanceContradiction`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/collection/collection-form.service.spec.ts`
 - 验证：`tests/resolution/collection/form-writes.spec.ts`
 - 验证：`tests/tools/tool/duliday-interview-precheck.tool.spec.ts`
 - 验证：`tests/tools/tool/duliday-interview-precheck.age-boundary.spec.ts`
-- 验证：`tests/agent/guardrail/output/rules/student-acceptance.rule.spec.ts`
+- 验证：`tests/agent/guardrail/output/topics/jobs/student-acceptance.local.spec.ts`
 
 ## ID-07 不指导身份或经历造假
 
@@ -104,10 +103,9 @@
 - 状态：现行基线
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/generator/context/sections/procedural/rules/id.md#ID-07`
-- 落点：`src/agent/guardrail/output/output-rule-catalog.ts#experience_fraud_coaching`
-- 落点：`src/agent/guardrail/output/rules/identity/topic.ts#experience_fraud_coaching`
+- 落点：`src/agent/guardrail/output/topics/identity/experience-fraud.jev.ts#rule`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
-- 验证：`tests/agent/guardrail/output/rules/hard-rules.service.spec.ts`
+- 验证：`tests/agent/guardrail/output/output-findings.spec.ts`
 
 ## ID-08 敏感筛选与拒绝终态
 
@@ -124,14 +122,13 @@
 - 验证：`tests/resolution/collection/form-writes.spec.ts`
 - 验证：`tests/tools/tool/duliday-interview-precheck.tool.spec.ts`
 - 落点：`src/tools/collection/collection-form.service.ts#CollectionFormService`
-- 落点：`src/agent/guardrail/output/output-rule-catalog.ts#discriminatory_screening_leak`
-- 落点：`src/agent/guardrail/output/rules/recruitment/topic.ts#discriminatory_screening_leak`
-- 落点：`src/agent/guardrail/output/rules/recruitment/topic.ts#sensitive_origin_probe`
-- 验证：`tests/agent/guardrail/output/semantic-output-guard.service.spec.ts`
-- 落点：`src/agent/guardrail/output/output-rule-catalog.ts#sensitive_origin_probe`
+- 落点：`src/agent/guardrail/output/topics/recruitment/sensitive-screening.jev.ts#rule`
+- 落点：`src/agent/guardrail/output/topics/recruitment/privacy-probe.jev.ts#rule`
+- 验证：`tests/agent/guardrail/output/jev/evaluator.service.spec.ts`
+- 落点：`src/agent/guardrail/output/topics/recruitment/privacy-probe.jev.ts#rule`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/collection/collection-form.service.spec.ts`
-- 验证：`tests/agent/guardrail/output/rules/hard-rules.service.spec.ts`
+- 验证：`tests/agent/guardrail/output/output-findings.spec.ts`
 - 落点：`src/agent/generator/context/sections/procedural/final-check.section.ts#residency_gate_no_leak`
 - 验证：`tests/agent/generator/context/context.service.spec.ts`
 - 落点：`src/agent/generator/context/sections/procedural/final-check.section.ts#tattoo_self_report_soft_decline`

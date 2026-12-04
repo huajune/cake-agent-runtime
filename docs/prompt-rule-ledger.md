@@ -90,7 +90,7 @@ DB 内嵌话术通过精确匹配旧值的配置迁移清理，避免覆盖运�
 | DB red-lines/thresholds  | `strategy_config.red_lines` / `thresholds`                                                                                                  | Dashboard 可改；变更须同批补台账/changelog   | 10 条现行红线 + 2 阈值                                                           |
 | DB stage-strategy        | `strategy_config.stage_goals`                                                                                                               | Dashboard 可改；released/testing 双行同步    | 5 阶段，当前阶段动态渲染                                                         |
 | 条件式规则块             | booking 共享规则 / input-guard / critical-turn-guard                                                                                        | 代码 PR                                      | 都留在 system；按上下文条件出现                                                  |
-| 守卫 hard-rules（拦侧）  | `src/agent/guardrail/output/rules/`                                                                                                         | 代码 PR                                      | 26 个 `ruleId`（以 `output-rule-catalog.ts` grep 为准）                          |
+| 出站守卫（拦侧）  | `src/agent/guardrail/output/topics/`                                                                                                         | 代码 PR                                      | 27 个场景，目录从主题定义派生                          |
 | 复聊语义停止条件         | `src/agent/reengagement/reengagement.agent.ts` 场景 prompt（唯一居所；`scenario-registry.ts` 的 `generationPolicy` 只写生成目标与形式要求） | 代码 PR；拦侧同文件 `getOutputContractIssue` | 2026-09-22 新列：RE1–RE5；2026-10-14 增 RE6–RE7；2026-10-19 增 RE8–RE9（第八节） |
 
 每个 `PromptSection.domain` 声明 teaching/evidence/tool_result 语料域，用于指令—数据分离；
@@ -217,7 +217,7 @@ DB 内嵌话术通过精确匹配旧值的配置迁移清理，避免覆盖运�
 | G6/G7 | 阶段策略不压当前问题；跨阶段先判断再 advance_stage                                 | 架构设计                                                  | —          | 结构件                                                                                                                                             |
 | G8    | 流程问题正常化解释，不说"系统需要"                                                 | 人设                                                      | —          |                                                                                                                                                    |
 | G9    | 先接情绪再解释                                                                     | 人设                                                      | —          |                                                                                                                                                    |
-| G10   | 禁重复已告知信息；"答完就收"反模式                                                 | badcase 簇                                                | —          | 仅逐字长段落由 sanitizer 精确去重                                                                                                                  |
+| G10   | 禁重复已告知信息；"答完就收"反模式                                                 | badcase 簇                                                | —          | 仅逐字长段落由 `pruneRepeatedSegments` 精确去重                                                                                                                  |
 | G11   | 岗位推荐规格→job_list description 为准                                             | 分层裁定（05 文档）                                       | —          | **指针条目，非重复**                                                                                                                               |
 | G12   | 收资/约面前置→precheck/booking description 为准                                    | 分层裁定                                                  | —          | **指针条目，非重复**                                                                                                                               |
 | G13   | 多问题合并一条消息分点答                                                           | 体验                                                      | —          |                                                                                                                                                    |
@@ -924,7 +924,7 @@ batch …\_1792130951637，2026-10-16）：零工具回合里 qwen 在 reasoning
 `console.anthropic.com`、`环境变量配置`、`InvalidApiKeyError`、`invalid_api_key`）与「整条回复以 markdown 标题开场」形态
 （近 30 天 24,075 条投递回复仅该例命中，正文中段 `#` 行不算），档位不变（repair / rewrite，禁 fail-open）；
 `containsSimulatedToolExchange` 回执标记补 `<result><error>` / `<error_type>`，让 generator 零工具重生成判据能认这种假错误回执；
-`OutboundReplySanitizer` 顺带剥行首 `#`~`######` 标记（只剥标记留文字）。不动教侧文本；`llm-executor.assertUsableChatResult`
+`formatReply` 顺带剥行首 `#`~`######` 标记（只剥标记留文字）。不动教侧文本；`llm-executor.assertUsableChatResult`
 把 Provider 错误文案判为可重试不在本批（留待观察重生成是否足够）。
 
 取消/改期链路（2026-08-31 新增，badcase nrz6axmr / 4peya6s9）：
@@ -971,7 +971,7 @@ batch …\_1792130951637，2026-10-16）：零工具回合里 qwen 在 reasoning
 > A/B 中这句"不要声称未发生"会压过定位证据，修复版照写"定位发你了"；replan 闸门与守卫档案口径不变。拦侧配对：定位块与
 > `online_interview_location_claim` 互链；群邀请与图片事实目前没有对应的 Output 规则，本项不新增规则。
 
-精确重复由 sanitizer 处理，handoff 承诺由 turn outcome/副作用对账处理，日期与结构一致性由
+精确重复由 `pruneRepeatedSegments` 处理，handoff 承诺由 turn outcome/副作用对账处理，日期与结构一致性由
 既有格式化与 repair regression gate 处理；它们不再登记为 Output ruleId。开放式事实、承诺、
 岗位质量和语气判断由现有主 Agent 理解承担，不启用第二个 reviewer。
 

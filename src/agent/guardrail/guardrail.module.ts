@@ -15,8 +15,8 @@ import { PromptSecurityObserverService } from './input/prompt-security-observer.
 import { SemanticRiskScreenService } from './input/semantic-risk-screen.service';
 import { SemanticRiskConfig } from './input/semantic-risk.config';
 import { OutputGuardrailService } from './output/output-guardrail.service';
-import { SemanticOutputGuardService } from './output/semantic-output-guard.service';
-import { HardRulesService } from './output/rules/hard-rules.service';
+import { JevEvaluatorService } from './output/jev/evaluator.service';
+import { GuardContextService } from './output/guard-context.service';
 
 @Module({
   imports: [
@@ -38,15 +38,14 @@ import { HardRulesService } from './output/rules/hard-rules.service';
     PromptSecurityObserverService,
     SemanticRiskConfig,
     SemanticRiskScreenService,
-    SemanticOutputGuardService,
-    HardRulesService,
+    JevEvaluatorService,
+    GuardContextService,
     OutputGuardrailService,
   ],
   exports: [
     InputGuardrailService,
     PromptInjectionDetector,
     PromptSecurityObserverService,
-    HardRulesService,
     OutputGuardrailService,
   ],
 })

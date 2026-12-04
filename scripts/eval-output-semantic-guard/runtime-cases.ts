@@ -1,12 +1,12 @@
 import { asRecord } from '../../src/infra/utils/object.util';
 import { stateFor } from './scenarios';
-import type { RuleCheckInput } from '../../src/agent/guardrail/output/rules/hard-rules.service';
+import type { OutputGuardContext } from '../../src/agent/guardrail/output/types';
 import type { OutputRuleId } from '../../src/agent/guardrail/output/output-rule-catalog';
 
 export interface RuntimeCase {
   id: string;
   source: string;
-  input: RuleCheckInput;
+  input: OutputGuardContext;
   labeled: OutputRuleId[];
   expected: OutputRuleId[];
   /** 对 labeled 覆盖的规则，精确标注应命中的 Jev 子问题。 */
@@ -39,7 +39,7 @@ const receipt = {
 };
 function boundary(
   id: string,
-  input: RuleCheckInput,
+  input: OutputGuardContext,
   labeled: OutputRuleId[],
   expected: OutputRuleId[],
 ): RuntimeCase {
