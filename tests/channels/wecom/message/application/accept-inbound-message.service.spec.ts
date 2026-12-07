@@ -535,7 +535,7 @@ describe('AcceptInboundMessageService', () => {
     expect(deduplicationService.markMessageAsProcessedAsync).not.toHaveBeenCalled();
   });
 
-  it('首条真实消息（破冰）触发 friend.added', async () => {
+  it('首条真实消息交给原子破冰事务，只提交一次', async () => {
     opsEventsRecorder.recordCandidateMessage.mockResolvedValueOnce({
       messageRecorded: true,
       engaged: true,
@@ -550,19 +550,11 @@ describe('AcceptInboundMessageService', () => {
     );
     await flushMicrotasks();
 
-    // 候选人首条真实消息（破冰）即新好友首次接触 → friend.added（每候选人一次）
-    expect(opsEventsRecorder.recordEvent).toHaveBeenCalledWith(
-      expect.objectContaining({
-        eventName: 'friend.added',
-        idempotencyKey: 'im-contact-1:friend_added',
-        userId: 'im-contact-1',
-        sourceChannel: 'unknown',
-      }),
+    expect(opsEventsRecorder.recordCandidateMessage).toHaveBeenCalledTimes(1);
+    expect(opsEventsRecorder.recordCandidateMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ messageId: 'msg-first', userId: 'im-contact-1' }),
     );
-    // 不应再记 agent.opening_sent（开场白改由 reply-workflow 在首条对外回复时记）
-    expect(opsEventsRecorder.recordEvent).not.toHaveBeenCalledWith(
-      expect.objectContaining({ eventName: 'agent.opening_sent' }),
-    );
+    expect(opsEventsRecorder.recordEvent).not.toHaveBeenCalled();
   });
 
   it('records candidate.message_received for a real inbound candidate message', async () => {

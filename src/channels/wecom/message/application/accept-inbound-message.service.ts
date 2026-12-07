@@ -131,8 +131,7 @@ export class AcceptInboundMessageService {
         response: { success: true, message: '托管归属待核实，消息已归档' },
       };
     }
-    // 候选人入站事件（非 self、过滤通过、非重复、非群聊）：friend.added（首次插入时开户长期记忆）
-    // + candidate.message_received + 原子检测首条破冰（candidate.engaged）。
+    // 个人单聊按首条真实消息记录破冰，缺少好友回调时同步补记好友。
     // 微信「加好友纯默认招呼语」不计候选人消息/破冰。活跃时间等待可靠写入，统计事件异步写。
     await this.recordLastCandidateMessageAt(messageData);
     this.recordInboundCandidateEvents(messageData, filterResult.content);
@@ -275,8 +274,7 @@ export class AcceptInboundMessageService {
    * friend.added 的主信号是 /new-customer RPA 回调（线上未配 NEW_CUSTOMER_ANSWER_SOP），
    * 本路径是消息反推兜底。因此：
    * - **friend.added（加好友数）**：任何候选人首条消息都代表新好友，幂等键 `userId:friend_added`
-   *   去重 → 每候选人一次；为省 RPC，仅在「握手语」或「首条真实消息(破冰)」时尝试。同时
-   *   无条件确保长期记忆开户（幂等，与 friend.added 是否新插入解耦）。
+   *   去重。握手语直接补记，首条真实消息由破冰事务用同一业务时间补记。
    * - **candidate.message_received + 破冰(candidate.engaged)**：排除「加好友纯默认招呼语」
    *   （见 isPureFriendAddGreeting）——这些不算候选人真实开口；带求职意图的「我是找工作的」仍计入。
    *
@@ -298,15 +296,14 @@ export class AcceptInboundMessageService {
       try {
         if (isGreeting) {
           // 纯握手语：只代表「加好友」，不算候选人真实开口 → 兜底记 friend.added，不记消息/破冰
-          await this.recordFriendAddedOnFirstContact(messageData, corpId, botImId, userId);
+          await this.recordFriendAddedOnGreeting(messageData, corpId, botImId, userId);
           this.logger.log(
             `[漏斗] 加好友握手语不计候选人消息/破冰 [${messageData.messageId}] chatId=${messageData.chatId}`,
           );
           return;
         }
 
-        // 候选人真实消息：candidate.message_received + 原子破冰检测
-        const result = await this.opsEventsRecorder.recordCandidateMessage({
+        await this.opsEventsRecorder.recordCandidateMessage({
           corpId,
           chatId: messageData.chatId,
           messageId: messageData.messageId,
@@ -315,11 +312,6 @@ export class AcceptInboundMessageService {
           sourceChannel: UNKNOWN_SOURCE_CHANNEL,
           userId,
         });
-
-        // 首条真实消息（破冰）即新好友首次接触 → 兜底补记 friend.added（幂等）
-        if (result.engaged) {
-          await this.recordFriendAddedOnFirstContact(messageData, corpId, botImId, userId);
-        }
       } catch (error) {
         const errorMessage = toErrorMessage(error);
         this.logger.warn(
@@ -338,7 +330,7 @@ export class AcceptInboundMessageService {
    * 首次接触不再在 agent_long_term_memories 开户：09-11 核对近 60 天 10,988 行里 7,758 行
    * 是只带 message_metadata 的占位行，从未沉淀；关系行改由 consolidation 或报名资料回写创建。
    */
-  private async recordFriendAddedOnFirstContact(
+  private async recordFriendAddedOnGreeting(
     messageData: EnterpriseMessageCallbackDto,
     corpId: string,
     botImId: string | undefined,

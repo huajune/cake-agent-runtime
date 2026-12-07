@@ -359,6 +359,7 @@ INSERT INTO ops_events(...) ON CONFLICT (corp_id, event_name, idempotency_key) D
        3. 步骤 2 返回空（此前无候选人消息）→ 当前是首条破冰：
             INSERT ops_events(candidate.engaged, idempotency_key=chat_id+":engaged")
               → 投影 daily_ops_report.break_ice_count +1
+            在同一事务用 T_now 按 user_id 幂等补记 friend.added，已有好友保留其原始获客时间与账号。
      ⚠️ **破冰排除「加好友纯默认招呼语」**（isPureFriendAddGreeting）：
         「我是{昵称}」「请求添加你为朋友」「我通过了你的…验证请求」**不记 candidate.message_received**，
         因此不会触发破冰；带求职意图的「我是找工作的/我是兼职/我是应聘的」仍正常计入破冰。
