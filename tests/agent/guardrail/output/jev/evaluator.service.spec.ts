@@ -266,6 +266,95 @@ describe('出站 Jev 的真实调度和规则处置', () => {
     expect(JSON.stringify(state)).not.toContain('内部原文');
   });
 
+  it('岗位卡、薪资明细和纯结构化回执保留各岗位的阶梯、节假日和夜班工资', async () => {
+    const cardRows = [
+      '> 1. **甲店 - 小时工**',
+      '>    薪资：累计满 80 小时后 26 元/时',
+      '> 2. **乙店 - 小时工**',
+      '>    薪资：法定节假日 3 倍',
+    ];
+    const tierRows = ['- **阶梯薪资**:', '  - 累计满 80小时: 26元/时（仅超出部分）'];
+    const supplementRows = [
+      '- **节假日薪资**: 3 倍',
+      '- **加班薪资**: 32元/时',
+      '- **特殊时段薪资**:',
+      '  - +5元/时 （22:00-06:00）',
+    ];
+    const salary = {
+      stairSalaries: [
+        {
+          fullWorkTime: 80,
+          fullWorkTimeUnit: '小时',
+          salary: 26,
+          salaryUnit: '元/时',
+          description: '仅超出部分',
+        },
+      ],
+      holidaySalary: { holidaySalaryType: '多倍薪资', holidaySalaryMultiple: 3 },
+      overtimeSalary: {
+        overtimeSalaryType: '固定薪资',
+        overtimeFixedSalary: 32,
+        overtimeFixedSalaryUnit: '元/时',
+      },
+      jobSpecialSalaryList: [
+        { startTime: '22:00', endTime: '06:00', specialSalary: 5, specialSalaryUnit: '元/时' },
+      ],
+    };
+    await semantic.assess({
+      ...base,
+      toolCalls: [
+        {
+          toolName: 'duliday_job_list',
+          args: {},
+          status: 'ok',
+          result: {
+            markdown: [
+              ...cardRows,
+              '>    要求：内部原文',
+              ...tierRows,
+              '- **备注**: 内部原文',
+              '  - 内部原文',
+              ...supplementRows,
+              '',
+              '  - 内部原文',
+            ].join('\n'),
+          },
+        },
+        {
+          toolName: 'duliday_job_list',
+          args: {},
+          status: 'ok',
+          result: {
+            rawData: {
+              result: [
+                {
+                  basicInfo: { jobId: 30 },
+                  jobSalary: {
+                    salaryScenarioList: [
+                      {
+                        ...salary,
+                        stairSalaries: [{ ...salary.stairSalaries[0], privateNote: '内部原文' }],
+                        holidaySalary: { ...salary.holidaySalary, privateNote: '内部原文' },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        },
+      ],
+    });
+    const request = score.mock.calls.find(
+      ([q]) => 'job_fact_without_provenance__pay' in q.questions,
+    )![0];
+    expect(asRecord(request.state)?.toolCalls).toMatchObject([
+      { jobRows: [...cardRows, ...tierRows, ...supplementRows] },
+      { jobs: [{ jobId: 30, salaries: [salary] }] },
+    ]);
+    expect(JSON.stringify(request.state)).not.toContain('内部原文');
+  });
+
   it('追加报名按本人凭据选题，不能要求复述另一人的面试日期', async () => {
     const input = { ...base, ...stateFor('booked', '另一位也已经报名成功了。') };
     score.mockImplementation(async (q) =>
