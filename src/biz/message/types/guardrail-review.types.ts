@@ -3,6 +3,7 @@ import type {
   GuardrailRiskLevel,
   GuardViolation,
   OutputDecision,
+  OutputSemanticFallbackTrace,
   OutputResolution,
 } from '@shared-types/guardrail.contract';
 
@@ -16,6 +17,7 @@ export interface GuardrailReviewStepDetail {
   violations: GuardViolation[];
   /** 汇总给受控修复的违规反馈，不表示重新调用 Generator。 */
   feedback?: string;
+  semanticFallback?: OutputSemanticFallbackTrace;
 }
 
 export type GuardrailSemanticReviewMode = 'shadow' | 'enforce' | 'confidence_downgraded';

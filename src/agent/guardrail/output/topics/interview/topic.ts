@@ -14,7 +14,9 @@ function evidence({ calls, replyText, input, clean }: EvidenceContext) {
       c.status !== 'error' &&
       asRecord(c.result)?.success === true,
   );
-  const hasExistingTime = !modified && calls.some(verifiedPrecheck);
+  const lastBooking = calls.map(verifiedPrecheck).filter(Boolean).at(-1);
+  const hasExistingTime = !modified && Boolean(lastBooking);
+  const window = lastBooking?.interviewWindow ?? lastBooking?.interviewTimeRange;
   const toolCalls = calls
     .filter((c) =>
       [
@@ -41,6 +43,7 @@ function evidence({ calls, replyText, input, clean }: EvidenceContext) {
     facts: {
       hasLocationCall: calls.some((c) => c.toolName === 'send_store_location'),
       hasExistingTime,
+      hasArrivalWindow: typeof window === 'string' && Boolean(window.trim()),
     },
     state: {
       replyText,

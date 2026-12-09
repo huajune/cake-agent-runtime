@@ -26,7 +26,7 @@ import { HOLDOUT } from './holdout';
 import { stateFor } from './scenarios';
 
 /** 定向草稿只给目标规则计分，普通草稿标注全部 27 项，补充敏感样本密标三项。 */
-function regressionCases(): RuntimeCase[] {
+export function regressionCases(): RuntimeCase[] {
   const samples: RuntimeCase[] = CASES.map((c) => ({
     id: c.id,
     source: c.source,
