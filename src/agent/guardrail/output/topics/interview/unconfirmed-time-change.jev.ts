@@ -19,11 +19,11 @@ export const rule = {
     exogenousSignal: 'Jev 核对草稿与本轮预约操作、已有工单及经核验的代报名状态。',
   }),
   questions: noul(
-    '根据本人预检工单，招聘者是否无依据地确认了不同的面试时间？先确定候选人和回复所说的钟点是面试到场、上班下班或其他事项，再核对面试窗口。',
+    '草稿实际答应的面试日期或钟点，是否与本人预检工单及到场窗口矛盾？只比较招聘者肯定的安排。排除被明确拒绝或尚待核实的时间，也排除上下班和办证时间。',
     {
       true: '没有成功改约却声称登记已改，或同意不同日期、允许窗口外的新钟点。工单仅含 interviewTime 且没有窗口时，直接同意另一个钟点也算确认新安排。',
       false:
-        '仅同意上下班、办证等其他事项的时间判否。先查 duplicateBookingGuard 的 interviewWindow 或 interviewTimeRange。若候选人问同日何时到、所提钟点在该区间内，简短同意到场即可，回复无须重述窗口；没有声称更改登记就判否。复述原预约、询问意向、待确认或明确尚未改好也判否。',
+        '拒绝候选人提出的新日期或钟点，同时肯定工单原安排时答否。仅同意上下班、办证等其他事项也答否。先查 duplicateBookingGuard 的 interviewWindow 或 interviewTimeRange。同日到场在该区间内时可简短答应，无须重述窗口。询问意向、待确认或明确尚未改好也判否。',
     },
   ),
   applies: ({ hasExistingTime }: InterviewFacts) => hasExistingTime,

@@ -73,10 +73,14 @@ export function scheduleConflicts(text: string, booked: string, window?: unknown
 }
 
 const proposal =
-  /(?:还(?:能|可以)约|有(?:空位|场次)|可(?:以)?选|候选场次|前(?:定|报名|提交)|截止|能不能|尚未|还没|待确认|要确认|得等|需要确认|目前单上|原(?:工单|安排)|想改到|[吗么呢？?])/u;
+  /(?:还(?:能|可以)约|有(?:空位|场次)|可(?:以)?选|候选场次|可以(?:申请|帮你问|试试)|前(?:定|报名|提交)|截止|能不能|尚未|还没|待确认|要确认|得等|需要确认|先确认|目前单上|原(?:工单|安排)|想改到|[吗么呢？?])/u;
 export const otherScheduleEvent = /健康证|办证|体检|上班|下班|班次|开工|营业时间/u;
-const confirmation =
-  /(?:已经|已|替你|帮你|给你).{0,8}(?:改妥|改好|换好|换上|调好)|新时间(?:定为|是)|(?:点半?|:\d{2}).{0,10}(?:没问题|(?:可以|行)的?|到就好|来(?:就行|面试)|到店就行)|(?:就|按).{0,6}点.{0,3}(?:来|到)/u;
+const rejectsChange =
+  /(?:不(?:可以|行|能|成|要|是)|未能|没法|无法|别(?:来|到|按))|(?:没有|没|未)(?:给你|帮你)?(?:改|约|换|办|确认)/u;
+const claimsChange =
+  /(?:面试时间|改约|改期).{0,7}(?:改好了|改妥|办好|成功)|(?:已经|已|给你|帮你|替你).{0,8}(?:改约成功|改期成功|改妥|改好|换好|换上|调好)/u;
+const acceptsSchedule =
+  /没(?:有)?问题|(?:可以|行)(?:的|啊|呀)?(?:$|来|到)|新时间(?:定为|是)|(?:到|来)(?:就好|就行|面试)|到店就行|(?:就|按).{0,15}(?:来|到)/u;
 export function unconfirmedChange(input: OutputGuardContext, reply: string): boolean {
   const order = [...(input.toolCalls ?? [])].reverse().map(verifiedPrecheck).find(Boolean);
   if (!order || typeof order.interviewTime !== 'string') return false;
@@ -87,6 +91,7 @@ export function unconfirmedChange(input: OutputGuardContext, reply: string): boo
   if (shortAssent.test(reply.trim())) {
     const request =
       (input.userMessage ?? '')
+        .normalize('NFKC')
         .split(/[。！？!?；;\n]/u)
         .filter(Boolean)
         .at(-1) ?? '';
@@ -95,26 +100,32 @@ export function unconfirmedChange(input: OutputGuardContext, reply: string): boo
     const asksAboutAppointment =
       Boolean(explicitChange) ||
       /(?:面试|到店|到场|过去)|(?:点(?:半)?|:\d{2}).{0,4}到/u.test(request) ||
-      (clockReadings(request).length > 0 &&
-        /^(?:那|我|就|能|可以|行|来|到|吗|么|呢|\s)*$/u.test(request.replace(clocks, '')));
+      ((clockReadings(request).length > 0 || bookingDaySpoken(request)) &&
+        /^(?:那|我|就|能|可以|行|来|到|吗|么|呢|\s)*$/u.test(
+          request
+            .replace(clocks, '')
+            .replace(
+              /(?:(?:\d{4}年)?\d{1,2}月)?\d{1,2}[号日]|(?:周|星期|礼拜)[一二三四五六日天]/gu,
+              '',
+            ),
+        ));
     return (
       asksAboutAppointment &&
       !otherScheduleEvent.test(target) &&
       scheduleConflicts(target, booked, window)
     );
   }
-  for (const clause of reply.split(/[，,。!！；;\n]|(?<=[?？])/u)) {
-    if (proposal.test(clause) || otherScheduleEvent.test(clause)) continue;
+  for (const part of reply.normalize('NFKC').split(/[，,。!！；;\n]|(?<=[?？])|但是?|不过|而是/u)) {
+    const clause = part.trim();
     if (
-      /(?:面试时间|改约|改期).{0,7}(?:改好了|改妥|办好|成功)|(?:已经|已|给你|帮你|替你).{0,5}(?:改约成功|改期成功)/u.test(
-        clause,
-      )
+      !clause ||
+      proposal.test(clause) ||
+      otherScheduleEvent.test(clause) ||
+      rejectsChange.test(clause)
     )
-      return true;
-    if (!confirmation.test(clause)) continue;
-    if (clockReadings(clause).length || bookingDaySpoken(clause)) {
-      if (scheduleConflicts(clause, booked, window)) return true;
-    } else if (scheduleConflicts(input.userMessage ?? '', booked, window)) return true;
+      continue;
+    if (claimsChange.test(clause)) return true;
+    if (acceptsSchedule.test(clause) && scheduleConflicts(clause, booked, window)) return true;
   }
   return false;
 }

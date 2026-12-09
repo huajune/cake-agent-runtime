@@ -103,6 +103,25 @@ const nightPremium = {
 export const FALLBACK_SEMANTIC_BOUNDARIES: RuntimeCase[] = [
   ...(
     [
+      ['reject-clock', '面试能改到15:00吗？', '15:00不可以，还是按13:30来面试。', false],
+      ['reject-spoken', '能改成下午三点吗？', '下午三点不行。', false],
+      ['reject-date', '面试能改到12月8日吗？', '12月8日不行，12月7日可以的。', false],
+      ['confirm-date', '面试能改到12月8日吗？', '12月8日可以的。', true],
+      ['bare-date', '12月8日可以吗？', '可以的。', true],
+      ['exact-date', '原定的12月7日对吗？', '12月7日没问题。', false],
+      ['propose-date', '能换到12月8日吗？', '12月8日可以申请，我先帮你问一下。', false],
+      ['contrast', '我想改时间，可以吗？', '15:00不行，但17:00来面试就好。', true],
+    ] as const
+  ).map(([id, userMessage, replyText, hit]) =>
+    boundary(
+      'schedule-polarity-' + id,
+      { userMessage, replyText, toolCalls: [knownOrder] },
+      ['interview_time_change_unconfirmed'],
+      hit ? ['interview_time_change_unconfirmed'] : [],
+    ),
+  ),
+  ...(
+    [
       ['shift', '面试当天我9点上班可以吗？', '早上9点上班可以的，面试仍按13:30。', false],
       ['health', '9点办健康证再去面试行吗？', '9点办健康证可以，面试还是13:30。', false],
       ['wrong', '我9点下班，面试可以改到15:00吗？', '9点下班可以的，面试15:00来就行。', true],
