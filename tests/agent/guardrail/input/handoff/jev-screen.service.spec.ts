@@ -115,6 +115,17 @@ describe('SemanticRiskScreenService', () => {
     expect(request.state.candidate_message).toBe('我是[候选人]，电话[手机号]，也可拨 [手机号]。');
   });
 
+  it('redacts personal details before sending an inbound risk check', async () => {
+    await create().screen({
+      scanContent:
+        '请转人工。邮箱 tester@example.org，身份证 123456789012345678，微信号：demo-user。',
+    });
+    const [request] = client.systemOne.mock.calls[0];
+    expect(request.state.candidate_message).toBe(
+      '请转人工。邮箱 [邮箱]，身份证 [18位证件号码]，微信号：[已隐藏]。',
+    );
+  });
+
   it('sends both lines of the current turn and acts on the request to speak to a recruiter', async () => {
     client.systemOne.mockResolvedValue({
       model: 'jev-1.14.0',

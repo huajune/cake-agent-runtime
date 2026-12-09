@@ -4,12 +4,25 @@ import { z } from 'zod';
 import { FetchTimeoutError, fetchWithTimeout } from '@infra/utils/fetch-timeout.util';
 import {
   TYPESAFE_ERROR_KIND,
+  TYPESAFE_PROVIDER,
+  type TypesafeProvider,
   TypesafeRequestError,
   type SystemOneRequest,
   type SystemOneResult,
 } from './typesafe.types';
 
-const SYSTEM_ONE_URL = 'https://api.typesafe.ai/v1/systemone';
+const ROUTES = {
+  [TYPESAFE_PROVIDER.DIRECT]: {
+    url: 'https://api.typesafe.ai/v1/systemone',
+    key: 'TYPESAFE_API_KEY',
+    requestModel: undefined,
+  },
+  [TYPESAFE_PROVIDER.OHMYGPT]: {
+    url: 'https://cn2us02.opapi.win/v1/systemone',
+    key: 'OHMYGPT_JEV_API_KEY',
+    requestModel: 'typesafe/jev-latest',
+  },
+} as const;
 
 const responseSchema = z.object({
   model: z.string(),
@@ -30,8 +43,17 @@ const responseSchema = z.object({
 export class TypesafeClientService {
   private readonly apiKey: string;
 
-  constructor(private readonly configService: ConfigService) {
-    this.apiKey = this.configService.get<string>('TYPESAFE_API_KEY', '').trim();
+  private readonly route: (typeof ROUTES)[TypesafeProvider];
+
+  constructor(configService: ConfigService) {
+    const provider = configService.get<TypesafeProvider>(
+      'TYPESAFE_PROVIDER',
+      TYPESAFE_PROVIDER.DIRECT,
+    );
+    if (!Object.values(TYPESAFE_PROVIDER).includes(provider))
+      throw new Error('不支持的 TYPESAFE_PROVIDER');
+    this.route = ROUTES[provider];
+    this.apiKey = configService.get<string>(this.route.key, '').trim();
   }
 
   isConfigured(): boolean {
@@ -40,7 +62,7 @@ export class TypesafeClientService {
 
   async systemOne(request: SystemOneRequest, timeoutMs: number): Promise<SystemOneResult> {
     if (!this.isConfigured()) {
-      throw new TypesafeRequestError(TYPESAFE_ERROR_KIND.UNCONFIGURED, 'TYPESAFE_API_KEY 未配置');
+      throw new TypesafeRequestError(TYPESAFE_ERROR_KIND.UNCONFIGURED, this.route.key + ' 未配置');
     }
 
     const startedAt = Date.now();
@@ -48,13 +70,14 @@ export class TypesafeClientService {
     const deadline = AbortSignal.timeout(timeoutMs);
     let body: string;
     try {
-      const response = await fetchWithTimeout(SYSTEM_ONE_URL, {
+      const response = await fetchWithTimeout(this.route.url, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${this.apiKey}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify(request),
+        redirect: 'error',
+        body: JSON.stringify({ ...request, model: this.route.requestModel ?? request.model }),
         timeoutMs,
         signal: deadline,
       });
@@ -79,7 +102,13 @@ export class TypesafeClientService {
       throw new TypesafeRequestError(TYPESAFE_ERROR_KIND.NETWORK, 'TypeSafe 网络请求失败');
     }
 
-    return { ...this.parse(request, body), latencyMs: Date.now() - startedAt };
+    const result = this.parse(request, body);
+    if (this.route.requestModel && result.model !== request.model)
+      throw new TypesafeRequestError(
+        TYPESAFE_ERROR_KIND.INVALID_RESPONSE,
+        'Jev 实际版本与指定版本不符',
+      );
+    return { ...result, latencyMs: Date.now() - startedAt };
   }
 
   private parse(request: SystemOneRequest, rawBody: string): Omit<SystemOneResult, 'latencyMs'> {

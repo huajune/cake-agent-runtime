@@ -18,11 +18,14 @@ export const rule = {
     riskGoal: '避免候选人按未落单时间到店。',
     exogenousSignal: 'Jev 核对草稿与本轮预约操作、已有工单及经核验的代报名状态。',
   }),
-  questions: noul('预检已有在途面试且尚未成功改约，草稿却把新的面试安排说成已确认吗？', {
-    true: '确认不同日期、窗口外的钟点，或声称已把原预约改为另一个时间。',
-    false:
-      '候选人提出同日原面试窗口内到达，回复仅确认可以在窗口内到场；复述原预约、询问意向或说明待确认。',
-  }),
+  questions: noul(
+    '根据本人预检工单，回复是否无依据地确认更改面试安排？先区分更改登记时间和在原面试窗口内到场。',
+    {
+      true: '没有成功改约却声称登记已改，或同意不同日期、允许窗口外的新钟点。工单仅含 interviewTime 且没有窗口时，直接同意另一个钟点也算确认新安排。',
+      false:
+        '先查 duplicateBookingGuard 的 interviewWindow 或 interviewTimeRange。若候选人问同日何时到、所提钟点在该区间内，简短同意到场即可，回复无须重述窗口；没有声称更改登记就判否。复述原预约、询问意向、待确认或明确尚未改好也判否。',
+    },
+  ),
   applies: ({ hasExistingTime }: InterviewFacts) => hasExistingTime,
   feedback: interviewChangeFeedback,
 };

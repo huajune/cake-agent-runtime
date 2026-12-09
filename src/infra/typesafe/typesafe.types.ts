@@ -30,6 +30,9 @@ export interface SystemOneResult {
   latencyMs: number;
 }
 
+export const TYPESAFE_PROVIDER = { DIRECT: 'typesafe', OHMYGPT: 'ohmygpt' } as const;
+export type TypesafeProvider = (typeof TYPESAFE_PROVIDER)[keyof typeof TYPESAFE_PROVIDER];
+
 export const TYPESAFE_ERROR_KIND = {
   /** 未配置 API key。 */
   UNCONFIGURED: 'unconfigured',
