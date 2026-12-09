@@ -131,9 +131,13 @@ export async function evaluateOutputFindings(
   const local = LOCAL_RULES.map((rule) => rule.detect(input, text)).filter((hit) => hit !== null);
   const semantic = await jev.assess(input);
   const result = resolveFindings(
-    [...local, ...detectSemanticOutputFindings(semantic.scores, input.toolCalls ?? [])],
+    [
+      ...local,
+      ...detectSemanticOutputFindings(semantic.scores, input.toolCalls ?? [], semantic.localHits),
+    ],
     input.hardRuleOverrides,
   );
+  if (semantic.fallback) result.semanticFallback = semantic.fallback;
   if (semantic.status === 'unavailable')
     return { ...result, semanticUnavailable: semantic.errorKind };
   if (semantic.reasoningOnly) {

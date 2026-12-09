@@ -757,6 +757,7 @@ export class AgentRunnerService {
       blockedRuleIds: decision.blockedRuleIds,
       violations: decision.violations,
       feedback: decision.feedbackToGenerator,
+      ...(decision.semanticFallback && { semanticFallback: decision.semanticFallback }),
     };
   }
 
@@ -772,6 +773,7 @@ export class AgentRunnerService {
       ruleIds: decision.ruleIds,
       blockedRuleIds: decision.blockedRuleIds,
       violationTypes: decision.violations.map((v) => v.type),
+      ...(decision.semanticFallback && { semanticFallback: decision.semanticFallback }),
       repairMode: decision.repairMode,
       reasonCode: decision.reasonCode,
     };
