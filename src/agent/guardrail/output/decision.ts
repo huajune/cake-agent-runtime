@@ -88,6 +88,7 @@ export function decideOutput(
 
   return {
     ...output,
+    ...(ruleResult.semanticFallback && { semanticFallback: ruleResult.semanticFallback }),
     ...(ruleResult.semanticUnavailable && {
       decision: GUARDRAIL_DECISION.REPAIR,
       riskLevel: GUARDRAIL_RISK_LEVEL.HIGH,

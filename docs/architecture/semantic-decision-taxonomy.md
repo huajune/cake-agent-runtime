@@ -92,6 +92,8 @@
 
 12 月 3 日先接入的三项敏感判定在 65 条草稿的 195 个标签上均正确。12 月 4 日扩大到 22 项后，使用真实出站入口重新评分，按每项已有标签核对误报、漏报和服务可用性。[首次三项复测](../technical/jev-output-guard-eval-2026-12-03/runtime.jsonl) · [扩大接入后的复测](../technical/jev-output-guard-eval-2026-12-04/README.md)
 
-代码固定 `jev-1.14.0`、阈值 0.7、每次请求预算 1500 毫秒。正文先做脱敏，成功预检表单逐行一致的字段在本地排除。按回复规范、候选人诚信、招聘沟通边界、岗位匹配、面试安排、报名与取消、薪资福利七个主题并行判定。复合规则分别给每个子问题评分，任一项达到阈值就按原规则处置一次。敏感三项只接收待发正文，其他组按问题取工具回执或有角色的会话证据。执行档问题无有效评分时走 `output_semantic_unavailable`；只涉及观察档的请求失败会记录日志。修复或重生成的草稿再次审查。[判定服务](../../src/agent/guardrail/output/jev/evaluator.service.ts) · [主题与证据入口](../../src/agent/guardrail/output/topics/index.ts) · [Runner](../../src/agent/runner/agent-runner.service.ts)
+代码固定 `jev-1.14.0`、阈值 0.7、每次请求预算 1500 毫秒。正文先脱敏，成功预检表单逐行一致的字段在本地排除。按回复规范、候选人诚信、招聘沟通边界、岗位匹配、面试安排、报名与取消、薪资福利七个主题并行判定。复合规则分别给每个子问题评分，任一项达到阈值就按原规则处置一次。敏感三项只接收待发正文，其他组按问题取工具回执或有角色的会话证据。[判定服务](../../src/agent/guardrail/output/jev/evaluator.service.ts) · [主题与证据入口](../../src/agent/guardrail/output/topics/index.ts)
+
+单组或全部 Jev 请求失败时，失败组中适用的 5 条招聘红线、5 条面试和工单规则、1 条内部信息外泄由本地检查接手。其余缺失判定记为降级。成功分组的 Jev 结果、5 条常规本地规则及首次命中后的修复或重规划照常生效。首审和二审分别记录实际执行、降级及执行报错的规则。应当拦截的本地检查自身出错时，Runner 才按 `output_semantic_unavailable` 停止自动投递。[故障规则清单](../../src/agent/guardrail/output/fallback/index.ts) · [故障回归结果](../technical/jev-output-local-fallback-2026-12-09.md) · [Runner](../../src/agent/runner/agent-runner.service.ts)
 
 出站清洗保留已经通过审查的排班问句等正文。仅命中内部泄漏时，整段模型独白转人工，独白与候选人正文混写时走无工具修复。推理标签、代码围栏及 JSON 回复字段有明确边界，可以机械剥离或拆封，再对提取的正文做二审。发送前统一规整时间标记、图片占位符和 Markdown 格式。[结构处理](../../src/agent/runner/model-output-artifacts.ts) · [发送前清洗](../../src/agent/runner/format-reply.ts)

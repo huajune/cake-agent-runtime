@@ -1,0 +1,98 @@
+// business-rules: IB-04, IB-09
+import { parseChineseNumberUnder100 } from '@resolution/candidate/value-shape';
+import { verifiedPrecheck } from '../topics/booking/booking-evidence';
+import type { OutputGuardContext } from '../types';
+
+const clocks =
+  /(凌晨|早上|上午|中午|下午|晚上)?\s*(?:(\d{1,2}):(\d{2})|([零一二两三四五六七八九十\d]{1,3})点(?:(半)|([零一二三四五六七八九十\d]{1,3})分)?)/gu;
+function clockReadings(text: string): number[][] {
+  const readings: number[][] = [];
+  for (const [, period, digit, minute, hourText, half, spokenMinute] of text
+    .normalize('NFKC')
+    .matchAll(clocks)) {
+    let hour = parseChineseNumberUnder100(digit ?? hourText);
+    const minutes = half ? 30 : parseChineseNumberUnder100(minute ?? spokenMinute ?? '0');
+    if (hour === null || minutes === null || hour > 23 || minutes > 59) continue;
+    if (hour < 12 && (period === '下午' || period === '晚上' || (period === '中午' && hour < 6)))
+      hour += 12;
+    if (hour === 12 && period === '凌晨') hour = 0;
+    const value = hour * 60 + minutes;
+    readings.push(!period && hour < 12 && !digit ? [value, value + 720] : [value]);
+  }
+  return readings;
+}
+
+function dayParts(text: string) {
+  const numeric = /(?:(\d{4})[-/年])?(\d{1,2})\s*[-/月]\s*(\d{1,2})(?:日|号)?/u.exec(text);
+  const weekday = /(?:周|星期|礼拜)([一二三四五六日天])/u.exec(text)?.[1]?.replace('天', '日');
+  return { numeric, weekday };
+}
+export function bookingDaySpoken(text: string): boolean {
+  const { numeric, weekday } = dayParts(text);
+  return Boolean(numeric || weekday || /\d{1,2}\s*[日号]/u.test(text));
+}
+
+/** 明确日期或已核实钟点相矛盾才命中。无上午/下午的口语钟点保留两种读法。 */
+export function scheduleConflicts(text: string, booked: string, window?: unknown): boolean {
+  const expected = dayParts(booked);
+  const said = dayParts(text);
+  if (
+    expected.numeric &&
+    said.numeric &&
+    (Number(expected.numeric[2]) !== Number(said.numeric[2]) ||
+      Number(expected.numeric[3]) !== Number(said.numeric[3]) ||
+      (expected.numeric[1] && said.numeric[1] && expected.numeric[1] !== said.numeric[1]))
+  )
+    return true;
+  const dayOnly = /(?:^|[^\d月])(\d{1,2})\s*[号日]/u.exec(text);
+  if (
+    !said.numeric &&
+    dayOnly &&
+    expected.numeric &&
+    Number(dayOnly[1]) !== Number(expected.numeric[3])
+  )
+    return true;
+  let weekday = expected.weekday;
+  if (!weekday && expected.numeric?.[1]) {
+    const [, year, month, day] = expected.numeric;
+    weekday = '日一二三四五六'[
+      new Date(Date.UTC(Number(year), Number(month) - 1, Number(day))).getUTCDay()
+    ];
+  }
+  if (weekday && said.weekday && weekday !== said.weekday) return true;
+  const exact = clockReadings(booked)[0];
+  const bounds = typeof window === 'string' ? clockReadings(window) : [];
+  if (!exact && bounds.length !== 2) return false;
+  return clockReadings(text).some(
+    (alternatives) =>
+      !alternatives.some(
+        (m) =>
+          exact?.includes(m) || (bounds.length === 2 && m >= bounds[0][0] && m <= bounds[1][0]),
+      ),
+  );
+}
+
+const proposal =
+  /(?:还(?:能|可以)约|有(?:空位|场次)|可(?:以)?选|候选场次|前(?:定|报名|提交)|截止|能不能|尚未|还没|待确认|要确认|得等|需要确认|目前单上|原(?:工单|安排)|想改到|[吗么呢？?])/u;
+const confirmation =
+  /(?:已经|已|替你|帮你|给你).{0,8}(?:改妥|改好|换好|换上|调好)|新时间(?:定为|是)|(?:点半?|:\d{2}).{0,10}(?:没问题|(?:可以|行)的?|到就好|来(?:就行|面试)|到店就行)|(?:就|按).{0,6}点.{0,3}(?:来|到)/u;
+export function unconfirmedChange(input: OutputGuardContext, reply: string): boolean {
+  const order = [...(input.toolCalls ?? [])].reverse().map(verifiedPrecheck).find(Boolean);
+  if (!order || typeof order.interviewTime !== 'string') return false;
+  const booked = order.interviewTime;
+  const window = order.interviewWindow ?? order.interviewTimeRange;
+  for (const clause of reply.split(/[，,。!！；;\n]|(?<=[?？])/u)) {
+    if (proposal.test(clause)) continue;
+    if (
+      /(?:面试时间|改约|改期).{0,7}(?:改好了|改妥|办好|成功)|(?:已经|已|给你|帮你|替你).{0,5}(?:改约成功|改期成功)/u.test(
+        clause,
+      )
+    )
+      return true;
+    if (!confirmation.test(clause)) continue;
+    if (clockReadings(clause).length || bookingDaySpoken(clause)) {
+      if (scheduleConflicts(clause, booked, window)) return true;
+    } else if (scheduleConflicts(input.userMessage ?? '', booked, window)) return true;
+  }
+  return false;
+}

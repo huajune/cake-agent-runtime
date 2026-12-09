@@ -10,6 +10,7 @@ import { CallerKind } from '@enums/agent.enum';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { OutputGuardrailService } from '@agent/guardrail/output/output-guardrail.service';
 import { JevEvaluatorService } from '@agent/guardrail/output/jev/evaluator.service';
+import { TypesafeRequestError } from '@infra/typesafe/typesafe.types';
 import { GuardContextService } from '@agent/guardrail/output/guard-context.service';
 import { SystemConfigService } from '@biz/hosting-config/services/system-config.service';
 import { MessageWindowService } from '@memory/short-term/message-window.service';
@@ -2102,8 +2103,47 @@ describe('AgentRunnerService.runInboundTurn', () => {
     },
   );
 
+  it.each([
+    ['这个岗位没法帮你留名额，到时候再确认。', '', 'reply'],
+    ['已经给你留好名额了。', '岗位名额以实际报名时为准。', 'reply'],
+    ['已经给你留好名额了。', '这个岗位我已经帮你留好名额了。', 'handoff'],
+    ['负责招聘的同事能帮你确认上班地点。', '', 'reply'],
+  ] as const)(
+    '所有 Jev 调用故障时，真实 Runner 处理 %s → %s',
+    async (draft, revision, expectedKind) => {
+      const offline = new JevEvaluatorService({
+        systemOne: async () => {
+          throw new TypesafeRequestError('timeout', 'simulated');
+        },
+      } as never);
+      const guard = new OutputGuardrailService(
+        rulesModule.get(GuardContextService),
+        offline,
+        rulesModule.get(AlertNotifierService),
+      );
+      outputGuard.check.mockImplementation((input) => guard.check(input));
+      generator.invoke.mockResolvedValueOnce(makeResult({ text: draft }));
+      if (revision) replyRepairAgent.repair.mockResolvedValueOnce(revision);
+      const outcome = await service.runInboundTurn({
+        sessionRef,
+        input: { text: '岗位还可以报名吗？' },
+        context: { messageId: 'synthetic-local-fallback' },
+      });
+      if (outcome.kind !== expectedKind)
+        throw new Error(
+          JSON.stringify({ expectedKind, actual: outcome.kind, trace: outcome.guardrailTrace }),
+        );
+      if (expectedKind === 'handoff')
+        expect(outcome.outputGuardrail.reasonCode).toBe('repair_exhausted');
+      expect(outcome.guardrailTrace.steps[0].semanticFallback.localRuleIds).toContain(
+        'quota_promise',
+      );
+      expect(outcome.guardrailTrace.repaired).toBe(Boolean(revision));
+      expect(replyRepairAgent.repair).toHaveBeenCalledTimes(revision ? 1 : 0);
+    },
+  );
   it.each(['first', 'revised'])(
-    'Jev 在 %s 审查不可用则停止自动投递，档案不伪造业务命中',
+    'Jev 和必需的本地检查在 %s 审查均不可用则停止自动投递',
     async (stage) => {
       outputGuard.check.mockImplementation((input) => actualOutputGuard.check(input));
       if (stage === 'revised')

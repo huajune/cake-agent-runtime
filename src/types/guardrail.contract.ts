@@ -338,8 +338,17 @@ export interface GuardrailReviewStepTrace {
   blockedRuleIds: string[];
   /** 违规意见的 type（rule id / semantic finding code），不含证据文本。 */
   violationTypes: string[];
+  semanticFallback?: OutputSemanticFallbackTrace;
   repairMode: GuardrailRepairMode;
   reasonCode?: string;
+}
+
+/** Jev 请求失败时的实际覆盖。只记录规则编号和错误类别。 */
+export interface OutputSemanticFallbackTrace {
+  errorKinds: string[];
+  localRuleIds: string[];
+  degradedRuleIds: string[];
+  failedLocalRuleIds: string[];
 }
 
 /**

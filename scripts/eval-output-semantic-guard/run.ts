@@ -14,6 +14,7 @@ import { CASES, type EvalCase } from './cases';
 import { FAMILIES, questionsFor } from './questions';
 import { stateFor } from './scenarios';
 import { evaluateRuntime } from './runtime';
+import { evaluateOutage } from './outage';
 
 const MODEL = 'jev-1.14.0';
 const THRESHOLD = 0.7;
@@ -308,6 +309,8 @@ function writeReports(
 }
 
 async function main() {
+  if (values.layout === 'outage')
+    return evaluateOutage(values.out, Boolean(values['validate-only']));
   if (values.layout === 'runtime' || values.layout === 'holdout') {
     return evaluateRuntime(
       values.out,

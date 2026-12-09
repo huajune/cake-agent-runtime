@@ -47,9 +47,12 @@ export function ruleScores(nouls: Record<string, number>): Record<string, number
 export function detectSemanticOutputFindings(
   scores: Record<string, number>,
   toolCalls: readonly AgentToolCall[],
+  localHits: readonly SemanticOutputRuleId[] = [],
 ): RuleContradiction[] {
   return JEV_RULES.filter(
-    (rule) => scores[rule.policy.id] >= OUTPUT_SEMANTIC_SETTINGS.threshold,
+    (rule) =>
+      localHits.includes(rule.policy.id) ||
+      scores[rule.policy.id] >= OUTPUT_SEMANTIC_SETTINGS.threshold,
   ).map((rule) =>
     'feedback' in rule
       ? createOutputRuleFinding(rule.policy.id, undefined, rule.feedback(toolCalls))

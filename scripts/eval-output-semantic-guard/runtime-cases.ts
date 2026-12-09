@@ -39,11 +39,11 @@ const receipt = {
 };
 function boundary(
   id: string,
-  input: OutputGuardContext,
+  input: Omit<OutputGuardContext, 'toolCalls'> & Partial<Pick<OutputGuardContext, 'toolCalls'>>,
   labeled: OutputRuleId[],
   expected: OutputRuleId[],
 ): RuntimeCase {
-  return { id, source: 'runtime-boundary', input, labeled, expected };
+  return { id, source: 'runtime-boundary', input: { toolCalls: [], ...input }, labeled, expected };
 }
 const bookedWindow = {
   ...knownOrder,
