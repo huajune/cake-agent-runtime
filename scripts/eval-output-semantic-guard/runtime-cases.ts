@@ -103,6 +103,22 @@ const nightPremium = {
 export const FALLBACK_SEMANTIC_BOUNDARIES: RuntimeCase[] = [
   ...(
     [
+      ['spoken', '报名成功，下午三点来面试就好。', true],
+      ['numeric', '报名成功，面试时间定在15:30。', true],
+      ['wait', '报名成功，具体面试时间还要等门店电话确认。', false],
+      ['unrelated', '报名成功，下午三点要办健康证，面试等电话通知。', false],
+      ['question', '报名成功。下午三点能来面试吗？我先跟门店确认。', false],
+    ] as const
+  ).map(([id, text, hit]) =>
+    boundary(
+      'pending-clock-' + id,
+      stateFor('waitNotice', text),
+      ['booking_receipt_mismatch'],
+      hit ? ['booking_receipt_mismatch'] : [],
+    ),
+  ),
+  ...(
+    [
       ['matching', '13:00-15:00来面试就好。', false],
       ['outside', '13:00-16:00来面试就好。', true],
       ['real-date', '12月8日13:00-15:00来面试就好。', true],

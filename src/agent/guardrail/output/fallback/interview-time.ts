@@ -39,6 +39,10 @@ export function bookingDaySpoken(text: string): boolean {
   return Boolean(numeric || weekday || /\d{1,2}\s*[日号]/u.test(text));
 }
 
+export function namesAppointmentTime(text: string): boolean {
+  return bookingDaySpoken(text) || clockReadings(text).length > 0 || /今天|明天|后天/u.test(text);
+}
+
 /** 明确日期或已核实钟点相矛盾才命中。无上午/下午的口语钟点保留两种读法。 */
 export function scheduleConflicts(text: string, booked: string, window?: unknown): boolean {
   const expected = dayParts(booked);

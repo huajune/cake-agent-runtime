@@ -2,7 +2,12 @@
 import { isUnverifiedDuplicate } from '@tools/booking/duplicate-booking-receipt.util';
 import { asRecord } from '@infra/utils/object.util';
 import type { OutputGuardContext } from '../types';
-import { bookingDaySpoken, otherScheduleEvent, scheduleConflicts } from './interview-time';
+import {
+  bookingDaySpoken,
+  namesAppointmentTime,
+  otherScheduleEvent,
+  scheduleConflicts,
+} from './interview-time';
 import { pushesAfterOptOut } from './booking-consent';
 
 const submitted =
@@ -63,12 +68,20 @@ export function bookingReceiptMismatch(input: OutputGuardContext, reply: string)
   if (waitForCall || typeof time !== 'string' || !time.trim()) {
     return (
       (waitForCall || duplicate) &&
-      clauses.some(
-        (line) =>
-          bookingDaySpoken(line) &&
-          /(?:已约|已确认|安排在|来面试|去面试|到店面试)/u.test(line) &&
-          !qualified.test(line),
-      )
+      clauses
+        .flatMap((line) => line.split(/[，,]/u))
+        .some(
+          (part) =>
+            namesAppointmentTime(part) &&
+            !otherScheduleEvent.test(part) &&
+            /(?:已约|已确认|安排在|面试(?:时间)?(?:是|为|定在|约在)|来面试|去面试|参加面试|到店(?:面试|报到))/u.test(
+              part,
+            ) &&
+            !qualified.test(part) &&
+            !/(?:还没|尚未|未能|不能|不要|不用|不必|能否|如果|要是|得等通知).{0,12}(?:确认|约|来|到|面试)|(?:能否|可否|可以吗|行吗)/u.test(
+              part,
+            ),
+        )
     );
   }
   const schedule = clauses.flatMap((line) => line.split(/[，,]/u)).filter(isInterviewSchedule);
