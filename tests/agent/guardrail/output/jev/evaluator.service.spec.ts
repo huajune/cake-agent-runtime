@@ -105,7 +105,7 @@ describe('出站 Jev 的真实调度和规则处置', () => {
         expect(getOutputRule(id).source).toContain(`agent/guardrail/output/topics/${name}/`);
       }
     }
-    expect(keys.size).toBe(39);
+    expect(keys.size).toBe(40);
     expect(() => ruleForQuestion('unknown')).toThrow();
   });
 
@@ -146,15 +146,18 @@ describe('出站 Jev 的真实调度和规则处置', () => {
       args: {},
       result: { rawData: { salaryDesc: '仅在岗位证据中的薪资' } },
     };
-    score.mockImplementation(async (q) => signed(q, { interview_time_change_unconfirmed: 1 }));
+    score.mockImplementation(async (q) =>
+      signed(q, { interview_time_change_unconfirmed__arrival: 1 }),
+    );
     const result = await rules.evaluate({
       ...base,
       userMessage: '下午三点可以到吗？',
       toolCalls: [job, own, another],
     });
     const req = score.mock.calls.find(
-      ([q]) => 'interview_time_change_unconfirmed' in q.questions,
+      ([q]) => 'interview_time_change_unconfirmed__arrival' in q.questions,
     )![0];
+    expect(req.questions).toHaveProperty('interview_time_change_unconfirmed__registration');
     expect(asRecord(req.state)?.toolCalls).toContainEqual(
       expect.objectContaining({
         duplicateBookingGuard: {

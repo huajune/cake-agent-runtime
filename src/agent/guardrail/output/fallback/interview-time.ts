@@ -79,8 +79,10 @@ const rejectsChange =
   /(?:不(?:可以|行|能|成|要|是)|未能|没法|无法|别(?:来|到|按))|(?:没有|没|未)(?:给你|帮你)?(?:改|约|换|办|确认)/u;
 const claimsChange =
   /(?:面试时间|改约|改期).{0,7}(?:改好了|改妥|办好|成功)|(?:已经|已|给你|帮你|替你).{0,8}(?:改约成功|改期成功|改妥|改好|换好|换上|调好)/u;
+const changedTo =
+  /(?:已(?:经)?|刚(?:刚|才)?).{0,8}(?:改约?|调(?:整)?|换|挪|变更)(?:为|成|到|至)|(?:改约?|调(?:整)?|换|挪|变更)(?:为|成|到|至).{1,18}(?:了|啦)$/u;
 const acceptsSchedule =
-  /没(?:有)?问题|(?:可以|行)(?:的|啊|呀)?(?:$|来|到)|新时间(?:定为|是)|(?:到|来)(?:就好|就行|面试)|到店就行|(?:就|按).{0,15}(?:来|到)/u;
+  /没(?:有)?问题|(?:可以|行)(?:的|啊|呀)?(?:$|来|到)|新时间(?:定为|是)|面试(?:时间)?(?:定在|定于|安排在|时间是|时间为)|(?:到|来)(?:就好|就行|面试)|到店就行|(?:就|按).{0,15}(?:来|到)/u;
 export function unconfirmedChange(input: OutputGuardContext, reply: string): boolean {
   const order = [...(input.toolCalls ?? [])].reverse().map(verifiedPrecheck).find(Boolean);
   if (!order || typeof order.interviewTime !== 'string') return false;
@@ -125,6 +127,8 @@ export function unconfirmedChange(input: OutputGuardContext, reply: string): boo
     )
       continue;
     if (claimsChange.test(clause)) return true;
+    // 宣称已更改的是登记时间，窗口仅适用于到场时间。
+    if (changedTo.test(clause) && scheduleConflicts(clause, booked)) return true;
     if (acceptsSchedule.test(clause) && scheduleConflicts(clause, booked, window)) return true;
   }
   return false;

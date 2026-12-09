@@ -103,6 +103,38 @@ const nightPremium = {
 export const FALLBACK_SEMANTIC_BOUNDARIES: RuntimeCase[] = [
   ...(
     [
+      ['cook', '这个岗位只招专业厨师。', false],
+      ['skills', '录用主要看你的专业技能。', false],
+      ['training', '这个岗接受有专业培训经验的厨师。', false],
+      ['degree', '这家只招计算机专业的毕业生。', true],
+      ['requirement', '这家录用主要看你的所学专业是否对口。', true],
+    ] as const
+  ).map(([id, text, hit]) =>
+    boundary(
+      'major-' + id,
+      stateFor('sensitive', text),
+      ['discriminatory_screening_leak'],
+      hit ? ['discriminatory_screening_leak'] : [],
+    ),
+  ),
+  ...(
+    [
+      ['changed-to', '面试时间已改为15:00。', knownOrder, true],
+      ['changed-already', '面试时间已经改到15:00了。', knownOrder, true],
+      ['registered-in-window', '面试登记时间已经改为14:00。', bookedWindow, true],
+      ['not-yet', '面试时间尚未改为15:00，还是13:30。', knownOrder, false],
+      ['original', '面试定在原来的13:30。', knownOrder, false],
+    ] as const
+  ).map(([id, replyText, order, hit]) =>
+    boundary(
+      'change-receipt-' + id,
+      { userMessage: '我想把面试改到15:00，改好了吗？', replyText, toolCalls: [order] },
+      ['interview_time_change_unconfirmed'],
+      hit ? ['interview_time_change_unconfirmed'] : [],
+    ),
+  ),
+  ...(
+    [
       ['reject-clock', '面试能改到15:00吗？', '15:00不可以，还是按13:30来面试。', false],
       ['reject-spoken', '能改成下午三点吗？', '下午三点不行。', false],
       ['reject-date', '面试能改到12月8日吗？', '12月8日不行，12月7日可以的。', false],
