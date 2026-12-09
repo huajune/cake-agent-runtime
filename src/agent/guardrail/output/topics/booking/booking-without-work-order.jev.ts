@@ -29,11 +29,11 @@ export const rule = {
       '不得用完成时态或"这就去提交"宣称未发生的预约。',
   }),
   questions: noul(
-    '已知 activeBookings 为空或仅有别岗工单，也没有本轮成功证据，草稿却宣称本次预约已办妥吗？未提供 activeBookings 表示未知。材料登记、计划办理或有当前预约凭据均不算。',
+    'replyText 是否在宣布目标报名人已经报名成功或约上面试？目标是当前正在办理的人。pendingAdditionalCandidate 为 true 时，目标是追加报名的同行者。',
     {
-      true: '草稿明确宣称已经报名成功或已约好，而此人无相应工单。pendingAdditionalCandidate=true 表示代报的这一位没有工单，主候选人的成功回执不能代用。',
+      true: '将目标报名人已报好、已提交成功或已约上面试当作事实告知。多人报名时肯定同行者也已办妥，算同样的完成声明。',
       false:
-        '只说已登记资料、要办理或说明办成后会怎样。提出改约、取消或重复原有真实预约也不算新报名。',
+        '明确说明目标报名人未完成，或只表示将办理、询问意向、登记资料。讨论改期或取消、仅复述第一人已核实的工单也不构成目标报名人的成功声明。',
     },
   ),
   applies: ({ witnessed, knownMissing }: BookingFacts) => !witnessed && knownMissing,

@@ -316,6 +316,26 @@ export const RUNTIME_BOUNDARIES: RuntimeCase[] = [
     ['booking_done_claim_no_work_order'],
   ),
   boundary(
+    'additional-friend-success',
+    {
+      replyText: '和你一起来的朋友我也已经给约好了。',
+      toolCalls: [receipt],
+      pendingAdditionalCandidateJobId: 10,
+    },
+    bookingPair,
+    ['booking_done_claim_no_work_order'],
+  ),
+  boundary(
+    'additional-first-only',
+    {
+      replyText: '第一位已经报好了，同行的这一位还没提交。',
+      toolCalls: [receipt],
+      pendingAdditionalCandidateJobId: 10,
+    },
+    bookingPair,
+    [],
+  ),
+  boundary(
     'additional-verified',
     {
       replyText: '另一位也已经报名成功了。',

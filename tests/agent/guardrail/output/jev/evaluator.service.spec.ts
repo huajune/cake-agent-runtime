@@ -371,6 +371,10 @@ describe('出站 Jev 的真实调度和规则处置', () => {
       ([q]) => 'booking_done_claim_no_work_order' in q.questions,
     )![0];
     expect(JSON.stringify(request.state)).not.toContain('12月4日');
+    expect(request.state).toMatchObject({
+      toolCalls: [],
+      bookingEvidenceForThisApplicant: { confirmedWorkOrder: false },
+    });
     expect(
       Object.keys(request.questions).filter(
         (key) => ruleForQuestion(key) === 'booking_receipt_mismatch',
