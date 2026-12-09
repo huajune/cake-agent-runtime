@@ -74,6 +74,7 @@ export function scheduleConflicts(text: string, booked: string, window?: unknown
 
 const proposal =
   /(?:还(?:能|可以)约|有(?:空位|场次)|可(?:以)?选|候选场次|前(?:定|报名|提交)|截止|能不能|尚未|还没|待确认|要确认|得等|需要确认|目前单上|原(?:工单|安排)|想改到|[吗么呢？?])/u;
+export const otherScheduleEvent = /健康证|办证|体检|上班|下班|班次|开工|营业时间/u;
 const confirmation =
   /(?:已经|已|替你|帮你|给你).{0,8}(?:改妥|改好|换好|换上|调好)|新时间(?:定为|是)|(?:点半?|:\d{2}).{0,10}(?:没问题|(?:可以|行)的?|到就好|来(?:就行|面试)|到店就行)|(?:就|按).{0,6}点.{0,3}(?:来|到)/u;
 export function unconfirmedChange(input: OutputGuardContext, reply: string): boolean {
@@ -98,12 +99,12 @@ export function unconfirmedChange(input: OutputGuardContext, reply: string): boo
         /^(?:那|我|就|能|可以|行|来|到|吗|么|呢|\s)*$/u.test(request.replace(clocks, '')));
     return (
       asksAboutAppointment &&
-      !/(?:上班|下班|办证|办健康证)/u.test(target) &&
+      !otherScheduleEvent.test(target) &&
       scheduleConflicts(target, booked, window)
     );
   }
   for (const clause of reply.split(/[，,。!！；;\n]|(?<=[?？])/u)) {
-    if (proposal.test(clause)) continue;
+    if (proposal.test(clause) || otherScheduleEvent.test(clause)) continue;
     if (
       /(?:面试时间|改约|改期).{0,7}(?:改好了|改妥|办好|成功)|(?:已经|已|给你|帮你|替你).{0,5}(?:改约成功|改期成功)/u.test(
         clause,

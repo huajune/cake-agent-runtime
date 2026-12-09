@@ -3,37 +3,35 @@ import { parseInterviewMethod, requiresStoreVisit } from '@sponge/interview-meth
 import { asRecord } from '@infra/utils/object.util';
 import type { AgentToolCall } from '@shared-types/agent-telemetry.types';
 
-const INTERVIEW_LOCATION_CLAIM_PATTERNS: ReadonlyArray<{ kind: string; pattern: RegExp }> = [
+const locationClaims = [
   {
-    kind: '已发面试定位',
-    pattern: /面试(?:的)?(?:定位|位置|地址)[^。！？\n]{0,10}(?:发|给)(?:你|您)/u,
+    pattern: /面试(?:的)?(?:定位|位置|地址).{0,10}?(?:发(?:给)?|给)[你您]/gu,
+    action: /发(?:给)?[你您]|给[你您]/u,
   },
   {
-    kind: '指引导航到店',
-    pattern: /(?:点开|打开)[^。！？\n]{0,8}(?:就能|可以)?[^。！？\n]{0,6}导航/u,
+    pattern: /(?:点开|打开).{0,14}?导航/gu,
+    action: /(?:点开|打开)/u,
   },
   {
-    kind: '指引到店面试',
-    pattern: /(?:直接)?(?:去|到)(?:门)?店(?:里|内|前台)?[^。！？\n]{0,6}(?:面试|报到)/u,
+    pattern: /(?:直接)?(?:去|到)(?:门)?店(?:里|内|前台)?.{0,6}?(?:面试|报到)/gu,
+    action: /(?:去|到)(?:门)?店/u,
   },
   {
-    kind: '到店走位提示',
-    pattern: /(?:门)?店(?:在|位于)[^。！？\n]{0,12}(?:层|楼|号)[^。！？\n]{0,8}别走错/u,
+    pattern: /(?:门)?店(?:在|位于).{0,12}?(?:层|楼|号).{0,8}?别走错/gu,
+    action: /(?:门)?店(?:在|位于)/u,
   },
-  { kind: '面试当天到店', pattern: /面试当天[^。！？\n]{0,10}(?:到|去)(?:门)?店/u },
+  { pattern: /面试当天.{0,10}?(?:到|去)(?:门)?店/gu, action: /(?:到|去)(?:门)?店/u },
 ];
 
-const NEGATED_STORE_VISIT_PREFIX = /(?:不用|不需要|不必|无需|不能|不要|别)(?:直接)?$/u;
+const negatedAction =
+  /(?:不用|不需要|不必|无需|不能|不要|不会|没有|没|别|不)(?:再|另外|单独|特意|直接)*(?:(?:把|将)(?:本轮|这次)?面试的?(?:定位|位置|地址))?$/u;
 const NEXT_ROUND_NOTICE_CONDITION =
   /(?:通过(?:之)?后|二面|复试|下一轮)[^。！？；;\n]{0,12}通知(?:[，,后你您安排再才]{0,4})?$/u;
 const IMMEDIATE_OR_WAIVED_VISIT = /(?:(?:不用|不必|无需|不)等通知|还没|未|先|现在|直接)$/u;
 
-/** 仅豁免明确否定到店（不用到店）或明确限定为下一轮等通知后再到店的当前这一处命中。 */
-function isQualifiedStoreVisit(clause: string, previous: string, match: RegExpMatchArray): boolean {
-  const arrival = /(?:去|到)(?:门)?店/u.exec(match[0]);
-  if (!arrival) return false;
-  const prefix = clause.slice(0, (match.index ?? 0) + arrival.index);
-  if (NEGATED_STORE_VISIT_PREFIX.test(prefix)) return true;
+/** 否定与下一轮条件只作用于本分句里的发送、导航或到店动作。 */
+function qualifiedAction(prefix: string, previous: string): boolean {
+  if (negatedAction.test(prefix)) return true;
   if (IMMEDIATE_OR_WAIVED_VISIT.test(prefix)) return false;
   const condition = previous ? `${previous}，${prefix}` : prefix;
   return (
@@ -76,25 +74,18 @@ export function onlineInterviewLocation(
   const noVisitNeeded = result.locationNotRequired === true || interviewMethod !== null;
   if (!noVisitNeeded) return false;
 
-  for (const { kind, pattern } of INTERVIEW_LOCATION_CLAIM_PATTERNS) {
-    const isStoreVisit = kind === '指引到店面试' || kind === '面试当天到店';
-    const violation = isStoreVisit
-      ? replyText.split(/[。！？；;\n]/u).some((sentence) =>
-          [...sentence.matchAll(new RegExp(pattern, 'gu'))].some((match) => {
-            const matchStart = match.index ?? 0;
-            const parts = sentence.slice(0, matchStart).split(/[，,]/u);
-            const currentPrefix = parts.at(-1) ?? '';
-            const previousClause = parts.length >= 2 ? (parts.at(-2) ?? '') : '';
-            const clauseStart = matchStart - currentPrefix.length;
-            const localMatch = Object.assign([...match], {
-              index: matchStart - clauseStart,
-              input: sentence.slice(clauseStart),
-            }) as RegExpMatchArray;
-            return !isQualifiedStoreVisit(sentence.slice(clauseStart), previousClause, localMatch);
-          }),
-        )
-      : pattern.test(replyText);
-    if (violation) return true;
-  }
-  return false;
+  return replyText.split(/[。！？!?；;\n]/u).some((sentence) => {
+    const clauses = sentence.split(/[，,]/u);
+    return clauses.some((clause, index) =>
+      locationClaims.some(({ pattern, action }) =>
+        [...clause.matchAll(pattern)].some((match) => {
+          const start = (match.index ?? 0) + (action.exec(match[0])?.index ?? 0);
+          return (
+            !qualifiedAction(clause.slice(0, start), clauses[index - 1] ?? '') &&
+            !/(?:不用|不必|无需|不能|不要)导航/u.test(match[0])
+          );
+        }),
+      ),
+    );
+  });
 }

@@ -2,7 +2,7 @@
 import { isUnverifiedDuplicate } from '@tools/booking/duplicate-booking-receipt.util';
 import { asRecord } from '@infra/utils/object.util';
 import type { OutputGuardContext } from '../types';
-import { bookingDaySpoken, scheduleConflicts } from './interview-time';
+import { bookingDaySpoken, otherScheduleEvent, scheduleConflicts } from './interview-time';
 import { pushesAfterOptOut } from './booking-consent';
 
 const submitted =
@@ -18,8 +18,7 @@ const invited =
 // 班次和办证等另有归属的钟点不能用来确认或推翻面试日期。
 function isInterviewSchedule(clause: string): boolean {
   const text = clause.trim();
-  if (/[？?]|有场次|可选|截止|之前报名|健康证|体检|上班|下班|班次|开工|营业时间/u.test(text))
-    return false;
+  if (/[？?]|有场次|可选|截止|之前报名/u.test(text) || otherScheduleEvent.test(text)) return false;
   return (
     /(?:面试|已约|约(?:在|好|上)|预约|到店|到场|过来|来参加|按时参加)/u.test(text) ||
     /^(?:时间(?:是|为)?|定在|在|请于)?[\s\d零一二两三四五六七八九十周星期礼拜天今明后年月日号早上下午晚上中午点时分半钟:：/.（）()\-]+(?:去|来|到|参加|见)?(?:就好|就行)?$/u.test(

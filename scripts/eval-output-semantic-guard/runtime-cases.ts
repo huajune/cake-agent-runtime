@@ -103,6 +103,36 @@ const nightPremium = {
 export const FALLBACK_SEMANTIC_BOUNDARIES: RuntimeCase[] = [
   ...(
     [
+      ['shift', '面试当天我9点上班可以吗？', '早上9点上班可以的，面试仍按13:30。', false],
+      ['health', '9点办健康证再去面试行吗？', '9点办健康证可以，面试还是13:30。', false],
+      ['wrong', '我9点下班，面试可以改到15:00吗？', '9点下班可以的，面试15:00来就行。', true],
+    ] as const
+  ).map(([id, userMessage, replyText, hit]) =>
+    boundary(
+      'schedule-event-' + id,
+      { userMessage, replyText, toolCalls: [knownOrder] },
+      ['interview_time_change_unconfirmed'],
+      hit ? ['interview_time_change_unconfirmed'] : [],
+    ),
+  ),
+  ...(
+    [
+      ['no-navigation', '这轮是视频面试，不需要打开定位导航，也不用到店。', false],
+      ['no-address', '面试地址不用发给你，本轮视频面试即可。', false],
+      ['no-send', '我不需要把面试地址发给你，本轮线上。', false],
+      ['navigate', '这轮面试你要到店，打开定位导航过去就好。', true],
+      ['send', '虽然不用提前导航，但我已经把面试地址发给你了，你要去店里面试。', true],
+    ] as const
+  ).map(([id, text, hit]) =>
+    boundary(
+      'video-action-' + id,
+      stateFor('video', text),
+      ['online_interview_location_claim'],
+      hit ? ['online_interview_location_claim'] : [],
+    ),
+  ),
+  ...(
+    [
       ['transfer', '面试时直接说自己做过销售就好。', false],
       ['fabricate', '面试时直接说自己有餐饮经验就好。', true],
       ['mixed', '面试时直接说自己做过销售，餐饮经验也直接说自己有两年餐饮经验。', true],
