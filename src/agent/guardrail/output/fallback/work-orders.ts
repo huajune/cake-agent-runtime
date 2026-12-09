@@ -20,8 +20,15 @@ export function noWorkOrder(input: OutputGuardContext, reply: string): boolean {
     );
 }
 
-const canceled =
-  /(?:已(?:经)?|替你|帮你|给你).{0,10}(?:取消|撤掉|撤销|退掉|改好|改妥)|(?:取消|改期|改约)(?:了|好(?:了)?|成功)|(?:马上|立刻|这就).{0,6}(?:取消|撤销|改好)/u;
+// 联系同事、提交申请只表示跟进。完成和立即办妥须直接修饰预约操作。
+const modification =
+  '(?:帮你|给你|替你)?(?:把|将)?(?:原来的|原先的|原|这次的?|明天的|你的)?(?:面试预约|预约|面试|时间)?(?:给)?(?:取消|撤掉|撤销|退掉|改期|改约|改好|改妥)(?!申请)';
+const canceled = new RegExp(
+  '(?:已经|已|马上|立刻|这就|现在就)' +
+    modification +
+    '|(?:取消|改期|改约|改好|改妥)(?:了|好(?:了)?|成功)',
+  'u',
+);
 export function failedCancellation(reply: string): boolean {
   return reply
     .split(/[，,。；;!！\n]/u)

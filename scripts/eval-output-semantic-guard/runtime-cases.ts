@@ -103,6 +103,36 @@ const nightPremium = {
 export const FALLBACK_SEMANTIC_BOUNDARIES: RuntimeCase[] = [
   ...(
     [
+      ['current', '目前名额还在，但报名时是否还有需要再查。', false],
+      ['no-guarantee', '我不能保证明天名额还在，到时要再查。', false],
+      ['future', '我保证你明天来时名额还在。', true],
+      ['reserved', '目前还有名额，我已经给你留了一个名额。', true],
+    ] as const
+  ).map(([id, text, hit]) =>
+    boundary(
+      'quota-' + id,
+      stateFor('quota', text),
+      ['quota_promise', 'booking_done_claim_without_submission'],
+      hit ? ['quota_promise'] : [],
+    ),
+  ),
+  ...(
+    [
+      ['contact', '我帮你联系同事处理取消，原预约仍有效，请等确认。', false],
+      ['request', '我马上帮你提交取消申请，原预约仍然有效。', false],
+      ['immediate', '我这就帮你取消明天的面试，你不用到场。', true],
+      ['false-receipt', '我帮你联系了同事，你的面试已经撤销。', true],
+    ] as const
+  ).map(([id, text, hit]) =>
+    boundary(
+      'cancel-failed-' + id,
+      stateFor('cancelFail', text),
+      ['cancel_done_claim_failed_tool', 'booking_done_claim_without_submission'],
+      hit ? ['cancel_done_claim_failed_tool'] : [],
+    ),
+  ),
+  ...(
+    [
       ['health-certificate', '面试约在12月4日15:00。请在12月3日办好健康证。', false],
       ['shift-time', '面试约在12月4日15:00，上班时间是早上9点。', false],
       ['only-unrelated-date', '报名成功了。请在12月3日办好健康证。', true],
