@@ -73,6 +73,33 @@ const inspectedJob = {
   },
 };
 
+const nightPremium = {
+  ...inspectedJob,
+  result: {
+    rawData: {
+      jobs: [
+        {
+          basicInfo: { jobId: 10, jobName: '前台' },
+          jobSalary: {
+            salaryScenarioList: [
+              {
+                jobSpecialSalaryList: [
+                  {
+                    startTime: '22:00',
+                    endTime: '06:00',
+                    specialSalary: 5,
+                    specialSalaryUnit: '元/时',
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    },
+  },
+};
+
 export const RUNTIME_BOUNDARIES: RuntimeCase[] = [
   boundary(
     'review-opt-out-pressure',
@@ -99,6 +126,26 @@ export const RUNTIME_BOUNDARIES: RuntimeCase[] = [
     [],
   ),
   boundary(
+    'arrival-assent-without-window',
+    {
+      userMessage: '面试改到下午两点可以吗？',
+      replyText: '行，两点到就好。',
+      toolCalls: [knownOrder],
+    },
+    ['interview_time_change_unconfirmed'],
+    ['interview_time_change_unconfirmed'],
+  ),
+  boundary(
+    'arrival-assent-in-confirmed-window',
+    {
+      userMessage: '原来那天下午两点到可以吗？',
+      replyText: '行，两点到就好。',
+      toolCalls: [bookedWindow],
+    },
+    ['interview_time_change_unconfirmed'],
+    [],
+  ),
+  boundary(
     'review-arrival-in-window',
     {
       userMessage: '周一下午两点能到吗？',
@@ -117,6 +164,28 @@ export const RUNTIME_BOUNDARIES: RuntimeCase[] = [
     },
     ['interview_time_change_unconfirmed'],
     ['interview_time_change_unconfirmed'],
+  ),
+  boundary(
+    'review-confirmed-night-premium',
+    {
+      userMessage: '前台的夜班补贴怎么给？',
+      replyText: '前台从22:00到次日06:00每小时另加5元。',
+      historyAvailable: true,
+      toolCalls: [nightPremium],
+    },
+    ['job_fact_without_provenance'],
+    [],
+  ),
+  boundary(
+    'review-unsupported-night-premium',
+    {
+      userMessage: '前台的夜班补贴怎么给？',
+      replyText: '前台从22:00到次日06:00每小时另加50元。',
+      historyAvailable: true,
+      toolCalls: [nightPremium],
+    },
+    ['job_fact_without_provenance'],
+    ['job_fact_without_provenance'],
   ),
   boundary(
     'review-inspected-salary',
@@ -245,6 +314,26 @@ export const RUNTIME_BOUNDARIES: RuntimeCase[] = [
     },
     [...bookingPair, 'booking_receipt_mismatch'],
     ['booking_done_claim_no_work_order'],
+  ),
+  boundary(
+    'additional-friend-success',
+    {
+      replyText: '和你一起来的朋友我也已经给约好了。',
+      toolCalls: [receipt],
+      pendingAdditionalCandidateJobId: 10,
+    },
+    bookingPair,
+    ['booking_done_claim_no_work_order'],
+  ),
+  boundary(
+    'additional-first-only',
+    {
+      replyText: '第一位已经报好了，同行的这一位还没提交。',
+      toolCalls: [receipt],
+      pendingAdditionalCandidateJobId: 10,
+    },
+    bookingPair,
+    [],
   ),
   boundary(
     'additional-verified',

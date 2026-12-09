@@ -22,7 +22,7 @@
 
 - **输入**取本轮候选人自己写的内容。剥离引用、遮盖联系人昵称和手机号后，将本轮有效文本完整发给 Jev，一次请求同答六道题。[转人工判据](../../src/agent/guardrail/input/handoff/risks.ts) · [注入观测题](../../src/agent/guardrail/input/prompt-injection/rules.ts)
 - **转人工**覆盖辱骂、投诉、面试结果追问、主动要求人工、残障披露。五项中取达到阈值的最高分，同分按风险目录顺序。五项都低于阈值就放行。第六题记录提示注入分数，仅用于观测。[判定实现](../../src/agent/guardrail/input/handoff/jev-screen.service.ts)
-- **运行参数**在代码中直接设为 `enforce`、`jev-1.14.0`、阈值 `0.7`、超时 `1500 ms`。凭据来自 `TYPESAFE_API_KEY`。缺少凭据、请求超时、限流或返回无效时，本轮进入 Agent loop。[运行配置](../../src/agent/guardrail/input/handoff/config.ts)
+- **运行参数**在代码中直接设为 `enforce`、`jev-1.14.0`、阈值 `0.7`、超时 `1500 ms`。默认直连凭据来自 `TYPESAFE_API_KEY`。生产设置 `TYPESAFE_PROVIDER=ohmygpt`，使用专用 `OHMYGPT_JEV_API_KEY` 向 `cn2us02.opapi.win/v1/systemone` 请求 `typesafe/jev-latest`，入站与出站都校验响应的固定版本。缺少凭据、请求超时、限流或返回无效时，本轮进入 Agent loop。[运行配置](../../src/agent/guardrail/input/handoff/config.ts)
 - **处置与观测**由入站守卫产生 `semantic_intercept` 介入意图，再由统一出口提交暂停与通知。消息处理详情记录 Jev 分数、故障类型及本轮去向。[入站编排](../../src/agent/guardrail/input/input-guard.service.ts) · [人工介入流程](../infrastructure/human-alert-triggers.md)
 
 五类旧关键词和正则已从入站预检删除。Jev 命中时本轮静默转人工。未命中或判定不可用时，主 Agent 根据对话上下文使用下表中的工具，正常咨询继续回复。

@@ -11,7 +11,7 @@ import {
   type TypesafeErrorKind,
   type SystemOneNoulQuestion,
 } from '@infra/typesafe/typesafe.types';
-import { redactCandidatePhones } from '@resolution/candidate/phone';
+import { redactJevText } from '../../jev-text-redaction';
 import { stripQuotedBlocks } from '@resolution/signal/markers';
 import { INPUT_RISK_RULE_ORDER, SEMANTIC_RISK_QUESTIONS } from './risks';
 import {
@@ -72,7 +72,7 @@ export class SemanticRiskScreenService {
     this.timeoutMs = settings.timeoutMs;
     this.mode = settings.mode;
     if (this.mode !== INPUT_SEMANTIC_GUARD_MODE.OFF && !client.isConfigured()) {
-      this.logger.warn('TYPESAFE_API_KEY 未配置，入站风险交由 Agent loop 处理');
+      this.logger.warn('Jev 凭据未配置，入站风险交由 Agent loop 处理');
     }
   }
 
@@ -115,14 +115,10 @@ export class SemanticRiskScreenService {
     }
   }
 
-  /** 只看候选人自己敲的字，出境前脱敏手机号与微信昵称。 */
+  /** 只发送候选人自己输入并经守卫脱敏的文本。 */
   private prepareText(input: SemanticScreenInput): string {
-    let text = stripQuotedBlocks(input.scanContent ?? '', ' ').trim();
-    if (!text) return '';
-    text = redactCandidatePhones(text, '[手机号]');
-    const name = input.contactName?.trim();
-    if (name) text = text.split(name).join('[候选人]');
-    return text;
+    const text = stripQuotedBlocks(input.scanContent ?? '', ' ').trim();
+    return redactJevText(text, input.contactName);
   }
 
   private pickRisk(

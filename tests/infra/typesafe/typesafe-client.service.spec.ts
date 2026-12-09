@@ -62,6 +62,36 @@ describe('TypesafeClientService', () => {
     expect(JSON.parse(init.body)).toEqual(request);
   });
 
+  const relayConfig = (relayKey = 'relay-test') =>
+    new Map([
+      ['TYPESAFE_PROVIDER', 'ohmygpt'],
+      ['OHMYGPT_JEV_API_KEY', relayKey],
+      ['TYPESAFE_API_KEY', 'direct-test'],
+    ]);
+
+  it('sends the relay alias with its own credential and verifies the served snapshot', async () => {
+    const client = new TypesafeClientService(relayConfig() as never);
+    const answers = {
+      abuse: { type: 'noul', noul: 0.97 },
+      complaint_risk: { type: 'noul', noul: 0.02 },
+    };
+    fetchSpy.mockResolvedValueOnce(jsonResponse({ model: request.model, answers }));
+    expect((await client.systemOne(request, 1500)).model).toBe(request.model);
+    const [url, options] = fetchSpy.mock.calls[0];
+    expect(url).toBe('https://cn2us02.opapi.win/v1/systemone');
+    expect(options.headers.Authorization).toBe('Bearer relay-test');
+    expect(options.redirect).toBe('error');
+    expect(JSON.parse(options.body)).toEqual({ ...request, model: 'typesafe/jev-latest' });
+    fetchSpy.mockResolvedValueOnce(jsonResponse({ model: 'jev-other', answers }));
+    await expectKind(client.systemOne(request, 1500), TYPESAFE_ERROR_KIND.INVALID_RESPONSE);
+  });
+
+  it('requires the selected relay credential even if a direct key is present', async () => {
+    const client = new TypesafeClientService(relayConfig('') as never);
+    await expectKind(client.systemOne(request, 1500), TYPESAFE_ERROR_KIND.UNCONFIGURED);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
   it('refuses to send without an API key', async () => {
     const client = new TypesafeClientService(config('') as never);
     expect(client.isConfigured()).toBe(false);

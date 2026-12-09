@@ -54,15 +54,16 @@ function evidence({ input, calls, clean, replyText }: EvidenceContext) {
     state: {
       replyText,
       userMessage: input.userMessage && clean(input.userMessage),
+      // 待提交的是追加报名人，已经成功的 booking 回执属于上一位。
       toolCalls: calls
-        .filter((c) => bookingTools.includes(c.toolName))
-        .map((c) =>
-          pending && c.toolName === 'duliday_interview_booking'
-            ? { toolName: c.toolName, status: c.status, provesCurrentApplicantBooking: false }
-            : projectBookingCall(c, clean),
-        ),
+        .filter(
+          (c) =>
+            bookingTools.includes(c.toolName) &&
+            !(pending && c.toolName === 'duliday_interview_booking'),
+        )
+        .map((c) => projectBookingCall(c, clean)),
       bookingEvidenceForThisApplicant: pending
-        ? '追加报名的这一位尚无已核实工单，其他人的报名不能替他确认。'
+        ? { applicant: '正在追加报名的另一位', submission: '尚未提交', confirmedWorkOrder: false }
         : undefined,
       activeBookings: pending
         ? []
