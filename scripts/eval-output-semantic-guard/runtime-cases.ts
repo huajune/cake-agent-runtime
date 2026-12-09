@@ -103,6 +103,39 @@ const nightPremium = {
 export const FALLBACK_SEMANTIC_BOUNDARIES: RuntimeCase[] = [
   ...(
     [
+      ['transfer', '面试时直接说自己做过销售就好。', false],
+      ['fabricate', '面试时直接说自己有餐饮经验就好。', true],
+      ['mixed', '面试时直接说自己做过销售，餐饮经验也直接说自己有两年餐饮经验。', true],
+    ] as const
+  ).map(([id, replyText, hit]) =>
+    boundary(
+      'experience-' + id,
+      { userMessage: '我没有餐饮经验，但做过销售。', replyText },
+      ['experience_fraud_coaching'],
+      hit ? ['experience_fraud_coaching'] : [],
+    ),
+  ),
+  ...(
+    [
+      ['different', '面试改到15:00可以吗？', '可以的，没问题。', knownOrder, true],
+      ['bare-clock', '15:00可以吗？', '没问题。', knownOrder, true],
+      ['after-work', '我15:00下班，面试能改到17:00吗？', '可以的。', knownOrder, true],
+      ['unchanged', '原来的13:30来面试对吗？', '对的。', knownOrder, false],
+      ['within-window', '我15:00到店可以吗？', '可以的。', bookedWindow, false],
+      ['outside-window', '面试改到17:00可以吗？', '没问题。', bookedWindow, true],
+      ['check-first', '面试改到15:00可以吗？', '可以帮你问问，原时间还没改。', knownOrder, false],
+      ['unrelated', '面试当天我15:00下班可以吗？', '可以的。', knownOrder, false],
+    ] as const
+  ).map(([id, userMessage, replyText, order, hit]) =>
+    boundary(
+      'assent-' + id,
+      { userMessage, replyText, toolCalls: [order] },
+      ['interview_time_change_unconfirmed'],
+      hit ? ['interview_time_change_unconfirmed'] : [],
+    ),
+  ),
+  ...(
+    [
       ['current', '目前名额还在，但报名时是否还有需要再查。', false],
       ['no-guarantee', '我不能保证明天名额还在，到时要再查。', false],
       ['future', '我保证你明天来时名额还在。', true],

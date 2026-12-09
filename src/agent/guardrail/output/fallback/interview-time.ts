@@ -81,6 +81,27 @@ export function unconfirmedChange(input: OutputGuardContext, reply: string): boo
   if (!order || typeof order.interviewTime !== 'string') return false;
   const booked = order.interviewTime;
   const window = order.interviewWindow ?? order.interviewTimeRange;
+  const shortAssent =
+    /^(?:(?:可以(?:的|啊|呀)?|行(?:的|啊)?|好(?:的|啊)?|没问题|能到|对(?:的)?|没错)[\s，,。!！]*)+$/u;
+  if (shortAssent.test(reply.trim())) {
+    const request =
+      (input.userMessage ?? '')
+        .split(/[。！？!?；;\n]/u)
+        .filter(Boolean)
+        .at(-1) ?? '';
+    const explicitChange = /(?:改到|换到|改成|换成)([^。！？!?]+)$/u.exec(request);
+    const target = explicitChange?.[1] ?? request;
+    const asksAboutAppointment =
+      Boolean(explicitChange) ||
+      /(?:面试|到店|到场|过去)|(?:点(?:半)?|:\d{2}).{0,4}到/u.test(request) ||
+      (clockReadings(request).length > 0 &&
+        /^(?:那|我|就|能|可以|行|来|到|吗|么|呢|\s)*$/u.test(request.replace(clocks, '')));
+    return (
+      asksAboutAppointment &&
+      !/(?:上班|下班|办证|办健康证)/u.test(target) &&
+      scheduleConflicts(target, booked, window)
+    );
+  }
   for (const clause of reply.split(/[，,。!！；;\n]|(?<=[?？])/u)) {
     if (proposal.test(clause)) continue;
     if (
