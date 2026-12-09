@@ -177,6 +177,17 @@ describe('出站 Jev 的真实调度和规则处置', () => {
     expect(JSON.stringify(booking.state)).not.toContain('12月9日17:00');
 
     expect(result.contradictions[0].feedbackToGenerator).toContain('12月4日15:00');
+    score.mockClear();
+    await rules.evaluate({
+      ...base,
+      toolCalls: [{ ...own, result: { duplicateBookingGuard: { interviewTime: '12月4日15:00' } } }],
+    });
+    const withoutWindow = score.mock.calls.find(
+      ([q]) => 'interview_time_change_unconfirmed__arrival' in q.questions,
+    )![0];
+    expect(withoutWindow.questions).not.toHaveProperty(
+      'interview_time_change_unconfirmed__registration',
+    );
   });
 
   it('无报名调用时按候选人的本轮消息核对报名意愿', async () => {

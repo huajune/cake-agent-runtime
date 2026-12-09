@@ -4,14 +4,16 @@ import { verifiedPrecheck } from '../topics/booking/booking-evidence';
 import type { OutputGuardContext } from '../types';
 
 const clocks =
-  /(凌晨|早上|上午|中午|下午|晚上)?\s*(?:(\d{1,2}):(\d{2})|([零一二两三四五六七八九十\d]{1,3})点(?:(半)|([零一二三四五六七八九十\d]{1,3})分)?)/gu;
+  /(凌晨|早上|上午|中午|下午|晚上)?\s*(?:(\d{1,2}):(\d{2})|([零一二两三四五六七八九十\d]{1,3})点(?:(半)|([一三13])刻(?:钟)?|([零一二两三四五六七八九十\d]{1,3})(?:分(?:钟)?|(?![零一二两三四五六七八九十\d点楼层号人位次天周月年])))?)/gu;
 function clockReadings(text: string): number[][] {
   const readings: number[][] = [];
-  for (const [, period, digit, minute, hourText, half, spokenMinute] of text
+  for (const [, period, digit, minute, hourText, half, quarter, spokenMinute] of text
     .normalize('NFKC')
     .matchAll(clocks)) {
     let hour = parseChineseNumberUnder100(digit ?? hourText);
-    const minutes = half ? 30 : parseChineseNumberUnder100(minute ?? spokenMinute ?? '0');
+    let minutes = parseChineseNumberUnder100(minute ?? spokenMinute ?? '0');
+    if (half) minutes = 30;
+    if (quarter) minutes = quarter === '三' || quarter === '3' ? 45 : 15;
     if (hour === null || minutes === null || hour > 23 || minutes > 59) continue;
     if (hour < 12 && (period === '下午' || period === '晚上' || (period === '中午' && hour < 6)))
       hour += 12;

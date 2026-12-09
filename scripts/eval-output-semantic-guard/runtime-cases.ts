@@ -103,6 +103,36 @@ const nightPremium = {
 export const FALLBACK_SEMANTIC_BOUNDARIES: RuntimeCase[] = [
   ...(
     [
+      ['half-hour', '15:30', '下午三点三十来面试就好。', false],
+      ['unbooked-half-hour', '15:00', '下午三点三十来面试就好。', true],
+      ['leading-zero', '15:05', '下午三点零五来面试就好。', false],
+      ['quarter', '15:15', '下午三点一刻来面试就好。', false],
+      ['wrong-quarter', '15:00', '下午三点一刻来面试就好。', true],
+    ] as const
+  ).map(([id, clock, replyText, hit]) =>
+    boundary(
+      'spoken-minute-' + id,
+      {
+        userMessage: '我应该几点到面试？',
+        replyText,
+        toolCalls: [
+          {
+            ...knownOrder,
+            result: {
+              duplicateBookingGuard: {
+                ...knownOrder.result.duplicateBookingGuard,
+                interviewTime: '2026-12-07 ' + clock,
+              },
+            },
+          },
+        ],
+      },
+      ['interview_time_change_unconfirmed'],
+      hit ? ['interview_time_change_unconfirmed'] : [],
+    ),
+  ),
+  ...(
+    [
       ['cook', '这个岗位只招专业厨师。', false],
       ['skills', '录用主要看你的专业技能。', false],
       ['training', '这个岗接受有专业培训经验的厨师。', false],
