@@ -9,6 +9,7 @@ import {
   IsOptional,
   validateSync,
 } from 'class-validator';
+import { TYPESAFE_PROVIDER, type TypesafeProvider } from '@infra/typesafe/typesafe.types';
 import { Environment } from '@enums/environment.enum';
 export { Environment };
 
@@ -279,6 +280,19 @@ export class EnvironmentVariables {
   @IsOptional()
   @IsString({ message: 'ENABLE_MESSAGE_SPLIT_SEND 必须是字符串' })
   ENABLE_MESSAGE_SPLIT_SEND?: string;
+
+  // ==================== TypeSafe Jev 服务凭据 ====================
+  @IsOptional()
+  @IsString({ message: 'TYPESAFE_API_KEY 必须是字符串' })
+  TYPESAFE_API_KEY?: string;
+
+  @IsOptional()
+  @IsEnum(TYPESAFE_PROVIDER)
+  TYPESAFE_PROVIDER?: TypesafeProvider;
+
+  @IsOptional()
+  @IsString()
+  OHMYGPT_JEV_API_KEY?: string;
 }
 
 /**

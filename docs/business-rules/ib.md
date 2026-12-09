@@ -24,10 +24,10 @@
 - 状态：现行基线
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/generator/context/sections/procedural/rules/ib.md#IB-02`
-- 落点：`src/agent/guardrail/output/output-rule-catalog.ts#quota_promise`
-- 落点：`src/agent/guardrail/output/rules/false-promises.rule.ts#FALSE_PROMISE_RULES`
+- 落点：`src/agent/guardrail/output/topics/recruitment/quota-promise.jev.ts#rule`
+- 验证：`tests/agent/guardrail/output/jev/evaluator.service.spec.ts`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
-- 验证：`tests/agent/guardrail/output/rules/hard-rules.service.spec.ts`
+- 验证：`tests/agent/guardrail/output/output-findings.spec.ts`
 - 落点：`src/agent/generator/context/sections/procedural/final-check.section.ts#quota_reservation_promise`
 - 验证：`tests/agent/generator/context/context.service.spec.ts`
 
@@ -38,6 +38,8 @@
 - 状态：现行基线
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/generator/context/sections/procedural/rules/ib.md#IB-03`
+- 落点：`src/agent/guardrail/output/topics/booking/booking-receipt.jev.ts#rule`（本轮明确拒绝报名后的回复）
+- 验证：`tests/agent/guardrail/output/jev/evaluator.service.spec.ts`
 - 落点：`src/tools/send-store-location.tool.ts#buildSendStoreLocationTool`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/tool/send-store-location.tool.spec.ts`
@@ -63,14 +65,12 @@
 - 落点：`src/tools/duliday-interview-booking.tool.ts#buildInterviewBookingTool`
 - 落点：`src/agent/runner/handoff-receipt.ts#buildPreHandoffReceipt`
 - 验证：`tests/agent/runner/handoff-receipt.spec.ts`
-- 落点：`src/agent/guardrail/output/output-rule-catalog.ts#booking_receipt_mismatch`
-- 落点：`src/agent/guardrail/output/rules/booking-receipt.rule.ts#detectBookingReceiptMismatch`
-- 落点：`src/agent/guardrail/output/output-rule-catalog.ts#booking_done_claim_without_submission`
-- 落点：`src/agent/guardrail/output/rules/booking-claim-reconciliation.rule.ts#detectBookingDoneClaimWithoutSubmission`
+- 落点：`src/agent/guardrail/output/topics/booking/booking-receipt.jev.ts#rule`
+- 落点：`src/agent/guardrail/output/topics/booking/booking-without-submission.jev.ts#rule`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/tool/duliday-interview-booking.tool.spec.ts`
-- 验证：`tests/agent/guardrail/output/rules/hard-rules.service.spec.ts`
-- 验证：`tests/agent/guardrail/output/rules/booking-claim-reconciliation.rule.spec.ts`
+- 验证：`tests/agent/guardrail/output/output-findings.spec.ts`
+- 验证：`tests/agent/guardrail/output/jev/evaluator.service.spec.ts`
 - 落点：`src/agent/generator/context/sections/procedural/final-check.section.ts#future_booking_promise_grounding`
 - 验证：`tests/agent/generator/context/context.service.spec.ts`
 
@@ -82,11 +82,11 @@
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/generator/context/sections/procedural/rules/ib.md#IB-05`
 - 落点：`src/tools/send-store-location.tool.ts#buildSendStoreLocationTool`
-- 落点：`src/agent/guardrail/output/output-rule-catalog.ts#unsupported_store_status_speculation`
-- 落点：`src/agent/guardrail/output/rules/store-status-speculation.rule.ts#detectUnsupportedStoreStatusSpeculation`
+- 落点：`src/agent/guardrail/output/topics/jobs/store-status-speculation.local.ts#rule`
+- 落点：`src/agent/guardrail/output/topics/jobs/store-status-speculation.local.ts#detectUnsupportedStoreStatusSpeculation`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/tool/send-store-location.tool.spec.ts`
-- 验证：`tests/agent/guardrail/output/rules/hard-rules.service.spec.ts`
+- 验证：`tests/agent/guardrail/output/output-findings.spec.ts`
 
 ## IB-06 面试形式与AI完成时限
 
@@ -103,12 +103,11 @@
 - 落点：`src/agent/generator/context/sections/procedural/rules/ib.md#IB-06`
 - 落点：`src/sponge/interview-method.ts#parseInterviewMethod`
 - 落点：`src/tools/send-store-location.tool.ts#buildSendStoreLocationTool`
-- 落点：`src/agent/guardrail/output/output-rule-catalog.ts#online_interview_location_claim`
-- 落点：`src/agent/guardrail/output/rules/online-interview-location.rule.ts#detectOnlineInterviewLocationClaim`
+- 落点：`src/agent/guardrail/output/topics/interview/online-interview-location.jev.ts#rule`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/sponge/interview-method.spec.ts`
 - 验证：`tests/tools/tool/send-store-location.tool.spec.ts`
-- 验证：`tests/agent/guardrail/output/rules/hard-rules.service.spec.ts`
+- 验证：`tests/agent/guardrail/output/output-findings.spec.ts`
 - 落点：`src/agent/reengagement/ai-interview-deadline.ts#hasAttestedAiDeadline`
 - 落点：`src/memory/memory.service.ts#recallForProactiveFollowUp`
 - 验证：`tests/memory/memory.service.spec.ts`
@@ -153,7 +152,7 @@
 
 ## IB-09 改约与窗口外时间冲突
 
-改日期先核实可约时段再提交改约，成功前不确认已改。反复明确只能在窗口外参加时转人工申请，不持续劝请假或口头协调。
+改日期先核实可约时段再提交改约，成功前不确认已改。工单只写一个钟点时，对另一个钟点的简短肯定也算确认新安排。确认可以在原窗口内到场须有对应窗口依据。反复明确只能在窗口外参加时转人工申请，不持续劝请假或口头协调。
 
 只有面后记录时仍显示无进行中预约。试工、报到改期按入职对接转人工，改约和取消从各自的在途工单校验归属。
 
@@ -162,12 +161,11 @@
 - 落点：`src/agent/generator/context/sections/procedural/rules/ib.md#IB-09`
 - 落点：`src/tools/duliday-modify-interview-time.tool.ts#buildModifyInterviewTimeTool`
 - 落点：`src/tools/request-handoff.tool.ts#buildRequestHandoffTool`
-- 落点：`src/agent/guardrail/output/output-rule-catalog.ts#interview_time_change_unconfirmed`
-- 落点：`src/agent/guardrail/output/rules/booking-receipt.rule.ts#detectBookingReceiptMismatch`
+- 落点：`src/agent/guardrail/output/topics/interview/unconfirmed-time-change.jev.ts#rule`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/duliday-modify-interview-time.tool.spec.ts`
 - 验证：`tests/tools/request-handoff.tool.spec.ts`
-- 验证：`tests/agent/guardrail/output/rules/hard-rules.service.spec.ts`
+- 验证：`tests/agent/guardrail/output/output-findings.spec.ts`
 - 落点：`src/agent/generator/context/sections/semantic/memory.section.ts#BOOKING_CONTEXT_SHARED_RULES`
 - 验证：`tests/agent/generator/context/sections/memory.section.spec.ts`
 
@@ -184,12 +182,12 @@
 - 落点：`src/tools/duliday-interview-precheck.tool.ts#buildInterviewPrecheckTool`
 - 落点：`src/tools/duliday-interview-booking.tool.ts#buildInterviewBookingTool`
 - 落点：`src/tools/booking/interview-window.util.ts#findSameDayCutoffViolation`
-- 落点：`src/agent/guardrail/output/output-rule-catalog.ts#interview_slot_availability_mismatch`
-- 落点：`src/agent/guardrail/output/rules/interview-slot-availability.rule.ts#detectInterviewSlotAvailabilityMismatch`
+- 落点：`src/agent/guardrail/output/topics/interview/interview-slot-availability.local.ts#rule`
+- 落点：`src/agent/guardrail/output/topics/interview/interview-slot-availability.local.ts#detectInterviewSlotAvailabilityMismatch`
 - 验证：`tests/tools/tool/duliday-interview-precheck.tool.spec.ts`
 - 验证：`tests/tools/tool/duliday-interview-booking.tool.spec.ts`
 - 验证：`tests/tools/booking/interview-window.util.spec.ts`
-- 验证：`tests/agent/guardrail/output/rules/interview-slot-availability.rule.spec.ts`
+- 验证：`tests/agent/guardrail/output/topics/interview/interview-slot-availability.local.spec.ts`
 - 落点：`src/agent/generator/context/sections/procedural/final-check.section.ts#interview_date_precheck_first`
 - 验证：`tests/agent/generator/context/context.service.spec.ts`
 - 落点：`src/agent/generator/context/sections/procedural/final-check.section.ts#interview_time_only_precheck_first`
@@ -198,17 +196,16 @@
 
 ## IB-11 多人报名逐人确认与提交
 
-下一人先以其手机号预检取得官方核对信息，再单独确认与提交；第一人的成功工单不证明第二人已报名。
+下一人先以其手机号预检取得官方核对信息，再单独确认与提交；第一人的成功工单不证明第二人已报名。出站核对以回复所指的报名人为准，逐人对照成功凭据。
 
 - 状态：现行基线
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/tools/duliday-interview-precheck.tool.ts#buildInterviewPrecheckTool`
 - 落点：`src/tools/duliday-interview-booking.tool.ts#buildInterviewBookingTool`
-- 落点：`src/agent/guardrail/output/output-rule-catalog.ts#booking_done_claim_no_work_order`
-- 落点：`src/agent/guardrail/output/rules/booking-claim-reconciliation.rule.ts#detectBookingDoneClaimWithoutSubmission`
+- 落点：`src/agent/guardrail/output/topics/booking/booking-without-work-order.jev.ts#rule`
 - 验证：`tests/tools/tool/duliday-interview-precheck.tool.spec.ts`
 - 验证：`tests/tools/tool/duliday-interview-booking.tool.spec.ts`
-- 验证：`tests/agent/guardrail/output/rules/booking-claim-reconciliation.rule.spec.ts`
+- 验证：`tests/agent/guardrail/output/jev/evaluator.service.spec.ts`
 
 ## IB-12 取消与工单归属
 
@@ -220,12 +217,11 @@
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/tools/duliday-modify-interview-time.tool.ts#buildModifyInterviewTimeTool`
 - 落点：`src/tools/duliday-cancel-work-order.tool.ts#buildCancelWorkOrderTool`
-- 落点：`src/agent/guardrail/output/output-rule-catalog.ts#cancel_done_claim_without_submission`
-- 落点：`src/agent/guardrail/output/rules/booking-claim-reconciliation.rule.ts#detectCancelDoneClaimWithoutSubmission`
-- 落点：`src/agent/guardrail/output/output-rule-catalog.ts#cancel_done_claim_failed_tool`
+- 落点：`src/agent/guardrail/output/topics/booking/cancel-without-submission.jev.ts#rule`
+- 落点：`src/agent/guardrail/output/topics/booking/failed-cancel-or-reschedule.jev.ts#rule`
 - 验证：`tests/tools/duliday-modify-interview-time.tool.spec.ts`
 - 验证：`tests/tools/duliday-cancel-work-order.tool.spec.ts`
-- 验证：`tests/agent/guardrail/output/rules/booking-claim-reconciliation.rule.spec.ts`
+- 验证：`tests/agent/guardrail/output/jev/evaluator.service.spec.ts`
 - 落点：`src/agent/guardrail/tool/tool-guardrail.catalog.ts#TOOL_GATE.CANCEL_WORK_ORDER_OWNERSHIP`
 - 验证：`tests/agent/guardrail/catalog.spec.ts`
 - 落点：`src/agent/guardrail/tool/tool-guardrail.catalog.ts#TOOL_GATE.MODIFY_WORK_ORDER_OWNERSHIP`
@@ -266,6 +262,8 @@
 - 换店是否自动取消旧单属于新业务行为；当前按取消工具契约执行，不由重构推导为自动取消。
 
 ## 变更记录
+
+- 2026-12-04，预约回执、改约、取消、线上面试地点及名额承诺的出站语义判定使用 Jev。各项的样本、判定依据及处置见[逐项登记](../architecture/semantic-decision-taxonomy.md#出站守卫逐场景替换结论)。
 
 - 2026-12-01 WP7 在 IB-06、IB-13 区分首轮与后续面试，按本工单的真实完成证据停发提醒。
 

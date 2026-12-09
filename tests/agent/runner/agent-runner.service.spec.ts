@@ -1,3 +1,7 @@
+import { InputGuardrailService } from '@agent/guardrail/input/input-guard.service';
+import { buildRaiseRiskAlertTool } from '@tools/raise-risk-alert.tool';
+import { buildRequestHandoffTool } from '@tools/request-handoff.tool';
+import { createToolContext } from '../../helpers/tool-context.fixture';
 import { AgentRunnerService } from '@agent/runner/agent-runner.service';
 import { TurnOutcomeInterventionService } from '@agent/runner/turn-outcome-intervention.service';
 import type { GeneratorRunResult } from '@agent/generator/generator.types';
@@ -5,7 +9,8 @@ import { createTurnLedger } from '@agent/generator/preparation/turn-ledger';
 import { CallerKind } from '@enums/agent.enum';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { OutputGuardrailService } from '@agent/guardrail/output/output-guardrail.service';
-import { HardRulesService } from '@agent/guardrail/output/rules/hard-rules.service';
+import { JevEvaluatorService } from '@agent/guardrail/output/jev/evaluator.service';
+import { GuardContextService } from '@agent/guardrail/output/guard-context.service';
 import { SystemConfigService } from '@biz/hosting-config/services/system-config.service';
 import { MessageWindowService } from '@memory/short-term/message-window.service';
 import { LongTermService } from '@memory/long-term/long-term.service';
@@ -21,6 +26,7 @@ describe('AgentRunnerService.runInboundTurn', () => {
   let replyRepairContextProvider: { build: jest.Mock };
   let tracer: { emit: jest.Mock };
   let service: AgentRunnerService;
+  const semantic = { assess: jest.fn().mockResolvedValue({ status: 'ok', scores: {} }) };
   let rulesModule: TestingModule;
   let actualOutputGuard: OutputGuardrailService;
 
@@ -28,12 +34,13 @@ describe('AgentRunnerService.runInboundTurn', () => {
     rulesModule = await Test.createTestingModule({
       providers: [
         OutputGuardrailService,
-        HardRulesService,
+        GuardContextService,
+        { provide: JevEvaluatorService, useValue: semantic },
         {
           provide: SystemConfigService,
           useValue: { getAgentReplyConfig: async () => ({ hardRuleOverrides: {} }) },
         },
-        { provide: MessageWindowService, useValue: { getMessages: async () => [] } },
+        { provide: MessageWindowService, useValue: { readMessages: async () => [] } },
         { provide: LongTermService, useValue: { tryGetActiveBookings: async () => [] } },
         { provide: SessionFactsService, useValue: { getSessionState: async () => null } },
         { provide: AlertNotifierService, useValue: { sendAlert: async () => undefined } },
@@ -216,6 +223,126 @@ describe('AgentRunnerService.runInboundTurn', () => {
     });
   });
 
+  it('projects the delivered SDK string and respects an explicit memory override', async () => {
+    const original = '之前发过的段落。\n\n**你希望在哪个区上班？**';
+    const reviewed = '**你希望在哪个区上班？**';
+    const delivered = '你希望在哪个区上班？';
+    const runTurnEnd = jest.fn().mockResolvedValue(undefined);
+    generator.invoke.mockResolvedValue(
+      makeResult({
+        text: original,
+        runTurnEnd,
+        responseMessages: [{ role: 'assistant', content: original }],
+      }),
+    );
+    outputGuard.check.mockResolvedValueOnce({ ...passDecision, deterministicReply: reviewed });
+    const out = await service.runInboundTurn({ sessionRef, input: { text: '想找个近点的岗位' } });
+    expect(out.reply?.text).toBe(delivered);
+    expect(out.responseMessages).toEqual([{ role: 'assistant', content: delivered }]);
+    await out.runTurnEnd?.();
+    expect(runTurnEnd).toHaveBeenLastCalledWith({ assistantTextOverride: delivered });
+    await out.runTurnEnd?.({ assistantTextOverride: undefined });
+    expect(runTurnEnd).toHaveBeenLastCalledWith({ assistantTextOverride: undefined });
+  });
+
+  it.each(['rewrite', 'replan'] as const)(
+    'delivers exactly the text approved at second review after %s',
+    async (repairMode) => {
+      const duplicate = '前面已经完整介绍过这家门店的位置和工作安排。';
+      const approved = '工作时间可以现场确认。';
+      const draft = duplicate + '\n\n' + approved;
+      const runTurnEnd = jest.fn().mockResolvedValue(undefined);
+      const toolMessage = { role: 'tool', content: [{ type: 'tool-result', toolName: 'test' }] };
+      const messages = [
+        {
+          role: 'assistant',
+          content: [
+            { type: 'text', text: '先查一下。' },
+            { type: 'tool-call', toolName: 'test' },
+          ],
+        },
+        toolMessage,
+        {
+          role: 'assistant',
+          content: [
+            { type: 'text', text: duplicate },
+            { type: 'text', text: approved },
+          ],
+        },
+      ];
+      const first = makeResult({
+        text: '原稿有一处需要更正。',
+        responseMessages: messages,
+        runTurnEnd,
+      });
+      generator.invoke.mockResolvedValueOnce(first);
+      if (repairMode === 'replan')
+        generator.invoke.mockResolvedValueOnce(
+          makeResult({ text: draft, responseMessages: messages, runTurnEnd }),
+        );
+      else replyRepairAgent.repair.mockResolvedValueOnce(draft);
+      outputGuard.check
+        .mockResolvedValueOnce({
+          ...passDecision,
+          decision: repairMode === 'replan' ? 'replan' : 'repair',
+          repairMode,
+          ruleIds: ['job_fact_without_provenance'],
+          blockedRuleIds: ['job_fact_without_provenance'],
+        })
+        .mockResolvedValueOnce({ ...passDecision, deterministicReply: approved });
+      const out = await service.runInboundTurn({
+        sessionRef,
+        input: { text: '明天几点？' },
+        context: { messageId: 'reviewed-text' },
+      });
+      expect(out.reply?.text).toBe(approved);
+      expect(out.responseMessages).toEqual([
+        messages[0],
+        toolMessage,
+        { role: 'assistant', content: [{ type: 'text', text: approved }] },
+      ]);
+      expect(guardrailReviews.recordReview).toHaveBeenCalledWith(
+        expect.objectContaining({ revisedReply: approved }),
+      );
+      await out.runTurnEnd?.();
+      expect(runTurnEnd).toHaveBeenCalledWith({ assistantTextOverride: approved });
+      expect(outputGuard.check).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each([
+    ['', 'skipped'],
+    ['我帮你查一下。', 'handoff'],
+  ])(
+    'handles the usable content remaining after second-review pruning (%s)',
+    async (remaining, kind) => {
+      generator.invoke.mockResolvedValue(makeResult({ text: '这家已经给你留好名额了。' }));
+      replyRepairAgent.repair.mockResolvedValue(
+        '之前发过的工作安排和位置。\n\n' + (remaining || '之前也发过的回复。'),
+      );
+      outputGuard.check
+        .mockResolvedValueOnce({
+          ...passDecision,
+          decision: 'repair',
+          riskLevel: 'high',
+          ruleIds: ['quota_promise'],
+          blockedRuleIds: ['quota_promise'],
+        })
+        .mockResolvedValueOnce({ ...passDecision, deterministicReply: remaining });
+      const out = await service.runInboundTurn({
+        sessionRef,
+        input: { text: '知道了' },
+        context: { messageId: 'pruned' },
+      });
+      expect(out.kind).toBe(kind);
+      expect(out.reply).toBeUndefined();
+      expect(outputGuard.check).toHaveBeenCalledTimes(2);
+      expect(guardrailReviews.recordReview).toHaveBeenCalledWith(
+        expect.objectContaining({ revisedReply: remaining, finalOutcome: kind }),
+      );
+    },
+  );
+
   it('re-enters the captured request context when runTurnEnd fires after the turn', async () => {
     const captured = { traceId: 'msg-1', chatId: 's1', userId: 'u1', corpId: 'c1' };
     const requestContext = {
@@ -311,6 +438,82 @@ describe('AgentRunnerService.runInboundTurn', () => {
     ]);
   });
 
+  it.each([
+    ['abuse', '你们都是混蛋', 'miss'],
+    ['complaint_risk', '我要投诉你们', 'timeout'],
+    ['interview_result_inquiry', '上次面试通过了吗', 'miss'],
+    ['human_handoff_request', '我要转人工', 'timeout'],
+    ['disability_disclosure', '我是听障人士', 'miss'],
+    [null, '我之前做过人工客服', 'timeout'],
+  ] as const)(
+    'passes a Jev %s/%s (%s) through the generator to the appropriate outlet',
+    async (risk, text, state) => {
+      const screen = {
+        mode: 'enforce',
+        model: 'jev-1.14.0',
+        threshold: 0.7,
+        screen: jest.fn().mockResolvedValue(
+          state === 'timeout'
+            ? { status: 'failed', errorKind: 'timeout', latencyMs: 1500 }
+            : {
+                status: 'ok',
+                model: 'jev-1.14.0',
+                latencyMs: 20,
+                scores: {},
+                riskType: null,
+                riskScore: null,
+              },
+        ),
+      };
+      const realInputGuard = new InputGuardrailService(screen as never, tracer as never);
+      inputGuard.evaluate.mockImplementation((input) => realInputGuard.evaluate(input));
+      const isAlert = risk === 'abuse' || risk === 'complaint_risk';
+      generator.invoke.mockImplementation(async () => {
+        if (risk === null) return makeResult({ text: '你想继续找客服岗吗？' });
+        const ctx = createToolContext({ archive: { bookingWorkOrders: [] } });
+        const toolName = isAlert ? 'raise_risk_alert' : 'request_handoff';
+        const tool = isAlert
+          ? buildRaiseRiskAlertTool()(ctx)
+          : buildRequestHandoffTool(
+              {} as never,
+              {
+                getChatHistory: async () => [{ role: 'user', content: text, timestamp: 1 }],
+              } as never,
+              { getSessionState: async () => null } as never,
+              {} as never,
+              {} as never,
+            )(ctx);
+        const args = isAlert
+          ? { riskType: risk, reason: text }
+          : { reasonCode: risk, reason: text };
+        const result = await tool.execute!(args as never, {} as never);
+        return makeResult({
+          text: isAlert ? '让你碰到这样的事了。' : '',
+          toolCalls: [{ toolName, args, result }],
+        });
+      });
+
+      const outcome = await service.runInboundTurn({ sessionRef, input: { text } });
+      expect(screen.screen).toHaveBeenCalledTimes(1);
+      expect(generator.invoke).toHaveBeenCalledTimes(1);
+      expect(tracer.emit).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'inbound_semantic_screen', decisionSource: 'agent_loop' }),
+      );
+      expect(outcome.kind).toBe(risk === null || isAlert ? 'reply' : 'handoff');
+      if (risk === null) {
+        expect(outcome.sideEffects ?? []).toHaveLength(0);
+      } else {
+        expect(outcome.sideEffects).toEqual([
+          expect.objectContaining(
+            isAlert
+              ? { kind: 'conversation_risk', source: 'agent_tool', riskType: risk }
+              : { kind: 'general_handoff', source: 'agent_tool', reasonCode: risk },
+          ),
+        ]);
+      }
+    },
+  );
+
   it('inbound input guard hit returns handoff before generator runs', async () => {
     inputGuard.evaluate.mockResolvedValue({
       decision: 'handoff',
@@ -319,16 +522,16 @@ describe('AgentRunnerService.runInboundTurn', () => {
       reasonCode: 'abuse',
       riskType: 'abuse',
       riskLabel: '辱骂',
-      reason: '命中辱骂关键词',
+      reason: '语义判定命中：辱骂/攻击 0.98（jev-1.14.0）',
       inspectedText: '你们就是骗子',
       sideEffects: [
         {
           kind: 'conversation_risk',
-          source: 'regex_intercept',
+          source: 'semantic_intercept',
           riskType: 'abuse',
           riskLabel: '辱骂',
-          summary: '候选人消息命中高置信度风险关键词',
-          reason: '命中辱骂关键词',
+          summary: '候选人出现明显辱骂或攻击性表达',
+          reason: '语义判定命中：辱骂/攻击 0.98（jev-1.14.0）',
         },
       ],
     });
@@ -350,14 +553,14 @@ describe('AgentRunnerService.runInboundTurn', () => {
       source: 'input_guardrail',
       riskType: 'abuse',
       riskLabel: '辱骂',
-      reason: '命中辱骂关键词',
+      reason: '语义判定命中：辱骂/攻击 0.98（jev-1.14.0）',
       reasonCode: 'abuse',
       inspectedText: '你们就是骗子',
     });
     expect(outcome.sideEffects).toEqual([
       expect.objectContaining({
         kind: 'conversation_risk',
-        source: 'regex_intercept',
+        source: 'semantic_intercept',
         riskType: 'abuse',
       }),
     ]);
@@ -414,9 +617,9 @@ describe('AgentRunnerService.runInboundTurn', () => {
     expect(intervention.dispatch).toHaveBeenCalledWith(
       expect.objectContaining({
         kind: 'conversation_risk',
-        source: 'regex_intercept',
+        source: 'semantic_intercept',
         riskType: 'abuse',
-        reason: '命中辱骂关键词',
+        reason: '语义判定命中：辱骂/攻击 0.98（jev-1.14.0）',
         pauseTargetId: 's1',
       }),
     );
@@ -1195,47 +1398,57 @@ describe('AgentRunnerService.runInboundTurn', () => {
     );
   });
 
-  it('mixed reasoning leak is stripped deterministically and archived', async () => {
-    const draft = [
-      '我应该简洁地回答这两个问题',
-      '附近暂时没有合适岗位，有新岗位我及时告诉你。',
-    ].join('\n');
-    generator.invoke.mockResolvedValueOnce(makeResult({ text: draft }));
-    outputGuard.check
-      .mockResolvedValueOnce({
-        decision: 'repair',
-        riskLevel: 'high',
-        violations: [
-          {
-            type: 'internal_output_leak',
-            evidence: '回复疑似泄漏推理独白',
-            suggestion: '删除泄漏内容',
-            allowFailOpen: false,
-            repairMode: 'rewrite',
-          },
-        ],
-        ruleIds: ['internal_output_leak'],
-        blockedRuleIds: ['internal_output_leak'],
-        repairMode: 'rewrite',
-      })
-      .mockResolvedValueOnce(passDecision);
-
-    const outcome = await service.runInboundTurn({
-      sessionRef,
-      input: { text: '附近有岗位吗' },
-      context: { messageId: 'trace-reasoning-strip-1' },
-    });
-
-    expect(replyRepairAgent.repair).not.toHaveBeenCalled();
-    expect(outcome.reply?.text).toBe('附近暂时没有合适岗位，有新岗位我及时告诉你。');
-    expect(guardrailReviews.recordReview).toHaveBeenCalledWith(
-      expect.objectContaining({
-        finalOutcome: 'reply',
-        reasonCode: 'internal_reasoning_stripped',
-        repaired: true,
+  it('delivers the reviewed scheduling question without deleting it at turn end', async () => {
+    const reply = '我需要先确认你周末能上几天班。';
+    generator.invoke.mockResolvedValueOnce(
+      makeResult({
+        text: reply,
+        responseMessages: [{ role: 'assistant', content: [{ type: 'text', text: reply }] }],
       }),
     );
+    outputGuard.check.mockImplementation((input) => actualOutputGuard.check(input));
+    const outcome = await service.runInboundTurn({ sessionRef, input: { text: '周末可以' } });
+    expect(outcome.kind).toBe('reply');
+    expect(outcome.reply?.text).toBe(reply);
+    expect(outcome.generatedText).toBe(reply);
+    expect(outcome.responseMessages).toEqual([
+      { role: 'assistant', content: [{ type: 'text', text: reply }] },
+    ]);
+    expect(replyRepairAgent.repair).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['<analysis>我应该简洁地回答这两个问题</analysis>', 0],
+    ['我应该简洁地回答这两个问题', 1],
+  ] as const)(
+    'preserves the candidate reply and reviews the repair of %s',
+    async (intro, repairs) => {
+      const reply = '附近暂时没有合适岗位，有新岗位我及时告诉你。';
+      generator.invoke.mockResolvedValueOnce(makeResult({ text: intro + '\n' + reply }));
+      semantic.assess.mockResolvedValueOnce({
+        status: 'ok',
+        scores: { internal_output_leak: 0.95 },
+      });
+      outputGuard.check.mockImplementation((input) => actualOutputGuard.check(input));
+      replyRepairAgent.repair.mockResolvedValueOnce(reply);
+
+      const outcome = await service.runInboundTurn({
+        sessionRef,
+        input: { text: '附近有岗位吗' },
+        context: { messageId: 'trace-mixed-reasoning' },
+      });
+      expect(replyRepairAgent.repair).toHaveBeenCalledTimes(repairs);
+      expect(outputGuard.check).toHaveBeenNthCalledWith(2, expect.objectContaining({ reply }));
+      expect(outcome.reply?.text).toBe(reply);
+      expect(guardrailReviews.recordReview).toHaveBeenCalledWith(
+        expect.objectContaining({
+          finalOutcome: 'reply',
+          repaired: true,
+          ...(repairs === 0 && { reasonCode: 'internal_reasoning_stripped' }),
+        }),
+      );
+    },
+  );
 
   it('trailing self-check section goes through the existing repair path (batch …_1788340087325)', async () => {
     generator.invoke.mockResolvedValueOnce(
@@ -1279,41 +1492,37 @@ describe('AgentRunnerService.runInboundTurn', () => {
     );
   });
 
-  it('reasoning-only leak converges to logged silence without repair', async () => {
-    generator.invoke.mockResolvedValueOnce(makeResult({ text: '</antThinking>' }));
-    outputGuard.check.mockResolvedValueOnce({
-      decision: 'repair',
-      riskLevel: 'high',
-      violations: [
-        {
-          type: 'internal_output_leak',
-          evidence: '回复疑似泄漏推理残标',
-          suggestion: '删除泄漏内容',
-          allowFailOpen: false,
-          repairMode: 'rewrite',
-        },
-      ],
-      ruleIds: ['internal_output_leak'],
-      blockedRuleIds: ['internal_output_leak'],
-      repairMode: 'rewrite',
-    });
+  it.each([
+    ['</antThinking>', false],
+    ['根据工具查询结果，接下来应该先告诉候选人暂无岗位。', true],
+  ] as const)(
+    'hands off a pure reasoning tag or Jev-confirmed monologue: %s',
+    async (text, reasoningOnly) => {
+      generator.invoke.mockResolvedValueOnce(makeResult({ text }));
+      semantic.assess.mockResolvedValueOnce({
+        status: 'ok',
+        scores: { internal_output_leak: 0.95 },
+        reasoningOnly,
+      });
+      outputGuard.check.mockImplementation((input) => actualOutputGuard.check(input));
 
-    const outcome = await service.runInboundTurn({
-      sessionRef,
-      input: { text: '在吗' },
-      context: { messageId: 'trace-reasoning-silence-1' },
-    });
+      const outcome = await service.runInboundTurn({
+        sessionRef,
+        input: { text: '在吗' },
+        context: { messageId: 'trace-reasoning-silence-1' },
+      });
 
-    expect(outcome.kind).toBe('handoff');
-    expect(replyRepairAgent.repair).not.toHaveBeenCalled();
-    expect(guardrailReviews.recordReview).toHaveBeenCalledWith(
-      expect.objectContaining({
-        finalOutcome: 'handoff',
-        reasonCode: 'internal_reasoning_artifact_silenced',
-        repaired: false,
-      }),
-    );
-  });
+      expect(outcome.kind).toBe('handoff');
+      expect(replyRepairAgent.repair).not.toHaveBeenCalled();
+      expect(guardrailReviews.recordReview).toHaveBeenCalledWith(
+        expect.objectContaining({
+          finalOutcome: 'handoff',
+          reasonCode: 'internal_reasoning_artifact_silenced',
+          repaired: false,
+        }),
+      );
+    },
+  );
 
   // 2026-08-04 审计 P0-1（trace …_1785489639414）：首版整条只有"让同事确认"承诺，
   // 删承诺后无内容可保留，rewrite 曾编出"衣服方面店里没有特殊要求"投递。该形态
@@ -1458,6 +1667,10 @@ describe('AgentRunnerService.runInboundTurn', () => {
       generator.invoke.mockResolvedValueOnce(
         makeResult({ text: JSON.stringify(envelope), confirmationClosureEligible: true }),
       );
+      semantic.assess.mockResolvedValueOnce({
+        status: 'ok',
+        scores: { internal_output_leak: 0.95 },
+      });
       outputGuard.check.mockImplementation((input) => actualOutputGuard.check(input));
 
       const outcome = await service.runInboundTurn({ sessionRef, input: { text: '好' } });
@@ -1491,6 +1704,7 @@ describe('AgentRunnerService.runInboundTurn', () => {
     );
     const reply = '您好，你想在哪个城市找工作？';
     replyRepairAgent.repair.mockResolvedValueOnce(reply);
+    semantic.assess.mockResolvedValueOnce({ status: 'ok', scores: { internal_output_leak: 0.95 } });
     outputGuard.check.mockImplementation((input) => actualOutputGuard.check(input));
 
     const outcome = await service.runInboundTurn({ sessionRef, input: { text } });
@@ -1527,6 +1741,7 @@ describe('AgentRunnerService.runInboundTurn', () => {
     );
     const reply = '您好，你想在哪个城市找工作？';
     replyRepairAgent.repair.mockResolvedValueOnce(reply);
+    semantic.assess.mockResolvedValueOnce({ status: 'ok', scores: { internal_output_leak: 0.95 } });
     outputGuard.check.mockImplementation((input) => actualOutputGuard.check(input));
     const outcome = await service.runInboundTurn({ sessionRef, input: { text: text as string } });
     expect(outcome.kind).toBe('reply');
@@ -1559,6 +1774,7 @@ describe('AgentRunnerService.runInboundTurn', () => {
         ? '已帮你约好面试，有其他问题可以直接告诉我。'
         : '您好，你想在哪个城市找工作？';
     replyRepairAgent.repair.mockResolvedValueOnce(reply);
+    semantic.assess.mockResolvedValueOnce({ status: 'ok', scores: { internal_output_leak: 0.95 } });
     outputGuard.check.mockImplementation((input) => actualOutputGuard.check(input));
 
     const outcome = await service.runInboundTurn({ sessionRef, input: { text: '好' } });
@@ -1583,6 +1799,7 @@ describe('AgentRunnerService.runInboundTurn', () => {
         text: JSON.stringify({ reply, thought: '候选人回复好，本轮无新诉求，应沉默收尾' }),
       }),
     );
+    semantic.assess.mockResolvedValueOnce({ status: 'ok', scores: { internal_output_leak: 0.95 } });
     outputGuard.check.mockImplementation((input) => actualOutputGuard.check(input));
 
     const outcome = await service.runInboundTurn({ sessionRef, input: { text: '好' } });
@@ -1595,6 +1812,26 @@ describe('AgentRunnerService.runInboundTurn', () => {
       finalOutcome: 'reply',
       reasonCode: 'envelope_unwrapped',
     });
+  });
+
+  it('hands off when Jev rejects the text inside a JSON reply slot on second review', async () => {
+    const reply = '阶段已切换到岗位咨询阶段，等待候选人反馈意向。';
+    generator.invoke.mockResolvedValueOnce(
+      makeResult({ text: JSON.stringify({ agent_response: reply }) }),
+    );
+    semantic.assess
+      .mockResolvedValueOnce({ status: 'ok', scores: { internal_output_leak: 0.95 } })
+      .mockResolvedValueOnce({
+        status: 'ok',
+        scores: { internal_output_leak: 0.95 },
+        reasoningOnly: true,
+      });
+    outputGuard.check.mockImplementation((input) => actualOutputGuard.check(input));
+    const outcome = await service.runInboundTurn({ sessionRef, input: { text: '怎么安排？' } });
+    expect(outputGuard.check).toHaveBeenNthCalledWith(2, expect.objectContaining({ reply }));
+    expect(replyRepairAgent.repair).not.toHaveBeenCalled();
+    expect(outcome.kind).toBe('handoff');
+    expect(outcome.reply).toBeUndefined();
   });
 
   it('real output guard keeps unwrapped narration as observation only', async () => {
@@ -1865,6 +2102,44 @@ describe('AgentRunnerService.runInboundTurn', () => {
     },
   );
 
+  it.each(['first', 'revised'])(
+    'Jev 在 %s 审查不可用则停止自动投递，档案不伪造业务命中',
+    async (stage) => {
+      outputGuard.check.mockImplementation((input) => actualOutputGuard.check(input));
+      if (stage === 'revised')
+        semantic.assess.mockResolvedValueOnce({
+          status: 'ok',
+          scores: { human_service_phrase_leak: 0.95 },
+        });
+      semantic.assess.mockResolvedValueOnce({
+        status: 'unavailable',
+        scores: {},
+        errorKind: 'timeout',
+      });
+      generator.invoke.mockResolvedValueOnce(
+        makeResult({ text: stage === 'first' ? '我可以帮你看看。' : '我帮你转人工' }),
+      );
+      replyRepairAgent.repair.mockResolvedValueOnce('你想在哪个区上班？');
+      const outcome = await service.runInboundTurn({
+        sessionRef,
+        input: { text: '看看工作' },
+        context: { messageId: 'synthetic-jev-failure' },
+      });
+      expect(outcome.kind).toBe('handoff');
+      expect(outcome.reply).toBeUndefined();
+      expect(outcome.outputGuardrail.reasonCode).toBe('output_semantic_unavailable');
+      expect(outcome.guardrailTrace.steps.at(-1).ruleIds).toEqual([]);
+      expect(guardrailReviews.recordReview).toHaveBeenCalledWith(
+        expect.objectContaining({
+          finalOutcome: 'handoff',
+          reasonCode: 'output_semantic_unavailable',
+          repaired: stage === 'revised',
+        }),
+      );
+      expect(replyRepairAgent.repair).toHaveBeenCalledTimes(stage === 'first' ? 0 : 1);
+    },
+  );
+
   it('strict output repair hands off when the rewrite still violates guardrails', async () => {
     generator.invoke.mockResolvedValueOnce(makeResult({ text: '不要新疆户籍的' }));
     replyRepairAgent.repair.mockResolvedValueOnce('还是不要新疆户籍的');
@@ -1960,17 +2235,28 @@ describe('AgentRunnerService.runInboundTurn', () => {
   it('output guard repair triggers one rewrite with feedback, then adopts revised reply', async () => {
     const turnLedger = createTurnLedger();
     turnLedger.recordGeoResolution({
-      longitude: 121.47, latitude: 31.23, areaLevelQuery: false, areaName: '上海',
-      city: '上海', district: null, evidence: '用户本轮分享位置', source: 'location_share',
+      longitude: 121.47,
+      latitude: 31.23,
+      areaLevelQuery: false,
+      areaName: '上海',
+      city: '上海',
+      district: null,
+      evidence: '用户本轮分享位置',
+      source: 'location_share',
     });
-    generator.invoke.mockResolvedValueOnce(makeResult({ text: '原始回复（语气僵硬）', turnLedger }));
+    generator.invoke.mockResolvedValueOnce(
+      makeResult({ text: '原始回复（语气僵硬）', turnLedger }),
+    );
     replyRepairContextProvider.build.mockResolvedValueOnce({
       recentMessages: [{ role: 'user', content: '你好' }],
       factLines: ['城市：上海'],
       invitedGroups: [
         { groupName: '上海餐饮兼职群', city: '上海', industry: '餐饮', invitedAt: 't' },
       ],
-      groupInventory: { city: '上海', industries: [{industry: '餐饮', groupCount: 1, availableCount: 1}] },
+      groupInventory: {
+        city: '上海',
+        industries: [{ industry: '餐饮', groupCount: 1, availableCount: 1 }],
+      },
       presentedJobs: [],
       candidatePool: [],
       sessionFacts: null,
@@ -2290,16 +2576,16 @@ describe('AgentRunnerService.runInboundTurn', () => {
         reasonCode: 'abuse',
         riskType: 'abuse',
         riskLabel: '辱骂',
-        reason: '命中辱骂关键词',
+        reason: '语义判定命中：辱骂/攻击 0.98（jev-1.14.0）',
         inspectedText: '你们就是骗子',
         sideEffects: [
           {
             kind: 'conversation_risk',
-            source: 'regex_intercept',
+            source: 'semantic_intercept',
             riskType: 'abuse',
             riskLabel: '辱骂',
-            summary: '候选人消息命中高置信度风险关键词',
-            reason: '命中辱骂关键词',
+            summary: '候选人出现明显辱骂或攻击性表达',
+            reason: '语义判定命中：辱骂/攻击 0.98（jev-1.14.0）',
           },
         ],
       });
@@ -2313,12 +2599,12 @@ describe('AgentRunnerService.runInboundTurn', () => {
         source: 'input_guardrail',
         riskType: 'abuse',
         riskLabel: '辱骂',
-        reason: '命中辱骂关键词',
+        reason: '语义判定命中：辱骂/攻击 0.98（jev-1.14.0）',
         reasonCode: 'abuse',
         inspectedText: '你们就是骗子',
       });
       expect(outcome?.sideEffects).toEqual([
-        expect.objectContaining({ kind: 'conversation_risk', source: 'regex_intercept' }),
+        expect.objectContaining({ kind: 'conversation_risk', source: 'semantic_intercept' }),
       ]);
     });
 

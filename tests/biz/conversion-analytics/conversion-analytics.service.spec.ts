@@ -181,7 +181,7 @@ function periodStats(events: TestEvent[], params: StatsParams) {
   return result;
 }
 
-/** SQL conversion_cohort_stats 的内存参考实现（friend_added cohort，按 入列日 × bot 汇总）。 */
+/** 模拟正常入列顺序的 RPC 结果。旧版同一首条消息的倒序匹配由数据库集成用例覆盖。 */
 function cohortStats(events: TestEvent[], params: StatsParams & { observeEndDate: string }) {
   const base = events
     .filter(

@@ -66,7 +66,7 @@ flowchart LR
     E --> M
 ```
 
-`resolution/schedule` 是无状态纯函数模块，只处理已结构化的数据；不调用模型、接口或数据库。海绵字段适配位于 tools 层，候选人状态写入仍归 memory。依赖方向遵循 [CLAUDE.md](../../CLAUDE.md) 和[语义判定三分法](../architecture/semantic-decision-taxonomy.md)。
+`resolution/schedule` 是无状态纯函数模块，只处理已结构化的数据；不调用模型、接口或数据库。海绵字段适配位于 tools 层，候选人状态写入仍归 memory。依赖方向遵循 [CLAUDE.md](../../CLAUDE.md) 和[语义判定与 Jev](semantic-decision-taxonomy.md)。
 
 ### 2.2 代码归属
 

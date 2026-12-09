@@ -81,7 +81,7 @@ src/
 ├── agent/              # Agent 编排
 │   ├── runner/         #   回合入口 agent-runner + outcome/人工介入提交 + turn-finalizer(记忆收尾)
 │   ├── generator/      #   preparation(召回/上下文准备) + generator(LLM 调用) + context/(Prompt Section 体系)
-│   ├── guardrail/      #   input(注入/风险拦截) / output(门面/types/catalog + rules/ + sanitizer/) / tool(catalog)
+│   ├── guardrail/      #   input(handoff/转人工、prompt-injection/注入观测) / output(事实读取、主题判定、处置) / tool(catalog)
 │   ├── reply-repair/   #   无工具改写 + 修复上下文/证据包 + repair regression；由 Runner 编排一次修复
 │   └── reengagement/   #   二次触发：anchor → follow-up-scheduler → processor → reengagement.agent
 ├── observability/      # AsyncLocalStorage 请求上下文 + AgentTracer → CompositeObserver
@@ -113,14 +113,12 @@ supabase/migrations/    # 120+ 迁移；baseline 是 20260310000000
   → application：接收 → 过滤规则 → 存历史 → 立即返回 200
   → runtime：每条消息注册 delay=静默窗口 的 Bull job（debounce），
              Worker 触发时距最后一条消息静默足够久才处理（simple-merge，90s 租约锁+心跳续期）
-  → agent/runner：runInboundTurn（记忆召回 → prompt 组装 → 多步工具调用 → 确定性出站审查/一次修复 → outcome）
+  → agent/runner：runInboundTurn（记忆召回 → prompt 组装 → 多步工具调用 → 出站审查/一次修复 → outcome）
   → Replay 定局 → delivery 分段（\n\n + ~）+ 打字延迟拟人化发送 / 独立提交人工介入
   → turn-finalizer 按投递结局收尾记忆
 ```
 
-出站守卫根目录 `output/` 保留门面、公共类型与 `output-rule-catalog.ts`；`output/rules/` 负责
-具体规则与调度，对格式、封闭词形与工具/状态证据做确定性裁决；`output/sanitizer/`
-做确定性清洗；不运行 LLM reviewer 或 semantic shadow。Output 单次审查只返回 pass / observe / repair / replan；
+出站入口读取会话与工具事实，按七个主题运行守卫。每个场景的判据、处置与反馈放在 `output/topics/` 的同一文件中，`output-rule-catalog.ts` 从这些定义派生。22 项 `*.jev.ts` 按主题组包，39 个子问题独立评分。无括号旁白、门店状态猜测、可约场次、学生准入和主动谈保险五项使用 `*.local.ts`。出站守卫审查前精确去重。Runner 提取模型回复正文并规整投递格式。Output 单次审查只返回 pass / observe / repair / replan；
 旧 revise 与 block 都映射为 repair，原严格拒发规则保留 `allowFailOpen: false`，不再用 recoverability 表达运行时权限。Runner 根据守卫派生的 repairMode 最多
 修复一次：rewrite 走机械清理或无工具 `ReplyRepairAgent`；replan 用同参数重进 Generator，首版
 已有已提交副作用时禁止重进并降级 rewrite。重生成若由真实工具明确短路为 `handoff/skipped`，优先保留工具终态，不伪造二审；纯无工具空产物仍按修复失败处理。其余产物二审并做适用的回归检查，档案落
@@ -150,6 +148,8 @@ Catalog 仅管理可独立识别与治理的规则：Input、Tool、Output 各�
 1. **必填环境变量**（密钥/URL，无默认值）：Qwen 和 DeepSeek 的 API key（`DASHSCOPE_API_KEY`、`DEEPSEEK_API_KEY`）、角色路由模型 `AGENT_CHAT_MODEL` / `AGENT_EXTRACT_MODEL` / `AGENT_VISION_MODEL` / `AGENT_EVALUATE_MODEL`、后台使用 Supabase 员工会话，自动化接口可单独配置 `CAKE_MACHINE_API_TOKEN`、Upstash Redis、`DULIDAY_API_TOKEN`、Stride 托管平台、飞书告警/多维表格、Supabase URL + `SUPABASE_SERVICE_ROLE_KEY`、`SUPABASE_DB_URL_TEST/PROD`（迁移用）。
 2. **可选环境变量**（代码有默认值）：`PORT`(8585)、消息历史上限/TTL、打字延迟等。
 3. **托管配置（DB 动态）**：消息聚合窗口 `initialMergeWindowMs` 等在 `hosting_config` 表，Dashboard 可改，不走环境变量；守卫开关在 `system_config`。
+
+入站五类风险由 Jev 判定，命中即静默转人工。未命中或服务不可用时，Agent loop 可调用风险告警或静默转人工工具。运行档位、模型、阈值与超时随代码发布，`TYPESAFE_PROVIDER=ohmygpt` 使用大陆优化入口及 `OHMYGPT_JEV_API_KEY`，直连使用 `TYPESAFE_API_KEY`。两者都校验实际模型版本。[运行配置](src/agent/guardrail/input/handoff/config.ts) · [语义判定与 Jev](docs/architecture/semantic-decision-taxonomy.md)
 
 ⚠️ `.env.local`（本地，Supabase 指 TEST 库）与 `.env.production`（生产镜像，Supabase 指 PROD 库）键名一致但**数据源不同，不可无脑同步**；跑读写生产的一次性脚本必须用 `.env.production`。
 

@@ -1,4 +1,4 @@
-import type { PromptInjectionCategory } from '@agent/guardrail/input/prompt-injection-detector';
+import type { PromptInjectionCategory } from '@agent/guardrail/input/prompt-injection/detector';
 import type { StrategyConfigRecord } from '@biz/strategy/entities/strategy-config.entity';
 import type { StageGoalConfig, Threshold } from '@biz/strategy/types/strategy.types';
 import type { EntityExtractionResult, Preferences } from '@memory/short-term/short-term.types';

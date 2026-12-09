@@ -29,20 +29,19 @@ function readSources(root: string): Map<string, string> {
 
 export async function checkBusinessRules(root = process.cwd()) {
   const catalogs = {
-    input: 'src/agent/guardrail/input/input-rule-catalog.ts',
+    input: 'src/agent/guardrail/input/handoff/risks.ts',
     tool: 'src/agent/guardrail/tool/tool-guardrail.catalog.ts',
-    output: 'src/agent/guardrail/output/output-rule-catalog.ts',
   };
   const bindings: RuleBinding[] = [
     ...GUARDRAIL_CATALOG.map((rule) => ({
       ...rule,
-      catalog: catalogs[rule.layer],
+      catalog: rule.layer === 'output' ? 'src/' + rule.source : catalogs[rule.layer],
       anchor:
         rule.layer === 'input'
           ? 'defineInputRiskRule'
           : rule.layer === 'tool'
             ? toolGateAnchor(rule.id)
-            : rule.id,
+            : (rule.entrypoint ?? rule.id),
     })),
     ...FINAL_CHECK_RULES.map((rule) => ({
       ...rule,
