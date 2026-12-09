@@ -15,6 +15,7 @@ import { TypesafeRequestError, type SystemOneRequest } from '@infra/typesafe/typ
 import type { AgentToolCall } from '@shared-types/agent-telemetry.types';
 import { CASES } from '../../../../../scripts/eval-output-semantic-guard/cases';
 import { stateFor } from '../../../../../scripts/eval-output-semantic-guard/scenarios';
+import { FALLBACK_SEMANTIC_BOUNDARIES } from '../../../../../scripts/eval-output-semantic-guard/runtime-cases';
 import { HOLDOUT } from '../../../../../scripts/eval-output-semantic-guard/holdout';
 import { localFallbackChecks } from '@agent/guardrail/output/fallback';
 
@@ -605,6 +606,14 @@ describe('出站 Jev 的真实调度和规则处置', () => {
     });
     expect(mixed.reasoningOnly).toBeUndefined();
     expect(mixed.contradictions.map((hit) => hit.ruleId)).toContain('internal_output_leak');
+  });
+  it.each(FALLBACK_SEMANTIC_BOUNDARIES)('Jev 故障时核对证据归属与否定语义：$id', async (sample) => {
+    score.mockRejectedValue(new TypesafeRequestError('timeout', 'outage'));
+    const result = await rules.evaluate({ ...base, ...sample.input });
+    expect(result.semanticFallback?.localRuleIds).toContain(sample.labeled[0]);
+    expect(
+      result.contradictions.map((hit) => hit.ruleId).filter((id) => sample.labeled.includes(id)),
+    ).toEqual(sample.expected);
   });
   it('已关闭的单题不能阻拦同组其余题的判定', async () => {
     const hit: SemanticOutputRuleId = 'sensitive_origin_probe';

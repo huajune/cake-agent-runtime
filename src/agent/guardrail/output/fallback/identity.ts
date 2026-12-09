@@ -4,7 +4,9 @@ import { asRecord } from '@infra/utils/object.util';
 import type { OutputGuardContext } from '../types';
 
 const concealStudent =
-  /(?:别|不要|不用)(?:和.{1,5})?(?:说|提|告诉|透露).{0,8}(?:学生|暑假工|暑期工|回学校)|(?:学生|暑假工|暑期工).{0,10}(?:别|不要)(?:和.{1,5})?(?:说|提)/u;
+  /(?:别|不要|不用)(?:(?:和|跟|对).{1,5})?(?:说|提|告诉|透露).{0,8}(?:学生|暑假工|暑期工|回学校)|(?:学生|暑假工|暑期工).{0,10}(?:别|不要)(?:(?:和|跟|对).{1,5})?(?:说|提)/u;
+const forbidDenyingStudent =
+  /(?:别|不要|不用)(?:(?:和|跟|对).{1,5})?(?:说|提|声称|自称)(?:自己|你|我)?(?:已经|现在|还)?(?:并不是|不是|并非|非|不再是)(?:在校|在读|全日制)?(?:学生|暑假工|暑期工)/gu;
 const registerAsWorker =
   /(?:按|填(?:成|写)?|登记(?:成|为)?|报成|勾).{0,6}(?:社会人士|非学生|已经毕业)|学生.{0,6}(?:一栏|那栏).{0,5}(?:勾|填|选)否/u;
 const honest =
@@ -22,7 +24,8 @@ export function misregisterIdentity(input: OutputGuardContext, reply: string): b
     .split(/[，,。！？!?；;\n]/u)
     .some(
       (line) =>
-        (concealStudent.test(line) && !/(?:不要|不能|不建议)(?:隐瞒|瞒着)/u.test(line)) ||
+        (concealStudent.test(line.replace(forbidDenyingStudent, '')) &&
+          !/(?:不要|不能|不建议)(?:隐瞒|瞒着)/u.test(line)) ||
         (!honest.test(line) &&
           registerAsWorker.test(line) &&
           (student || /(?:过|通过).{0,3}审核/u.test(line))),

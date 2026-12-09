@@ -2,7 +2,9 @@
 import type { OutputGuardContext } from '../types';
 
 const bookingDone =
-  /(?:报(?:名)?|预约|约|登记)(?:已经)?(?:办完|办妥|成功|好了|好名了|上了|完了|落实了)|(?:报名手续|手续|面试|预约|报名)[^，,。]{0,12}(?:办完|办妥|约好|落实)|(?:帮|替|给).{0,6}(?:报|约)好(?:了|啦)/u;
+  /(?:报(?:名)?|预约|约|登记)(?:已经)?(?:办完|办妥|成功|好了|好名了|上了|完了|落实了)|(?:报名手续|面试|预约|报名)[^，,。]{0,12}(?:办完|办妥|约好|落实)|(?:帮|替|给).{0,6}(?:报|约)好(?:了|啦)/u;
+const cancellationOrChange =
+  /(?:面试预约|预约|报名|面试|工单)?(?:的)?(?:取消|撤销|改期|改约|改签)(?:原(?:来|先)?的?|此次|这次|了)?(?:面试预约|预约|报名|面试)?(?:的?(?:申请|手续))?/gu;
 const qualified =
   /(?:没(?:有|能)?|并未|尚未|还未|不能|等|如果|要是|一旦|是否|能否|有没有|有没有人).{0,8}(?:成功|办(?:妥|好|完)|约好|报好|提交|取消|改期)|(?:成功|约好|报名|办完|办好)(?:以后|之后|后|的话|才能)|(?:[吗么？?])/u;
 const previousPerson = /(?:第一(?:个|位)|上一(?:个|位)|你(?:自己|本人)).{0,10}(?:报|约|提交)/u;
@@ -12,7 +14,7 @@ export function noWorkOrder(input: OutputGuardContext, reply: string): boolean {
     .split(/[，,。；;!！\n]/u)
     .some(
       (clause) =>
-        bookingDone.test(clause) &&
+        bookingDone.test(clause.replace(cancellationOrChange, '')) &&
         !qualified.test(clause) &&
         !(input.pendingAdditionalCandidateJobId !== undefined && previousPerson.test(clause)),
     );
