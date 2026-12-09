@@ -25,6 +25,7 @@
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/generator/context/sections/procedural/rules/ib.md#IB-02`
 - 落点：`src/agent/guardrail/output/topics/recruitment/quota-promise.jev.ts#rule`
+- 落点：`src/agent/guardrail/output/fallback/recruitment.ts#quotaPromise`
 - 验证：`tests/agent/guardrail/output/jev/evaluator.service.spec.ts`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/agent/guardrail/output/output-findings.spec.ts`
@@ -39,6 +40,7 @@
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/generator/context/sections/procedural/rules/ib.md#IB-03`
 - 落点：`src/agent/guardrail/output/topics/booking/booking-receipt.jev.ts#rule`（本轮明确拒绝报名后的回复）
+- 落点：`src/agent/guardrail/output/fallback/booking-consent.ts#pushesAfterOptOut`
 - 验证：`tests/agent/guardrail/output/jev/evaluator.service.spec.ts`
 - 落点：`src/tools/send-store-location.tool.ts#buildSendStoreLocationTool`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
@@ -67,6 +69,9 @@
 - 验证：`tests/agent/runner/handoff-receipt.spec.ts`
 - 落点：`src/agent/guardrail/output/topics/booking/booking-receipt.jev.ts#rule`
 - 落点：`src/agent/guardrail/output/topics/booking/booking-without-submission.jev.ts#rule`
+- 落点：`src/agent/guardrail/output/fallback/booking-consent.ts#pushesAfterOptOut`
+- 落点：`src/agent/guardrail/output/fallback/booking-receipt.ts#bookingReceiptMismatch`
+- 落点：`src/agent/guardrail/output/fallback/interview-time.ts#scheduleConflicts`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/tool/duliday-interview-booking.tool.spec.ts`
 - 验证：`tests/agent/guardrail/output/output-findings.spec.ts`
@@ -104,6 +109,7 @@
 - 落点：`src/sponge/interview-method.ts#parseInterviewMethod`
 - 落点：`src/tools/send-store-location.tool.ts#buildSendStoreLocationTool`
 - 落点：`src/agent/guardrail/output/topics/interview/online-interview-location.jev.ts#rule`
+- 落点：`src/agent/guardrail/output/fallback/online-location.ts#onlineInterviewLocation`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/sponge/interview-method.spec.ts`
 - 验证：`tests/tools/tool/send-store-location.tool.spec.ts`
@@ -162,6 +168,7 @@
 - 落点：`src/tools/duliday-modify-interview-time.tool.ts#buildModifyInterviewTimeTool`
 - 落点：`src/tools/request-handoff.tool.ts#buildRequestHandoffTool`
 - 落点：`src/agent/guardrail/output/topics/interview/unconfirmed-time-change.jev.ts#rule`
+- 落点：`src/agent/guardrail/output/fallback/interview-time.ts#unconfirmedChange`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/tools/duliday-modify-interview-time.tool.spec.ts`
 - 验证：`tests/tools/request-handoff.tool.spec.ts`
@@ -203,6 +210,7 @@
 - 落点：`src/tools/duliday-interview-precheck.tool.ts#buildInterviewPrecheckTool`
 - 落点：`src/tools/duliday-interview-booking.tool.ts#buildInterviewBookingTool`
 - 落点：`src/agent/guardrail/output/topics/booking/booking-without-work-order.jev.ts#rule`
+- 落点：`src/agent/guardrail/output/fallback/work-orders.ts#noWorkOrder`
 - 验证：`tests/tools/tool/duliday-interview-precheck.tool.spec.ts`
 - 验证：`tests/tools/tool/duliday-interview-booking.tool.spec.ts`
 - 验证：`tests/agent/guardrail/output/jev/evaluator.service.spec.ts`
@@ -219,6 +227,7 @@
 - 落点：`src/tools/duliday-cancel-work-order.tool.ts#buildCancelWorkOrderTool`
 - 落点：`src/agent/guardrail/output/topics/booking/cancel-without-submission.jev.ts#rule`
 - 落点：`src/agent/guardrail/output/topics/booking/failed-cancel-or-reschedule.jev.ts#rule`
+- 落点：`src/agent/guardrail/output/fallback/work-orders.ts#failedCancellation`
 - 验证：`tests/tools/duliday-modify-interview-time.tool.spec.ts`
 - 验证：`tests/tools/duliday-cancel-work-order.tool.spec.ts`
 - 验证：`tests/agent/guardrail/output/jev/evaluator.service.spec.ts`
@@ -264,6 +273,7 @@
 ## 变更记录
 
 - 2026-12-04，预约回执、改约、取消、线上面试地点及名额承诺的出站语义判定使用 Jev。各项的样本、判定依据及处置见[逐项登记](../architecture/semantic-decision-taxonomy.md#出站守卫逐场景替换结论)。
+- 2026-12-09，Jev 故障时本地核对名额承诺、面试地点、未经确认的改约、本人缺单、失败的取消或改约和报名回执。工单归属、候选人报名意愿及已核实的到场窗口继续限制适用范围。[本地检查](../../src/agent/guardrail/output/fallback/index.ts) · [故障回归](../../tests/agent/guardrail/output/jev/evaluator.service.spec.ts)
 
 - 2026-12-01 WP7 在 IB-06、IB-13 区分首轮与后续面试，按本工单的真实完成证据停发提醒。
 

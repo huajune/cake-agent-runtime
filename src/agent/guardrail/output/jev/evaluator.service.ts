@@ -10,12 +10,17 @@ import type { SemanticOutputRequest } from '../topics/define-topic';
 import type { OutputGuardContext } from '../types';
 import { isReasoningOnlyDraft } from '../topics/reply/internal-output-leak.jev';
 import { getOutputRule } from '../output-rule-catalog';
+import { localFallbackChecks } from '../fallback';
+import { internalOnly } from '../fallback/internal';
+import type { SemanticOutputRuleId } from '../topics';
+import type { OutputSemanticFallbackTrace } from '@shared-types/guardrail.contract';
 import type { AgentToolCall } from '@shared-types/agent-telemetry.types';
 import { prepareSemanticOutputRequests, ruleScores, OUTPUT_SEMANTIC_SETTINGS } from './questions';
 
-type OutputSemanticAssessment =
+type OutputSemanticAssessment = (
   | { status: 'ok'; scores: Record<string, number>; reasoningOnly?: true }
-  | { status: 'unavailable'; scores: Record<string, number>; errorKind: TypesafeErrorKind };
+  | { status: 'unavailable'; scores: Record<string, number>; errorKind: TypesafeErrorKind }
+) & { localHits?: SemanticOutputRuleId[]; fallback?: OutputSemanticFallbackTrace };
 
 /** 只剔除与成功预检返回的表单字段逐行一致的内容，额外提问仍送审。 */
 function removeVerifiedFormFields(reply: string, toolCalls: readonly AgentToolCall[]): string {
@@ -54,7 +59,7 @@ export class JevEvaluatorService {
     const requests = prepareSemanticOutputRequests(input, reply);
     const results = await Promise.allSettled(requests.map((request) => this.score(request)));
     const nouls: Record<string, number> = {};
-    let unavailable: TypesafeErrorKind | undefined;
+    const missing = new Map<SemanticOutputRuleId, TypesafeErrorKind>();
     results.forEach((result, i) => {
       if (result.status === 'fulfilled') {
         Object.assign(nouls, result.value);
@@ -62,22 +67,62 @@ export class JevEvaluatorService {
       }
       const error = result.reason;
       const kind = error instanceof TypesafeRequestError ? error.kind : TYPESAFE_ERROR_KIND.NETWORK;
-      const ids = requests[i].ids;
-      this.logger.warn(`出站 Jev 判定不可用 kind=${kind} rules=${ids.join(',')}`);
-      if (
-        ids.some((id) => !input.hardRuleOverrides?.[id] && getOutputRule(id).action !== 'observe')
-      )
-        unavailable ??= kind;
+      for (const id of requests[i].ids) missing.set(id, kind);
     });
     const scores = ruleScores(nouls);
-    if (unavailable) return { status: 'unavailable', scores, errorKind: unavailable };
+    const recovery = missing.size ? this.checkLocally(input, reply, missing) : undefined;
+    const details = recovery && { localHits: recovery.hits, fallback: recovery.trace };
+    if (recovery?.unavailable)
+      return { status: 'unavailable', scores, errorKind: recovery.unavailable, ...details };
     const reasoningOnly = isReasoningOnlyDraft(
       input,
       reply,
       nouls,
       OUTPUT_SEMANTIC_SETTINGS.threshold,
     );
-    return { status: 'ok', scores, ...(reasoningOnly && { reasoningOnly: true }) };
+    const localReasoningOnly =
+      recovery?.hits.includes('internal_output_leak') &&
+      !input.hardRuleOverrides?.internal_output_leak &&
+      reply === input.replyText.trim() &&
+      internalOnly(reply);
+    return {
+      status: 'ok',
+      scores,
+      ...details,
+      ...((reasoningOnly || localReasoningOnly) && { reasoningOnly: true }),
+    };
+  }
+
+  private checkLocally(
+    input: OutputGuardContext,
+    reply: string,
+    missing: Map<SemanticOutputRuleId, TypesafeErrorKind>,
+  ) {
+    const trace: OutputSemanticFallbackTrace = {
+      errorKinds: [...new Set(missing.values())],
+      localRuleIds: [],
+      degradedRuleIds: [],
+      failedLocalRuleIds: [],
+    };
+    const hits: SemanticOutputRuleId[] = [];
+    let unavailable: TypesafeErrorKind | undefined;
+    for (const [id, kind] of missing) {
+      const check = localFallbackChecks.get(id);
+      if (!check) {
+        trace.degradedRuleIds.push(id);
+        continue;
+      }
+      try {
+        if (check(input, reply)) hits.push(id);
+        trace.localRuleIds.push(id);
+      } catch {
+        trace.failedLocalRuleIds.push(id);
+        if (!input.hardRuleOverrides?.[id] && getOutputRule(id).action !== 'observe')
+          unavailable ??= kind;
+      }
+    }
+    this.logger.warn(`出站 Jev 降级 ${JSON.stringify(trace)}`);
+    return { hits, trace, unavailable };
   }
 
   private async score({

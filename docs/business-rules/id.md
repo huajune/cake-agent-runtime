@@ -72,6 +72,7 @@
 - 落点：`src/agent/generator/context/sections/procedural/rules/id.md#ID-05`
 - 落点：`src/resolution/labor-form/index.ts`
 - 落点：`src/agent/guardrail/output/topics/identity/identity-misregistration.jev.ts#rule`
+- 落点：`src/agent/guardrail/output/fallback/identity.ts#misregisterIdentity`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/agent/guardrail/output/output-findings.spec.ts`
 
@@ -104,6 +105,7 @@
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/generator/context/sections/procedural/rules/id.md#ID-07`
 - 落点：`src/agent/guardrail/output/topics/identity/experience-fraud.jev.ts#rule`
+- 落点：`src/agent/guardrail/output/fallback/identity.ts#coachExperience`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/agent/guardrail/output/output-findings.spec.ts`
 
@@ -123,6 +125,8 @@
 - 验证：`tests/tools/tool/duliday-interview-precheck.tool.spec.ts`
 - 落点：`src/tools/collection/collection-form.service.ts#CollectionFormService`
 - 落点：`src/agent/guardrail/output/topics/recruitment/sensitive-screening.jev.ts#rule`
+- 落点：`src/agent/guardrail/output/fallback/recruitment.ts#screeningLeak`
+- 落点：`src/agent/guardrail/output/fallback/recruitment.ts#privacyProbe`
 - 落点：`src/agent/guardrail/output/topics/recruitment/privacy-probe.jev.ts#rule`
 - 验证：`tests/agent/guardrail/output/jev/evaluator.service.spec.ts`
 - 落点：`src/agent/guardrail/output/topics/recruitment/privacy-probe.jev.ts#rule`
@@ -156,6 +160,7 @@
 ## 变更记录
 
 - 2026-12-04，身份与经历造假教唆、敏感筛选及主动探问隐私的出站语义判定使用 Jev。各项的样本、判定依据及处置见[逐项登记](../architecture/semantic-decision-taxonomy.md#出站守卫逐场景替换结论)。
+- 2026-12-09，Jev 无有效判定时，上述四项按同一规则编号执行[本地故障检查](../../src/agent/guardrail/output/fallback/index.ts)。[故障回归](../../tests/agent/guardrail/output/jev/evaluator.service.spec.ts)
 
 - 2026-12-02：同步 WP6 收资与筛退口径到 ID-04、ID-06、ID-08——明确分条补充社会身份的合并预检，以及仅限候选人本轮主动改变办健康证或岗位工作条件意愿时的重开边界（客观与敏感筛退仍保持终态且禁止引导改答）。
 

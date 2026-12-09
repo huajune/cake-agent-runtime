@@ -71,7 +71,7 @@ export function decideOutput(
     output = {
       decision,
       riskLevel: resolveRuleRiskLevel(actionable),
-      violations: actionable.map((rule) => ruleToViolation(rule)),
+      violations: actionable.map((rule) => ruleToViolation(rule, ruleResult.semanticFallback)),
       ruleIds,
       blockedRuleIds,
       ...(ruleResult.reasoningOnly && { reasoningOnly: true }),
@@ -88,6 +88,7 @@ export function decideOutput(
 
   return {
     ...output,
+    ...(ruleResult.semanticFallback && { semanticFallback: ruleResult.semanticFallback }),
     ...(ruleResult.semanticUnavailable && {
       decision: GUARDRAIL_DECISION.REPAIR,
       riskLevel: GUARDRAIL_RISK_LEVEL.HIGH,
@@ -127,7 +128,10 @@ function resolveRuleRiskLevel(rules: RuleContradiction[]): GuardrailRiskLevel {
   return GUARDRAIL_RISK_LEVEL.LOW;
 }
 
-function ruleToViolation(rule: RuleContradiction): GuardViolation {
+function ruleToViolation(
+  rule: RuleContradiction,
+  fallback?: OutputFindings['semanticFallback'],
+): GuardViolation {
   return {
     type: rule.ruleId,
     evidence:
@@ -139,7 +143,8 @@ function ruleToViolation(rule: RuleContradiction): GuardViolation {
       `修正以消除「${rule.ruleId}」命中的问题，只输出候选人可见回复`,
     severity: rule.severity,
     dataSensitivity: rule.dataSensitivity,
-    allowFailOpen: rule.allowFailOpen,
+    // 故障时被选中的关键项若在二审仍命中，不投递已知有误的回执。
+    allowFailOpen: fallback?.localRuleIds.includes(rule.ruleId) ? false : rule.allowFailOpen,
     currentReplySendable: rule.currentReplySendable,
     feedbackPolicy: rule.feedbackPolicy,
     repairMode: rule.repairMode,

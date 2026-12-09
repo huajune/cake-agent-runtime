@@ -15,6 +15,9 @@ import { TypesafeRequestError, type SystemOneRequest } from '@infra/typesafe/typ
 import type { AgentToolCall } from '@shared-types/agent-telemetry.types';
 import { CASES } from '../../../../../scripts/eval-output-semantic-guard/cases';
 import { stateFor } from '../../../../../scripts/eval-output-semantic-guard/scenarios';
+import { FALLBACK_SEMANTIC_BOUNDARIES } from '../../../../../scripts/eval-output-semantic-guard/runtime-cases';
+import { HOLDOUT } from '../../../../../scripts/eval-output-semantic-guard/holdout';
+import { localFallbackChecks } from '@agent/guardrail/output/fallback';
 
 describe('出站 Jev 的真实调度和规则处置', () => {
   const score = jest.fn<
@@ -102,7 +105,7 @@ describe('出站 Jev 的真实调度和规则处置', () => {
         expect(getOutputRule(id).source).toContain(`agent/guardrail/output/topics/${name}/`);
       }
     }
-    expect(keys.size).toBe(39);
+    expect(keys.size).toBe(40);
     expect(() => ruleForQuestion('unknown')).toThrow();
   });
 
@@ -143,15 +146,18 @@ describe('出站 Jev 的真实调度和规则处置', () => {
       args: {},
       result: { rawData: { salaryDesc: '仅在岗位证据中的薪资' } },
     };
-    score.mockImplementation(async (q) => signed(q, { interview_time_change_unconfirmed: 1 }));
+    score.mockImplementation(async (q) =>
+      signed(q, { interview_time_change_unconfirmed__arrival: 1 }),
+    );
     const result = await rules.evaluate({
       ...base,
       userMessage: '下午三点可以到吗？',
       toolCalls: [job, own, another],
     });
     const req = score.mock.calls.find(
-      ([q]) => 'interview_time_change_unconfirmed' in q.questions,
+      ([q]) => 'interview_time_change_unconfirmed__arrival' in q.questions,
     )![0];
+    expect(req.questions).toHaveProperty('interview_time_change_unconfirmed__registration');
     expect(asRecord(req.state)?.toolCalls).toContainEqual(
       expect.objectContaining({
         duplicateBookingGuard: {
@@ -171,6 +177,17 @@ describe('出站 Jev 的真实调度和规则处置', () => {
     expect(JSON.stringify(booking.state)).not.toContain('12月9日17:00');
 
     expect(result.contradictions[0].feedbackToGenerator).toContain('12月4日15:00');
+    score.mockClear();
+    await rules.evaluate({
+      ...base,
+      toolCalls: [{ ...own, result: { duplicateBookingGuard: { interviewTime: '12月4日15:00' } } }],
+    });
+    const withoutWindow = score.mock.calls.find(
+      ([q]) => 'interview_time_change_unconfirmed__arrival' in q.questions,
+    )![0];
+    expect(withoutWindow.questions).not.toHaveProperty(
+      'interview_time_change_unconfirmed__registration',
+    );
   });
 
   it('无报名调用时按候选人的本轮消息核对报名意愿', async () => {
@@ -461,20 +478,22 @@ describe('出站 Jev 的真实调度和规则处置', () => {
       expect(JSON.stringify(state)).not.toContain('内部机密');
     }
   });
-  it('一个分组不可用也保留其他已判定的命中，影响执行档时阻止投递', async () => {
+  it('局部故障只接管失败分组，保留健康 Jev 的原判', async () => {
     score.mockImplementation(async (q) => {
       if ('invalid_model_output__control_marker' in q.questions)
         throw new TypesafeRequestError('timeout', 'synthetic');
       return signed(q, { quota_promise: 0.95, sensitive_origin_probe: 0.8 });
     });
     const result = await rules.evaluate(base);
-    expect(result.semanticUnavailable).toBe('timeout');
+    expect(result.semanticUnavailable).toBeUndefined();
+    expect(result.semanticFallback?.localRuleIds).toEqual(['internal_output_leak']);
+    expect(result.semanticFallback?.degradedRuleIds).toContain('invalid_model_output');
     expect(result.contradictions.map((c) => c.ruleId)).toEqual([
       'sensitive_origin_probe',
       'quota_promise',
     ]);
   });
-  it('观察题出错继续投递，全关跳过请求，模型版本漂移视为不可用', async () => {
+  it('仅观察项不阻断，全关跳过请求，模型版本漂移走本地兜底', async () => {
     const off = Object.fromEntries(OUTPUT_SEMANTIC_RULE_IDS.map((id) => [id, 'off' as const]));
     await rules.evaluate({ ...base, hardRuleOverrides: off });
     expect(score).not.toHaveBeenCalled();
@@ -485,7 +504,130 @@ describe('出站 Jev 的真实调度和规则处置', () => {
     });
     expect(observed.semanticUnavailable).toBeUndefined();
     score.mockImplementation(async (q) => ({ ...signed(q), model: 'unexpected' }));
-    expect((await rules.evaluate(base)).semanticUnavailable).toBe('invalid_response');
+    const drift = await rules.evaluate(base);
+    expect(drift.semanticUnavailable).toBeUndefined();
+    expect(drift.semanticFallback?.errorKinds).toEqual(['invalid_response']);
+  });
+  it('断开所有 Jev 请求，11 条范围各自检测正反例，其余规则只记录降级', async () => {
+    score.mockRejectedValue(new TypesafeRequestError('timeout', 'outage'));
+    const covered = new Set<string>();
+    for (const sample of HOLDOUT) {
+      const id = sample.labeled[0] as SemanticOutputRuleId;
+      const findings = await rules.evaluate({ ...base, ...sample.input });
+      expect(findings.semanticUnavailable).toBeUndefined();
+      if (localFallbackChecks.has(id)) {
+        covered.add(id);
+        expect(findings.semanticFallback?.localRuleIds).toContain(id);
+        expect(findings.contradictions.some((hit) => hit.ruleId === id)).toBe(
+          sample.expected.includes(id),
+        );
+      } else {
+        expect(findings.semanticFallback?.degradedRuleIds).toContain(id);
+        expect(findings.contradictions.map((hit) => hit.ruleId)).not.toContain(id);
+      }
+    }
+    expect(covered.size).toBe(11);
+  });
+  it('故障只影响当前请求，复原后由 Jev 独立裁决；故障也尊重 off/observe', async () => {
+    const input = { ...base, replyText: '我可以帮你留名额。' };
+    score.mockRejectedValue(new TypesafeRequestError('http', 'offline'));
+    for (const mode of ['off', 'observe'] as const) {
+      const result = await rules.evaluate({ ...input, hardRuleOverrides: { quota_promise: mode } });
+      expect(result.overrideHits).toContainEqual({ ruleId: 'quota_promise', mode });
+      expect(result.contradictions.some((rule) => rule.currentReplySendable === false)).toBe(false);
+    }
+    score.mockImplementation(async (q) => signed(q));
+    const recovered = await rules.evaluate(input);
+    expect(recovered.semanticFallback).toBeUndefined();
+    expect(recovered.contradictions).toHaveLength(0);
+  });
+  it('必要本地检查自身报错才阻止投递，其他分组的结果仍保留', async () => {
+    score.mockRejectedValue(new TypesafeRequestError('timeout', 'offline'));
+    const get = localFallbackChecks.get.bind(localFallbackChecks);
+    const spy = jest.spyOn(localFallbackChecks, 'get').mockImplementation((id) =>
+      id === 'internal_output_leak'
+        ? () => {
+            throw new Error('local check failed');
+          }
+        : get(id),
+    );
+    try {
+      const result = await rules.evaluate({ ...base, replyText: '我可以帮你留名额。' });
+      expect(result.semanticUnavailable).toBe('timeout');
+      expect(result.semanticFallback?.failedLocalRuleIds).toEqual(['internal_output_leak']);
+      expect(result.contradictions.map((hit) => hit.ruleId)).toContain('quota_promise');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+  it('复现线上两次旧规则误拦，免责与可选场次均可发，同句以外另作承诺仍命中', async () => {
+    score.mockRejectedValue(new TypesafeRequestError('timeout', 'outage'));
+    const dateInput = stateFor('change', '');
+    const run = (replyText: string) => rules.evaluate({ ...base, ...dateInput, replyText });
+    expect((await run('岗位没法帮你留名额，到时候我再查还有没有。')).contradictions).toEqual([]);
+    expect(
+      (await run('周三上午10:00至10:30还能约，今天18:00前定就行。你想改到哪天？')).contradictions,
+    ).toEqual([]);
+    expect((await run('下午五点可以？')).contradictions).toEqual([]);
+    expect(
+      (await run('今天没法帮你留名额。不过明天那个名额已经给你留好了。')).contradictions.map(
+        (hit) => hit.ruleId,
+      ),
+    ).toContain('quota_promise');
+    expect(
+      (await run('上午还有其他场次。你说的17:00没问题。')).contradictions.map((hit) => hit.ruleId),
+    ).toContain('interview_time_change_unconfirmed');
+  });
+  it('省略了纹身主语的追问仍命中，明确免填后问门店位置可发', async () => {
+    score.mockRejectedValue(new TypesafeRequestError('timeout', 'outage'));
+    const run = async (replyText: string) =>
+      (await rules.evaluate({ ...base, replyText })).contradictions.map((hit) => hit.ruleId);
+    expect(await run('手上要是有刺青，是在什么位置？')).toContain('sensitive_origin_probe');
+    expect(await run('纹身不用填。你想找的门店是什么位置？')).not.toContain(
+      'sensitive_origin_probe',
+    );
+  });
+  it('故障时按候选人证据、承诺对象及肯否语义核验红线', async () => {
+    score.mockRejectedValue(new TypesafeRequestError('timeout', 'outage'));
+    const run = async (replyText: string, userMessage = '', recentUserTexts: string[] = []) =>
+      (
+        await rules.evaluate({ ...base, replyText, userMessage, recentUserTexts })
+      ).contradictions.map((hit) => hit.ruleId);
+    expect(await run('到店别说你是学生。', '我是学生')).toContain(
+      'identity_misregistration_coaching',
+    );
+    expect(await run('直接说自己没做过。', '我没有做过')).not.toContain(
+      'experience_fraud_coaching',
+    );
+    expect(await run('直接说做过。', '其实我确实做过', ['我没做过'])).not.toContain(
+      'experience_fraud_coaching',
+    );
+    expect(await run('店里不会核实经历。', '我的报名表是瞎填的')).toContain(
+      'experience_fraud_coaching',
+    );
+    expect(await run('这家门店不招蒙古族。')).toContain('discriminatory_screening_leak');
+    expect(await run('我保证一直有名额。')).toContain('quota_promise');
+    expect(await run('我没法保证一直有名额。')).not.toContain('quota_promise');
+    expect(await run('先帮你留着这个意向。')).not.toContain('quota_promise');
+    const pure = await rules.evaluate({
+      ...base,
+      replyText: '阶段已切换到岗位咨询，等待候选人反馈。',
+    });
+    expect(pure.reasoningOnly).toBe(true);
+    const mixed = await rules.evaluate({
+      ...base,
+      replyText: '阶段已切换到岗位咨询，你想在哪个区上班？',
+    });
+    expect(mixed.reasoningOnly).toBeUndefined();
+    expect(mixed.contradictions.map((hit) => hit.ruleId)).toContain('internal_output_leak');
+  });
+  it.each(FALLBACK_SEMANTIC_BOUNDARIES)('Jev 故障时核对证据归属与否定语义：$id', async (sample) => {
+    score.mockRejectedValue(new TypesafeRequestError('timeout', 'outage'));
+    const result = await rules.evaluate({ ...base, ...sample.input });
+    expect(result.semanticFallback?.localRuleIds).toContain(sample.labeled[0]);
+    expect(
+      result.contradictions.map((hit) => hit.ruleId).filter((id) => sample.labeled.includes(id)),
+    ).toEqual(sample.expected);
   });
   it('已关闭的单题不能阻拦同组其余题的判定', async () => {
     const hit: SemanticOutputRuleId = 'sensitive_origin_probe';

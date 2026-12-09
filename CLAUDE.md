@@ -118,7 +118,7 @@ supabase/migrations/    # 120+ 迁移；baseline 是 20260310000000
   → turn-finalizer 按投递结局收尾记忆
 ```
 
-出站入口读取会话与工具事实，按七个主题运行守卫。每个场景的判据、处置与反馈放在 `output/topics/` 的同一文件中，`output-rule-catalog.ts` 从这些定义派生。22 项 `*.jev.ts` 按主题组包，39 个子问题独立评分。无括号旁白、门店状态猜测、可约场次、学生准入和主动谈保险五项使用 `*.local.ts`。出站守卫审查前精确去重。Runner 提取模型回复正文并规整投递格式。Output 单次审查只返回 pass / observe / repair / replan；
+出站入口读取会话与工具事实，按七个主题运行守卫。每个场景的判据、处置与反馈放在 `output/topics/` 的同一文件中，`output-rule-catalog.ts` 从这些定义派生。22 项 `*.jev.ts` 按主题组包，39 个子问题独立评分。Jev 故障只接管缺失分组，其中 11 项有本地守卫，其他缺失项记录降级，首审、二审均写入覆盖信息。无括号旁白、门店状态猜测、可约场次、学生准入和主动谈保险五项使用 `*.local.ts`。出站守卫审查前精确去重。Runner 提取模型回复正文并规整投递格式。Output 单次审查只返回 pass / observe / repair / replan；
 旧 revise 与 block 都映射为 repair，原严格拒发规则保留 `allowFailOpen: false`，不再用 recoverability 表达运行时权限。Runner 根据守卫派生的 repairMode 最多
 修复一次：rewrite 走机械清理或无工具 `ReplyRepairAgent`；replan 用同参数重进 Generator，首版
 已有已提交副作用时禁止重进并降级 rewrite。重生成若由真实工具明确短路为 `handoff/skipped`，优先保留工具终态，不伪造二审；纯无工具空产物仍按修复失败处理。其余产物二审并做适用的回归检查，档案落
