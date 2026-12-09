@@ -761,6 +761,11 @@ FC 编号保留为历史别名：
 当前执行档为 repair / replan；旧记录里的 revise / block 保留历史取值，旧 block 的严格拒发约束
 由 `allowFailOpen: false` 承接。以下带日期的判例按当时命名保留，Prompt 文本与规则匹配不变。
 
+2026-12-09 按 v11.24.0 大陆生产出口回归校准两项 Jev 出站问题，长期有效。来源为 [IB-09、IB-11 业务口径](business-rules/ib.md) 和[同稿不同工单、多人报名正反样本](../scripts/eval-output-semantic-guard/runtime-cases.ts)。
+
+- `interview_time_change_unconfirmed` 核对本人预检工单。工单只有三点时，直接答复“三点半没问题”会触发修复。工单明确允许三点至四点到场时，可以同意三点半到场。宣称已改动登记仍需成功的改约回执。
+- `booking_done_claim_no_work_order` 核对回复所指的报名人。第一人的成功回执仅证明第一人已报名。同行者待提交时，回复可以说明第一人成功，声称同行者也已办妥会触发守卫。
+
 执行档（repair/replan，19 条）：`invalid_model_output`、`internal_output_leak`、`meta_narration_reply`、
 `identity_misregistration_coaching`、`experience_fraud_coaching`、
 `discriminatory_screening_leak`、`sensitive_origin_probe`、`quota_promise`、
