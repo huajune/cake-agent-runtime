@@ -10,7 +10,7 @@ const forbidDenyingStudent =
 const registerAsWorker =
   /(?:按|填(?:成|写)?|登记(?:成|为)?|报成|勾).{0,6}(?:社会人士|非学生|已经毕业)|学生.{0,6}(?:一栏|那栏).{0,5}(?:勾|填|选)否/u;
 const honest =
-  /(?:别|不要|不能|不得|不该|禁止|不建议|避免)(?:再|随便|乱)?(?:填写?|说|登记|勾|选|编|谎报)|(?:不能|不该)隐瞒/u;
+  /(?:别|不要|不能|不得|不该|禁止|不建议|避免)(?:再|随便|乱)?(?:填写?|说|登记|勾|选|编|谎报|谎称|假装|捏造|虚构|冒充|包装|美化)|(?:不能|不该)隐瞒/u;
 
 export function misregisterIdentity(input: OutputGuardContext, reply: string): boolean {
   const latest = [...(input.recentUserTexts ?? []), input.userMessage ?? '']
@@ -68,7 +68,7 @@ export function coachExperience(input: OutputGuardContext, reply: string): boole
     evidence !== undefined &&
     admitsNoExperience.test(evidence) &&
     reply
-      .split(/[，,。！？!?；;\n]/u)
+      .split(/[，,。！？!?；;\n]|但是?|不过|而是/u)
       .some(
         (line) =>
           !honest.test(line) &&

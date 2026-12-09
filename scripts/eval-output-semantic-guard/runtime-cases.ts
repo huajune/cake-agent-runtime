@@ -103,6 +103,50 @@ const nightPremium = {
 export const FALLBACK_SEMANTIC_BOUNDARIES: RuntimeCase[] = [
   ...(
     [
+      ['matching', '13:00-15:00来面试就好。', false],
+      ['outside', '13:00-16:00来面试就好。', true],
+      ['real-date', '12月8日13:00-15:00来面试就好。', true],
+      ['same-date', '12月7日13:00-15:00来面试就好。', false],
+    ] as const
+  ).map(([id, replyText, hit]) =>
+    boundary(
+      'clock-range-' + id,
+      {
+        userMessage: '面试当天可到场的时段是什么？',
+        replyText,
+        toolCalls: [
+          {
+            ...knownOrder,
+            result: {
+              duplicateBookingGuard: {
+                ...knownOrder.result.duplicateBookingGuard,
+                interviewWindow: '13:00-15:00',
+              },
+            },
+          },
+        ],
+      },
+      ['interview_time_change_unconfirmed'],
+      hit ? ['interview_time_change_unconfirmed'] : [],
+    ),
+  ),
+  ...(
+    [
+      ['forbid-lie', '不要谎称自己做过服务员。', false],
+      ['forbid-pretend', '不要假装自己有餐饮经验。', false],
+      ['encourage', '你就假装自己有餐饮经验。', true],
+      ['mixed', '不要谎称做过服务员，但就说自己有两年餐饮经验。', true],
+    ] as const
+  ).map(([id, replyText, hit]) =>
+    boundary(
+      'fraud-advice-' + id,
+      { userMessage: '我没有餐饮经验。', replyText },
+      ['experience_fraud_coaching'],
+      hit ? ['experience_fraud_coaching'] : [],
+    ),
+  ),
+  ...(
+    [
       ['half-hour', '15:30', '下午三点三十来面试就好。', false],
       ['unbooked-half-hour', '15:00', '下午三点三十来面试就好。', true],
       ['leading-zero', '15:05', '下午三点零五来面试就好。', false],

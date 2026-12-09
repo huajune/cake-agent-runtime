@@ -25,7 +25,12 @@ function clockReadings(text: string): number[][] {
 }
 
 function dayParts(text: string) {
-  const numeric = /(?:(\d{4})[-/年])?(\d{1,2})\s*[-/月]\s*(\d{1,2})(?:日|号)?/u.exec(text);
+  // 13:00-15:00 是时间范围；先移除完整钟点再读日期，避免把分钟和下一小时拼成月日。
+  const calendar = text.normalize('NFKC').replace(clocks, ' ');
+  const numeric =
+    /(?<![\d:])(?:(\d{4})[-/年])?(1[0-2]|0?[1-9])\s*[-/月]\s*(3[01]|[12]\d|0?[1-9])(?:日|号)?(?![\d:])/u.exec(
+      calendar,
+    );
   const weekday = /(?:周|星期|礼拜)([一二三四五六日天])/u.exec(text)?.[1]?.replace('天', '日');
   return { numeric, weekday };
 }
