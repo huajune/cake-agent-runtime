@@ -40,6 +40,7 @@
 - **Jev**　[入站与出站评测、原始数据和复验命令](architecture/semantic-decision-taxonomy.md#评测数据与复验)
 - **存储与恢复**　[迁移与回滚](db/database-schema.md#验收与回滚) · [隔离库复验](db/database-schema.md#隔离库验证) · [普通回复压测](architecture/message-service-architecture.md#普通回复峰值压测) · [动作验收样本](architecture/runtime-capabilities.md#历史验收样本) · [记忆存储快照](data/memory-storage-2026-10-23/README.md)
 - **版本**　[更新日志](../CHANGELOG.md) · [发版底账及模板](releases/README.md) · [按年份查记录](releases/2026/)
+- **阶段复盘**　[2026 年 5 至 11 月的招聘能力、设计返工与投入证据](product/half-year-work-retrospective-2026-11-16.md)
 
 ## 维护约定
 
