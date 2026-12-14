@@ -35,6 +35,7 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
+          fetch-depth: 2
 
       - name: Detect CI scope
         id: ci_scope
@@ -46,6 +47,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number || '' }}
           BASE_REF: ${{ github.event.pull_request.base.ref || '' }}
           HEAD_REF: ${{ github.head_ref || github.ref_name }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || '' }}
           REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
@@ -106,15 +108,29 @@ jobs:
             return 0
           }
 
+          # Only skip the build for these navigation documents on a PR merge commit.
+          # Unknown histories, deleted code (including renames) and rule/ledger edits take full CI.
+          navigation_only() {
+            git rev-parse --verify -q HEAD^2 >/dev/null &&
+              git diff --quiet --no-renames HEAD^1 HEAD -- . \
+                ':(top,exclude,literal)README.md' ':(top,exclude,literal)AGENTS.md' \
+                ':(top,exclude,literal)CLAUDE.md' ':(top,exclude,literal)docs/README.md' \
+                ':(top,exclude,glob)docs/guides/*.md'
+          }
+
           if [ "${EVENT_NAME}" = "pull_request" ]; then
-            if [ "${BASE_REF}" = "develop" ] && [[ "${HEAD_REF}" == chore/release-metadata/* ]]; then
+            if [ "${HEAD_REPO}" = "${GH_REPO}" ] && [ "${BASE_REF}" = "develop" ] && [[ "${HEAD_REF}" == chore/release-metadata/* ]]; then
               if validate_release_metadata_pr "${PR_NUMBER}"; then
                 FULL_CI=false
                 REASON="release metadata PR; only generated version metadata changed"
               fi
-            elif [ "${BASE_REF}" = "master" ] && [ "${HEAD_REF}" = "develop" ]; then
+            elif [ "${HEAD_REPO}" = "${GH_REPO}" ] && [ "${BASE_REF}" = "master" ] && [ "${HEAD_REF}" = "develop" ]; then
               FULL_CI=false
               REASON="develop -> master release PR; code was checked before entering develop"
+            elif navigation_only; then
+              git diff --check HEAD^1 HEAD --
+              FULL_CI=false
+              REASON="only project documentation changed; whitespace check passed"
             fi
           elif [ "${EVENT_NAME}" = "workflow_dispatch" ] && [[ "${REF_NAME}" == chore/release-metadata/* ]]; then
             PR_NUMBER="$(gh pr list --head "${REF_NAME}" --state open --json number --jq '.[0].number // ""')"
@@ -161,25 +177,13 @@ jobs:
         if: steps.ci_scope.outputs.full_ci == 'true'
         run: pnpm install --frozen-lockfile
 
-      - name: ESLint check
+      - name: Check code, tooling, types, vocabularies and ledgers
         if: steps.ci_scope.outputs.full_ci == 'true'
-        run: pnpm run lint:check
-
-      - name: Prettier check
-        if: steps.ci_scope.outputs.full_ci == 'true'
-        run: pnpm run format:check
-
-      - name: TypeScript type check
-        if: steps.ci_scope.outputs.full_ci == 'true'
-        run: pnpm run typecheck
+        run: pnpm run ci:static
 
       - name: Duplication baseline check
         if: steps.ci_scope.outputs.full_ci == 'true'
         run: pnpm run duplication:check
-
-      - name: Validate business rule links and manual assets
-        if: steps.ci_scope.outputs.full_ci == 'true'
-        run: pnpm run business-rules:validate
 
       - name: Build
         if: steps.ci_scope.outputs.full_ci == 'true'

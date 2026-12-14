@@ -6,7 +6,7 @@
 
 ## 主聊收发时序
 
-以下时序描述开启聚合的主聊执行回合。普通回复按段续发需要回合恢复和分段领取两个数据库函数。本批和消息排障一起发布时，五份迁移交错执行，随后部署配套应用。[联合发布顺序](../technical/runtime-storage-batch.md#发布顺序)
+以下时序描述开启聚合的主聊执行回合。普通回复按段续发依赖回合恢复和分段领取函数。[消息存储迁移顺序](../db/database-schema.md#消息存储迁移顺序)
 
 ### 两条提问合成一轮回复
 
@@ -61,7 +61,7 @@ sequenceDiagram
 
 排障数据随回复分两次落地。保存审核后的回复时，主流水、回合快照和逐次模型 HTTP 原文一起提交。企微分段结算时，数据库同步更新该流水的处理结果和实际受理段数。恢复任务沿用原来的处理 ID。[回合存储](../../src/biz/reply-execution/README.md) · [写入与结算](../../supabase/migrations/20261125100000_ordinary_reply_segment_io.sql)
 
-自动续发从保存最终分段开始。若服务在模型生成期间中断，或旧回合没有保存分段，恢复任务只能根据已有业务记录收尾。业务结果无法确认时转人工核实。群任务与复聊按各自的任务流程恢复。[群任务与复聊恢复](../technical/runtime-scheduled-actions.md)
+自动续发从保存最终分段开始。若服务在模型生成期间中断，或旧回合没有保存分段，恢复任务只能根据已有业务记录收尾。业务结果无法确认时转人工核实。群任务与复聊按各自的任务流程恢复。[群任务与复聊恢复](runtime-capabilities.md#群任务与复聊)
 
 **候选人下一轮能接着聊什么，也取决于分段回执。** 假设两段分别介绍东门店和西站店。只有东门店那段获企微受理时，岗位记忆只登记东门店。重启后西站店那段也获受理，下一轮就能读到两家门店，这次推荐仍只算一轮。如果恢复的是首次私聊开场白，整条回复受理后，系统补记开场事件，按原回合输入时间排一次「开场后未回复」跟进。任何一步暂时写不进去，回合留待重试，完成后才确认原输入。[岗位记忆](../../src/memory/short-term/workbench.service.ts) · [开场与跟进收尾](../../src/channels/gateway/ingress/reply-workflow.service.ts)
 
@@ -121,6 +121,26 @@ sequenceDiagram
 
 后台和 `GET /message/worker-status` 分别显示已保存目标 `concurrency`、本实例已注册槽数 `registeredConcurrency` 和正在处理的任务数 `activeJobs`。排空或准备连接时，已注册槽数为 0，处理中可以大于 0。消费者取得 Redis 对阻塞连接的登记回执后才上报新槽数。上例完成时前两个数都为 50。Upstash 每个槽用独立阻塞连接领取任务，另共享普通命令和订阅两条连接，50 槽共用 52 条消费者连接。普通 Redis 用一个 Bull 消费者注册目标并发。[消费者连接](../../src/channels/gateway/runtime/message-worker-consumer.ts) · [后台面板](../../web/src/view/config/list/components/WorkerPanel/index.tsx)
 
+### 普通回复峰值压测
+
+2026 年 11 月 26 日，隔离环境按真实回合开始时点放大 200 倍。50 个处理槽下，入队到首段获模拟企微受理的 P95 是 **37.1 秒**，其中 worker 接手到受理的 P95 是 **535 毫秒**。这组实验预先生成回复，只测排队和投递。评估用户实际等待时间还要计入模型、工具和真实渠道耗时。
+
+[原始结果及环境](https://github.com/huajune/cake-agent-runtime/blob/v11.24.0/docs/technical/ordinary-reply-peak-load-results.json)的顶层是 20 槽基线，`release50` 是 50 槽复测。每轮使用不同聊天。50 槽版本还在首段前保存 24 KiB 模拟模型请求和 2 KiB 响应，两次实验的差异不能全部归因于槽位数。
+
+| 一分钟输入 | 槽位 | 入队到首段 P50 / P95 | 接手到首段 P95 | 排队峰值 / 60 秒时仍排队 | 峰后排空 |
+| --- | ---: | --- | ---: | ---: | ---: |
+| 实际开始节奏，3,600 轮、7,600 段 | 50 | 18.0 / 37.1 秒 | 535 毫秒 | 1,950 / 1,500 轮 | 37.7 秒 |
+| 同上 | 20 | 65.6 / 129.6 秒 | 457 毫秒 | 2,379 / 2,359 轮 | 138.8 秒 |
+| 按结算节奏构造，4,200 轮、9,600 段 | 50 | 36.4 / 54.5 秒 | 464 毫秒 | 2,500 / 1,749 轮 | 40.3 秒 |
+| 同上 | 20 | 108.4 / 187.5 秒 | 445 毫秒 | 3,547 / 3,240 轮 | 179.8 秒 |
+
+- **到达节奏**　观测窗口为北京时间 11 月 19 日至 26 日。第一组按 11 月 23 日 13:15:17 起一分钟内的 [18 轮、38 段](../../tests/biz/reply-execution/load/peak-turn-starts.json)复制。第二组按 11 月 25 日 15:44:35 起一分钟的[分段登记、受理与回合结算](../../tests/biz/reply-execution/load/peak-minute.json)构造。回合开始时间取自 `agent_reply_turns.created_at`，企微回调可能更早。
+- **计入模型与工具占用**　按 [1,089 轮历史耗时](../../tests/biz/reply-execution/load/service-time.json)对第二组做 [100 次排队模拟](../../tests/biz/reply-execution/load/queue_estimate.py)。首段等待 P95 的中位数在 50 槽为 1.32 小时，20 槽为 3.32 小时。这是假设服务时长分布不变的估算。线上配置另见[生产并发核对](../workflows/deploy-guide.md#主聊并发首档)。
+- **数据库单独回放**　以 2 vCPU、2 GiB 和 24 个 PostgREST 连接，连续回放三个峰值分钟。两版均完成 70,200 次请求，无错误或死锁。50 槽版本的 RPC P95 / P99 为 104.6 / 432.5 毫秒，旧版为 34.4 / 245.1 毫秒。数据库实验与排队实验各自运行。[数据库回放](../../tests/biz/reply-execution/load/database.cjs) · [逐段回执核对](../../tests/biz/reply-execution/load/verify-receipts.sql)
+
+在已安装项目依赖且具备 Docker、Node.js 和 Python 3 的环境中，先执行 `pnpm run build`，再运行 `CAKE_BENCH_SLOTS=50 bash tests/biz/reply-execution/load/run.sh`。省略槽位参数时默认 20 槽。[脚本](../../tests/biz/reply-execution/load/run.sh)在隔离容器内完成迁移和[队列回放](../../tests/biz/reply-execution/load/queue.cjs)，结束时清理容器并打印结果目录。复现旧版时需匹配原结果记录的提交和脚本摘要。
+
+要验证并发切换，将 `ISOLATED_MESSAGE_WORKER_REDIS_PORT` 设为本机一次性 Redis 的端口，再执行 `pnpm exec jest --runInBand --watchman=false tests/channels/wecom/message/runtime/message-worker-concurrency.redis.spec.ts`。分别核对普通连接和 Upstash 逐槽连接在扩容、缩容和重启时的任务数与已注册槽数。[实队列回归](../../tests/channels/wecom/message/runtime/message-worker-concurrency.redis.spec.ts)
 
 ## 5. Agent、Outcome 与 replay
 

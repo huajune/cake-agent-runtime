@@ -6,7 +6,7 @@
 
 ## 1. 一张图看全局
 
-图表中的 Redis 键省略环境和业务组织前缀。收资表和主、活动候选人指针均从托管号所属组织的 `tenant:{tenantId}:` 空间读取。
+图表中的记忆和收资表键省略环境前缀与[组织前缀](../db/redis-schema.md#租户业务键)。[tenantMemoryKey](../../src/infra/supabase/business-tenant.ts) 区分平台操作和未能确定组织的业务事件，后者不能直接读取无租户前缀的记忆。
 
 ```text
 候选人 × bot 聊天关系（sessionId = chatId）
@@ -20,7 +20,7 @@
 │   ├─ Redis factsv2:{corpId}:{userId}:{sessionId}    7d + 12h
 │   │    ├─ facts（含 facts.brand）
 │   │    └─ workbench（岗位池、展示、焦点、查询签名）
-│   └─ Redis stage:{corpId}:{userId}:{sessionId}      7d
+│   └─ Redis stage:{corpId}:{userId}:{sessionId}      7d + 12h
 │        └─ 当前阶段指针
 │
 ├─ 当前轮进程内状态
@@ -37,9 +37,9 @@
 │        ├─ episodic_session_summaries（裸数组，最多 20 段）
 │        └─ consolidation_watermarks（bySession 独立工作水位）
 │
-├─ 候选人级预约业务指针（不属于三维长期记忆）
+├─ 组织内的候选人预约指针
 │   └─ Supabase agent_long_term_memories.active_booking
-│        └─ (corpId, userId)，跨托管账号共享
+│        └─ (tenantId, corpId, userId)，同组织内跨托管账号共享
 │
 └─ Tools 业务单据（不属于 memory）
     ├─ collection-form:{corpId}:{userId}:{botUserId}:{candidateRef}:{jobId}
@@ -56,7 +56,7 @@
 | `corpId`       | 渠道企业标识                                  | 组织下候选人状态的渠道维度                      |
 | `userId`       | 候选人身份                                    | short-term、long-term、工具单据                 |
 | `sessionId`    | 当前 `chatId`，代表候选人 × bot 聊天关系      | 消息窗口、`factsv2:`、`stage:`、水位 bySession  |
-| `botUserId`    | 托管账号稳定 `wecomUserId`                    | long-term 三维关系、collection form 显式 bot 维 |
+| `botUserId`    | 托管账号稳定 `wecomUserId`                    | 长期关系档与收资表单的托管账号维度 |
 | `imBotId`      | 可能轮换的渠道账号标识                        | 渠道调用和血缘排障，不作长期主键                |
 | `candidateRef` | 收资表单办理人引用，可能由 session 升为手机号 | collection form 实体 key                        |
 | `jobId`        | 岗位标识                                      | 收资表单与岗位工具                              |
@@ -95,11 +95,11 @@ current 指针允许追加候选人临时成为同轮 booking 的活动表单，
 | 表 / 列                                               | 主维度                            | 作用                           | 读取方式                                                            |
 | ----------------------------------------------------- | --------------------------------- | ------------------------------ | ------------------------------------------------------------------- |
 | `chat_messages`                                       | `chatId` + message                | 原始聊天事实源                 | short-term 每轮取最近 N 条再套滚动 7 天窗；consolidation 按水位扫描 |
-| `agent_long_term_memories.semantic_profile`           | `(corp_id, user_id, bot_user_id)` | 9 字段候选人身份档案           | 每轮默认召回                                                        |
+| `agent_long_term_memories.semantic_profile`           | `(tenant_id, corp_id, user_id, bot_user_id)` | 9 字段候选人身份档案           | 每轮默认召回                                                        |
 | `agent_long_term_memories.semantic_job_intent`        | 同上                              | 最新求职意向快照               | 每轮默认召回                                                        |
 | `agent_long_term_memories.episodic_session_summaries` | 同上                              | 求职咨询摘要裸数组，最多 20 段 | 由 `recall_history` 按需读取                                        |
 | `agent_long_term_memories.consolidation_watermarks`   | 同上，内部再按 `sessionId`        | 已处理消息边界                 | 只供 consolidation 幂等控制                                         |
-| `agent_long_term_memories.active_booking`             | `(corp_id, user_id)`              | 候选人级当前工单索引           | preparation 结合业务系统实时状态生成预约上下文                      |
+| `agent_long_term_memories.active_booking`             | `(tenant_id, corp_id, user_id)`              | 候选人级当前工单索引           | preparation 结合业务系统实时状态生成预约上下文                      |
 | `message_processing_records.post_processing_status`   | message / processing record       | 回合末各写入步骤状态           | 排障与告警                                                          |
 
 `consolidation_watermarks` 与咨询摘要是独立列：摘要因 20 段上限淘汰旧条目时，工作水位仍保留，
@@ -116,9 +116,7 @@ current 指针允许追加候选人临时成为同轮 booking 的活动表单，
 水位或预约办结等实际业务写入才创建或更新状态。摘要首行 scope 为非求职时不追加
 episodic 条目，但可写有据事实并推进水位；无实质内容段直接推进水位返回，不提拔本次事实。scope 缺失时按求职段处理。
 
-`active_booking` 是按 `(corpId, userId)` 管理、跨托管账号共享的候选人级业务索引，不进入
-`MemoryRecallContext` 的 semantic 契约，也不属于三维长期关系档；preparation 单独读取它并
-结合工单系统实时状态生成 Prompt 上下文。收资表单仍由 tools 独立持有。
+`active_booking` 在同一组织、企微企业与候选人范围内跨托管账号共享。它独立于按 Bot 隔离的语义档案。生成准备阶段单独读取该索引，再结合工单系统实时状态生成 Prompt 上下文。收资表单仍由 tools 独立持有。
 
 ## 5. 进程内回合状态
 
@@ -160,7 +158,7 @@ episodic 条目，但可写有据事实并推进水位；无实质内容段直�
 | 候选人事实或岗位状态丢失  | `factsv2:` 对应 hash 字段                   | `post_processing_status` 的具体步骤与 TTL                    |
 | 当前阶段不对              | 独立 `stage:` key                           | `advance_stage` ledger、阶段过期后的老用户兜底               |
 | 品牌反复或串值            | `facts.brand`                               | `apply_brand_state` trace、三条品牌解析输入                  |
-| 档案存在但当前账号读不到  | 三维 long-term cache key                    | Supabase `bot_user_id`、调用方是否误传 `imBotId`             |
+| 档案存在但当前账号读不到 | [组织缓存前缀](../db/redis-schema.md#租户业务键)与长期档案键 | 对照 `tenant_id`、`bot_user_id`，检查是否误用了 `imBotId` |
 | profile 旧值不被覆盖      | 字段 confidence                             | medium 不覆盖 high 的 SQL rank 守卫                          |
 | 意向清除失败              | 本段快照是否生成显式空值                    | consolidation 字段时间合并与显式墓碑                                 |
 | 摘要未生成或重复          | delayed job、DB 最新消息时间                | `consolidation_watermarks.bySession`、Bull 重试与失败事件    |
@@ -175,7 +173,7 @@ episodic 条目，但可写有据事实并推进水位；无实质内容段直�
 - episodic summaries 是最多 20 段的单层数组，新增后不再由 LLM 改写；非求职段只推进水位。
 - consolidation 水位单独存放，只控制处理边界。
 - long-term 读边界只接受 canonical 数组、水位与六种 producer，不执行读时迁移。
-- 回合读取不创建空壳长期关系行；候选人级 `active_booking` 不属于三维关系档。
+- 回合读取不创建空壳长期关系行。候选人级 `active_booking` 独立于托管账号关系档。
 - collection form 属于 tools，具有显式 bot 维、7 天 TTL、primary/current 双指针与事故恢复责任。
 
 ## 相关文档

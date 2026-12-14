@@ -33,7 +33,7 @@ Redis 在入口按消息 ID 去重，把等候处理的消息放在队列里，�
 
 若托管已关闭或路由暂时不可用，`inspect` 只核对已有动作。已经受理的段仍计入整轮，结果未知的段继续等回执。创建回合、保存原文、权限查询、输入确认和故障重试另计。[分段数据库函数](../../../supabase/migrations/20261125100000_ordinary_reply_segment_io.sql) · [两段回复的请求计数测试](../../../tests/channels/wecom/message/delivery/reply-chain.integration.spec.ts)
 
-在 200 倍峰值的隔离回放中，50 个处理槽同时工作，95% 的回合从入队到首段获模拟企微受理不超过 37.1 秒。回复原文已预先生成，计时包含排队和投递。数据库耗时、队列积压和此前 20 槽的结果见[峰值压测报告](../../../docs/technical/ordinary-reply-peak-load.md)。
+在 200 倍峰值的隔离回放中，50 个处理槽同时工作，95% 的回合从入队到首段获模拟企微受理不超过 37.1 秒。回复原文已预先生成，计时包含排队和投递。数据库耗时、队列积压和此前 20 槽的结果见[峰值压测报告](../../../docs/architecture/message-service-architecture.md#普通回复峰值压测)。
 
 ## 服务重启后怎样接着发
 
@@ -73,6 +73,6 @@ Redis 在入口按消息 ID 去重，把等候处理的消息放在队列里，�
 
 ## 旧记录、切换与回滚
 
-新建持久回合需要开启 `ACTION_EXECUTION_MODE=execute`，消息时间须达到配置的切换时刻 `ACTION_EXECUTION_CUTOVER_AT`。与消息排障一起发布时，按联合手册的顺序应用五份迁移，再部署应用。新版切回 `observe` 或 `off` 后，恢复任务仍处理已登记的 `execute` 回合。旧回合有分段却缺少可信截止时间时只核对已受理的部分。没有分段原文时按已有业务结果收尾或转人工。
+新建持久回合需要开启 `ACTION_EXECUTION_MODE=execute`，消息时间须达到配置的切换时刻 `ACTION_EXECUTION_CUTOVER_AT`。从旧版本升级时，先按[迁移顺序](../../../docs/db/database-schema.md#消息存储迁移顺序)应用五份迁移，再部署应用。新版切回 `observe` 或 `off` 后，恢复任务仍处理已登记的 `execute` 回合。旧回合有分段却缺少可信截止时间时只核对已受理的部分。没有分段原文时按已有业务结果收尾或转人工。
 
-这批迁移会删除旧应用使用的存储字段。回滚先停止派发，使用匹配的备份与应用，核对备份之后企微实际受理过的请求，再恢复流量。[切换与回滚](../../../docs/technical/runtime-storage-batch.md#验收与回滚) · [旧回合回归](../../../tests/biz/reply-execution/ordinary-reply.integration.sql)
+这批迁移会删除旧应用使用的存储字段。回滚先停止派发，使用匹配的备份与应用，核对备份之后企微实际受理过的请求，再恢复流量。[切换与回滚](../../../docs/db/database-schema.md#验收与回滚) · [旧回合回归](../../../tests/biz/reply-execution/ordinary-reply.integration.sql)

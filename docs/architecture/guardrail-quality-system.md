@@ -29,7 +29,7 @@ Prompt 生成首版
   → TurnFinalizer 按投递结局收尾记忆
 ```
 
-主 Agent 生成回复。Output 对 22 项采用 Jev 评分。涉及岗位、预约和薪资时按规则提供结构化证据。另有 5 项由本地规则判定。Jev 在首审或复审不可用且有强制判定项时，Runner 以 `output_semantic_unavailable` 转人工。
+出站检查按主题组合 Jev 判定和本地核验。岗位、预约和薪资判断按场景提供结构化证据。有效评分、缺失结果与故障处置见[语义判定与 Jev](semantic-decision-taxonomy.md#出站守卫逐场景替换结论)及[判定服务](../../src/agent/guardrail/output/jev/evaluator.service.ts)。
 重生成若由真实工具明确短路为 `handoff/skipped`，优先保留工具终态，不伪造二审；纯无工具空产物仍按修复失败处理。
 空文本、悬空承接句或特定违规可以提前收敛；图中二审与回归检查表示常规有效修复产物的处理链。
 审查结果只描述实际审过的草稿；Runner 另用 `resolution: { outcome: reply | handoff | skipped, reasonCode? }`
@@ -147,7 +147,7 @@ agent/runner/
 Catalog 仅管理可独立识别与治理的规则。保留 Input、Tool、Output 三份子目录，
 `guardrail/catalog.ts` 按这三个执行层聚合审计，不再手写 Output 源码映射或 Input 服务级占位项。
 
-- Input：20 个注入模式与 5 类风险直接由执行器消费目录定义，保留原匹配顺序。
+- Input 由 Jev 评估转人工风险。注入观测题与准备阶段的本地防护分开处理，见[入站判定](semantic-decision-taxonomy.md#入站风险如何判定)。
 - Output：27 项守卫在各自场景文件中定义适用条件、判据与默认动作，审计目录从运行时主题生成。
   改约/预约的场景化反馈可引用本轮真实时间，但必须显式声明 `feedbackSource: 'per_hit'`。
 - Tool：从现有工具门禁清单聚合，执行仍在 tools / resolution；目录不声称枚举了工具内全部参数校验。

@@ -23,7 +23,7 @@ episode 是连续咨询段的计算边界，二者都不是额外记忆层。
 相邻消息间隔满 7 天时，新消息开启下一段咨询。主动复聊尚未收到新消息时，窗口仍以末次消息为锚。
 
 代码里的 `sessionId` 是 `chatId`，代表候选人和 bot 的聊天关系；一条聊天关系可以包含多段咨询。
-长期关系档则显式使用 `(corpId, userId, botUserId)`：`botUserId` 是托管账号稳定的
+长期关系档按组织隔离。每个组织内用 `(corpId, userId, botUserId)` 定位。`botUserId` 是托管账号稳定的
 `wecomUserId`，轮换的 `imBotId` 只用于渠道调用与血缘排障，不能进入长期主键。
 
 ```text
@@ -85,9 +85,9 @@ LLM 轨的品牌解析会在这里汇总。
 
 ### 2.2 Long-term：候选人 × bot 关系档
 
-长期关系档的 Supabase 表为 `agent_long_term_memories`，唯一关系维包含
-`(corp_id, user_id, bot_user_id)`；Redis 缓存为
-`long-term:{corpId}:{userId}:{botUserId}`，默认 2 小时。
+长期关系档保存到 `agent_long_term_memories`，唯一键为 `(tenant_id, corp_id, user_id, bot_user_id)`。同一组织、企业和候选人的预约指针放在 `bot_user_id IS NULL` 的共享行。[关系键约束](../db/database-schema.md#5-agent_long_term_memories---用户长期记忆)
+
+组织内 Redis 缓存使用[租户前缀](../db/redis-schema.md#租户业务键)，后缀为 `long-term:{corpId}:{userId}:{botUserId}`，默认 2 小时。
 
 回合开始与消息元数据读取不会创建关系行。只有非空 profile/job intent、求职摘要、
 consolidation 水位或预约办结等有实际业务内容的写路径才创建或更新数据，避免把仅发生过
@@ -217,9 +217,7 @@ Memory 只负责召回；模型可见呈现与工具投影在 generator preparat
 | `recall_history` 工具结果  | 不使用                        | episodic 摘要                        | 显式工具调用           | 摘要不在每轮默认 system 中出现         |
 
 `memory` section 可以展示 medium 的历史档案供模型追问，但不能因此让工具绕过 high 门槛。
-当前预约信息由候选人级 `active_booking` 索引结合业务系统实时状态备料；它按
-`(corpId, userId)` 跨托管账号共享，是工单索引与 Prompt 上下文，不属于三维长期关系档，
-也不是新增记忆层。
+预约指针 `active_booking` 在同一组织、企业和候选人范围内跨托管账号共享。生成准备阶段将它与工单实时状态结合，形成预约上下文。
 
 ### 5.2 工具消费
 
@@ -336,7 +334,7 @@ profile 与 job intent 在同一 RPC / 行锁内先写。求职段的新增摘�
 
 ### 8.4 长期档案或意向不正确
 
-1. 查 `long-term:{corpId}:{userId}:{botUserId}`，再查 Supabase 同三维关系行，排除缓存旧值。
+1. 先核对业务组织，再比较租户前缀下的 `long-term:{corpId}:{userId}:{botUserId}` 与 Supabase 对应关系行，排除缓存旧值。
 2. profile 未更新时比较字段 confidence rank；medium 不能覆盖报名写入的 high 是预期行为。
 3. job intent 残留时区分“本段未提”与“明确清除”：前者保持旧值，后者应生成信封内空值。
 4. 检查事实 source 是否属于六种规范 producer；不规范信封不会通过当前读边界。

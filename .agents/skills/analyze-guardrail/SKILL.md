@@ -1,11 +1,11 @@
 ---
 name: analyze-guardrail
-description: 分析出站守卫（output guardrail）的生产效果，产出一份口径正确、可执行的优化清单——哪些规则该收窄/下线/升档、repair 链路哪里在漏。用户说"分析守卫""guardrail 效果怎么样""守卫还有哪些要优化""守卫假阳""规则精度""看守卫数据"时使用。只要目标是评估或改进 guardrail 本身（而非单条对话排障），都应触发本 skill。
+description: 评估 Cake 出站守卫的命中率、误判、修复效果与趋势，给出按证据排序的规则调整建议。单条对话根因定位用 analyze-chat-badcases。
 ---
 
 # 守卫效果分析
 
-产出物是**优化清单**，不是数字堆砌。每个结论必须落到"哪条规则、什么证据、建议什么动作"。
+列明规则、证据和建议。默认只读。修改规则前按 [业务规则维护](../maintain-business-rules/SKILL.md) 核对业务口径，单条回合需要时查[观测关联键](../analyze-chat-badcases/references/observability-troubleshooting.md)。
 
 ## 为什么必须用本 skill 的口径
 

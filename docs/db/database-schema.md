@@ -2,7 +2,7 @@
 
 > Cake Agent Runtime - Supabase (PostgreSQL) 数据库设计文档
 
-**最后更新**：2026-11-26（新加坡生产库 v11.22.1 迁移验收）
+**最后更新** 2026-12-14，核对组织归属、长期记忆与测试评审字段。
 
 **数据库**：Supabase PostgreSQL | **基线迁移**：[supabase/migrations/20260310000000_baseline.sql](../../supabase/migrations/20260310000000_baseline.sql)
 
@@ -10,17 +10,17 @@
 
 ---
 
-### 组织归属（测试库已验收，正式发布待执行）
+### 组织归属与历史回填
 
-11 月 26 日核对测试库 `public` 的 34 张实体表，其中 15 张有 `tenant_id`。相对 v11.22.1，本期净增 7 张。新增表的字段类型、默认值、主键及其余 27 张表的完整字段和归属见[租户数据表与字段](tenant-schema.md)。
+组织归属迁移已随 v11.23.0 发布。历史行归属与新消息可见范围分别验收，进度见[组织权限与回填](../todo/README.md#组织与回填)。[租户数据表与字段](tenant-schema.md)记录 2026-11-26 测试库的字段快照，表数不代表生产历史数据已全部归属。
 
 组织登记在 `tenants`，成员的 `tenant_members.organization` 通过外键引用组织。小组与组织、Bot 与小组分别在 `hosting_group_ownership`、`hosting_bot_memberships` 记录生效时间。聊天、流水、调用明细、执行和审查记录、复聊、人工介入、运营事件、日报、用户活动及长期记忆使用同一组织主键。历史记录缺少时间或渠道证据时保留空归属。权限、登记操作与回填条件见[租户、成员和业务账号](../product/organization-members-and-business-accounts.md)。
 
 中心员工的服务端查询以当前成员档案确定组织。消息处理的 `source_occurred_at` 与处理接收时间分别保存。幂等活动事件写入 `user_activity_events`，业务报表按 Bot 所属组织汇总，同一活动重放只计一次。[可回滚的测试库验收](../../tests/supabase/business-tenant-ownership.sql)
 
-## 这次生产切换改了什么
+## 消息存储切换记录
 
-2026 年 11 月 26 日 16:16（北京时间），新加坡生产库完成本批五份迁移，最新版本号为 `20261125100000`。读消息处理详情时，先用主流水定位处理尝试，再按问题读取对应的回合快照或模型 HTTP 请求。[联合迁移与生产验收](../technical/runtime-storage-batch.md) · [v11.22.1 发布记录](https://github.com/huajune/cake-agent-runtime/releases/tag/v11.22.1)
+2026 年 11 月 26 日 16:16（北京时间），新加坡生产库完成五份迁移，本批末版为 `20261125100000`。处理详情先用主流水定位处理尝试，再按需读取回合快照和模型 HTTP 原文。[迁移顺序](#消息存储迁移顺序) · [验收与回滚](#验收与回滚) · [v11.22.1 发布记录](https://github.com/huajune/cake-agent-runtime/releases/tag/v11.22.1)
 
 | 生产对象 | 切换后的用途 | 停写时点与迁移结果 |
 | --- | --- | --- |
@@ -30,7 +30,7 @@
 | `chat_messages`、`test_executions` | 直接从本表读渠道载荷和测试响应 | 核对还原的 585,055 条渠道载荷，差异为 0。生产当时有 0 条测试响应需要还原。 |
 | `agent_action_records` | 本表保存当前采信的结果，`agent_action_evidence` 留存各次回执 | 核对 6,423 条受保护动作，其中 6,410 条从对应回执还原，结果和依据差异为 0。 |
 
-本批已删除 10 个兼容字段，旧写入开关也已退役。更早的 v11.20.0 已删除主流水旧列 `agent_invocation` 和公开表 `strategy_config_changelog`，124 条策略历史留存在私有归档。v11.18.0 至 v11.21.1 的旧字段、开关、还原脚本和当时的抽核结果可查对应版本。[十个字段与迁移顺序](../technical/runtime-storage-batch.md#发布顺序) · [11 月 25 日的表结构](https://github.com/huajune/cake-agent-runtime/blob/390af8d4cabdac536c05c534cb5415ce045728ff/docs/db/database-schema.md)
+本批已删除 10 个兼容字段，旧写入开关也已退役。更早的 v11.20.0 已删除主流水旧列 `agent_invocation` 和公开表 `strategy_config_changelog`，124 条策略历史留存在私有归档。v11.18.0 至 v11.21.1 的旧字段、开关、还原脚本和当时的抽核结果可查对应版本。[十个字段与迁移顺序](#消息存储迁移顺序) · [11 月 25 日的表结构](https://github.com/huajune/cake-agent-runtime/blob/390af8d4cabdac536c05c534cb5415ce045728ff/docs/db/database-schema.md)
 
 ## 目录
 
@@ -63,6 +63,7 @@
   - [test_conversation_snapshots](#16-test_conversation_snapshots---对话测试数据源)
 - [RPC 函数](#rpc-函数)
 - [数据生命周期](#数据生命周期)
+- [消息存储迁移顺序](#消息存储迁移顺序) · [验收与回滚](#验收与回滚) · [隔离库验证](#隔离库验证) · [查询计划对照](#查询计划对照)
 
 ---
 
@@ -107,7 +108,7 @@
 ├─────────────────────────────────────────────────────────────────┤
 │                        记忆/画像                                 │
 │                                                                 │
-│  agent_long_term_memories  (corp_id + user_id + bot_user_id 关系档) │
+│  agent_long_term_memories  (组织 × 企业 × 候选人 × 托管账号) │
 ├─────────────────────────────────────────────────────────────────┤
 │                        用户管理表                                │
 │                                                                 │
@@ -278,7 +279,7 @@ Redis 保存待处理输入、Bull 任务和会话锁。下列关系表记录了
 | `agent_reply_turns`（22 列） | 一轮普通回复的输入、已审核分段、执行进度和已受理的结果。 | 渠道保存进度。恢复服务按 `next_check_at` 查到期回合，核对原分段回执后决定续发或收尾。普通回复的续发窗口为 5 分钟。[回合仓储](../../src/biz/reply-execution/reply-turns.repository.ts) · [恢复服务](../../src/channels/gateway/delivery/reply-recovery.service.ts) |
 | `agent_action_records`（28 列） | 企业内一个外部动作的当前状态。`status`、`result`、`evidence` 保存当前采信的结论。 | 执行器登记、领取派发权，受理或失败后更新结果。恢复和预约读取采信结果及已有工单号。[动作仓储](../../src/biz/action-execution/action-records.repository.ts) |
 | `agent_action_evidence`（6 列） | 某一派发尝试的一份回执，`completion` 保存凭证内容。 | 收到回执时按企业、动作、尝试和摘要去重。核实时可查同一尝试收到的多份不同回执。[回执写入](../../supabase/migrations/20261125081000_retire_body_storage_markers.sql) |
-| `agent_action_reviews`（8 列） | 一次人工裁定的操作者、依据、结论和时间。 | 受控 `review_agent_action` 函数写入，核查动作时读取历史裁定。[人工核实](../technical/runtime-action-records.md#人工核实) |
+| `agent_action_reviews`（8 列） | 一次人工裁定的操作者、依据、结论和时间。 | 受控 `review_agent_action` 函数写入，核查动作时读取历史裁定。[人工核实](../architecture/runtime-capabilities.md#人工核实) |
 | `agent_execution_events`（10 列） | 一次执行中值得排查的事件，用 `trace_id` 回看时间线。 | 应用按事件类型写入。`tool_call` 对有副作用、报错、空结果、窄结果或耗时至少 3 秒的调用留档。工具总数取主流水。[记录条件](../../src/observability/execution-event-policy.ts) · [事件仓储](../../src/biz/monitoring/repositories/agent-execution-event.repository.ts) |
 
 <details>
@@ -377,7 +378,7 @@ Redis 保存待处理输入、Bull 任务和会话锁。下列关系表记录了
 
 ### 5. agent_long_term_memories - 用户长期记忆
 
-按组织、企微企业、候选人与托管账号存储长期关系档。组织隔离版的唯一键为 `(tenant_id, corp_id, user_id, bot_user_id)`。
+按组织、企微企业、候选人与托管账号存储长期关系档。[组织记忆迁移](../../supabase/migrations/20261123123000_tenant_memories.sql)定义唯一键 `(tenant_id, corp_id, user_id, bot_user_id)`。
 `bot_user_id` 必须使用稳定的企微 `wecomUserId`，不可使用会轮换的 `imBotId`。
 
 **代码位置**：
@@ -389,7 +390,8 @@ Redis 保存待处理输入、Bull 任务和会话锁。下列关系表记录了
 | 字段                         | 类型        | 默认值                               | 说明                                                          |
 | ---------------------------- | ----------- | ------------------------------------ | ------------------------------------------------------------- |
 | `id`                         | uuid        | gen_random_uuid()                    | 主键                                                          |
-| `corp_id`                    | text        | NOT NULL                             | 企业ID                                                        |
+| `tenant_id` | text | — | 所属组织，历史证据不足时允许为空。 |
+| `corp_id` | text | NOT NULL | 企微企业 ID |
 | `user_id`                    | text        | NOT NULL                             | 候选人唯一ID                                                  |
 | `bot_user_id`                | text        | NULL（仅兼容行）                     | 稳定托管账号维；生产长期召回只读非空关系行                    |
 | `semantic_profile`           | jsonb       | `default_long_term_profile_facts()`  | 9 个带置信度与来源的候选人身份字段                            |
@@ -740,7 +742,7 @@ Redis 保存待处理输入、Bull 任务和会话锁。下列关系表记录了
 
 ### 15. test_executions - 测试执行记录
 
-单条测试用例的执行详情包含输入、输出、Agent 请求和相似度分。创建、查询和导出直接读写 `test_executions.agent_response`。
+单条执行详情包含输入、输出、Agent 请求和评审结果。相似度分可为空，逐轮评审和批次统计见[测试套件架构](../architecture/test-suite-architecture.md#数据与评审)。创建、查询和导出直接读写 `test_executions.agent_response`。
 
 **代码位置**：
 
@@ -763,7 +765,7 @@ Redis 保存待处理输入、Bull 任务和会话锁。下列关系表记录了
 | `test_scenario`                                                    | varchar(100) | -                 | 飞书场景名                       |
 | `conversation_snapshot_id`                                         | uuid         | -                 | 关联 snapshot                    |
 | `turn_number`                                                      | integer      | -                 | 对话轮次                         |
-| `similarity_score`                                                 | numeric      | -                 | 语义相似度（0-100）              |
+| `similarity_score`                                                 | numeric      | -                 | 历史相似度分，可空              |
 | `input_message`                                                    | text         | -                 | 当前轮用户输入                   |
 | `evaluation_reason`                                                | text         | -                 | LLM 评估理由                     |
 | `created_at`                                                       | timestamptz  | now()             | -                                |
@@ -791,7 +793,7 @@ Redis 保存待处理输入、Bull 任务和会话锁。下列关系表记录了
 | `full_conversation`                             | jsonb        | NOT NULL          | 解析后的对话数组                 |
 | `raw_text`                                      | text         | -                 | 原始对话文本                     |
 | `total_turns`                                   | integer      | 0                 | 总轮数                           |
-| `avg_similarity_score` / `min_similarity_score` | numeric      | -                 | 相似度分                         |
+| `avg_similarity_score` / `min_similarity_score` | numeric      | -                 | 历史分数汇总，可空               |
 | `status`                                        | varchar(50)  | 'pending'         | pending/running/completed/failed |
 | `created_at` / `updated_at`                     | timestamptz  | now()             | trigger 维护 updated_at          |
 
@@ -891,3 +893,60 @@ Redis 保存待处理输入、Bull 任务和会话锁。下列关系表记录了
 | `agent_action_evidence` | 35.0 | 35.1 | 2,256 | 2,262 |
 
 按历史实际变更键比较完整 JSON 与剩余正文字段的 UTF-8 文本，聊天减少 96,994,069 字节，动作减少 25,793 字节。此口径只计正文字段的逻辑表示。
+
+## 消息存储迁移顺序
+
+[消息排障](https://github.com/huajune/cake-agent-runtime/pull/1588)与[分段续发](https://github.com/huajune/cake-agent-runtime/pull/1589)共用这批迁移。以下顺序供旧版本升级和隔离复验使用。已完成切换的环境无需重跑。先备份数据库并保存对应应用版本，准备阶段可在线分批还原。结构切换前暂停旧应用、后台写入和导出，等在途写入结束，核对备份能否恢复到停写时点。
+
+| 次序 | 迁移 | 操作与核对 |
+| --- | --- | --- |
+| 1 | [20261125075900](../../supabase/migrations/20261125075900_prepare_storage_cutover.sql) | 停止写旧压缩格式。旧应用此时仍能读写完整正文。可先按主键每批至多还原 250 行，脚本支持中断重跑。核对聊天、测试和动作标记剩余量。采信凭证不匹配会中止当批。[分批还原脚本](../../scripts/backfill-runtime-bodies.sql) |
+| 2 | [20261125080000](../../supabase/migrations/20261125080000_resume_ordinary_replies.sql) | 暂停旧写入后安装回合函数。原进程租约 3 分钟，续发窗口 5 分钟。缺少可信截止时间的旧回合只核对已受理部分。 |
+| 3 | [20261125080100](../../supabase/migrations/20261125080100_processing_snapshot_storage.sql) | 将有效的旧快照迁到回合表，保留创建时间，旧表名用于逐次 HTTP 原文。无法校验或已被替代的快照会退出详情，保留主流水。这次生产实际跳过 0 份。历史转换这条 SQL 的限时为 15 分钟，生产实测 319.3 秒。等锁上限 3 秒，其余语句限时 5 分钟。 |
+| 4 | [20261125081000](../../supabase/migrations/20261125081000_retire_body_storage_markers.sql) | 还原剩余正文，删除旧字段、触发器和写入开关。以同次派发存在多个回执的预约核对主表采信的结果、工单号及历史回执。 |
+| 5 | [20261125100000](../../supabase/migrations/20261125100000_ordinary_reply_segment_io.sql) | 安装分段领取和受理结算。部署同时包含两项功能的应用后恢复流量。两段成功发送应产生四次分段数据库请求，另有一次整轮结算。 |
+
+这次移除十个旧存储字段。主流水移除 `step_tools_v1`、`invocation_version`，旧回合快照移除 `write_version`、`response_tools_v1`、`superseded_invocation`。聊天、测试各移除 `payload_text_v1`、`response_text_v1`，动作主表移除 `body_ref_v1`、`accepted_attempt_id`、`accepted_evidence_hash`。另外，旧回合快照的 `agent_invocation` 拆成请求与响应两列。更早删除的主流水同名字段属于 #1562。[快照迁移](../../supabase/migrations/20261125080100_processing_snapshot_storage.sql) · [正文迁移](../../supabase/migrations/20261125081000_retire_body_storage_markers.sql)
+
+### 验收与回滚
+
+- **数据**　核对[切换前后条数](#消息存储切换记录)、回合原创建时间和工具调用。用有重试或切换供应商的请求逐次验证 HTTP 状态及正文。核对中心账号只能查看授权 Bot 的摘要，总部按需查阅原文。[监控与接口](../architecture/monitoring-system-architecture.md#api-端点列表)
+- **恢复**　模拟企微受理第一段后重启，核对原回执、第二段的发送次数和过期或关闭托管后的结局。回执不明先查原尝试，已受理内容按原回合补记忆、跟进及输入确认。[分段恢复](../architecture/message-service-architecture.md#第一段发出后服务重启) · [峰值压测](../architecture/message-service-architecture.md#普通回复峰值压测)
+- **回滚**　删列前旧应用可以读还原后的正文。删列后需要匹配的应用与数据库备份。已经恢复流量时先停派发，逐笔核对备份时点之后已受理的请求及迟到回执，防止重放。
+
+历史样本可对照[11 月 19 日存储验收](https://github.com/huajune/cake-agent-runtime/blob/v11.24.0/docs/technical/runtime-data-model-acceptance-2026-11-19.md)、[11 月 25 日清理手册](https://github.com/huajune/cake-agent-runtime/blob/4aed81b5877017d9d701c160db5d638972053a7f/docs/technical/runtime-storage-batch.md#发布与历史清理)与[11 月 26 日逐项验收](https://github.com/huajune/cake-agent-runtime/blob/v11.24.0/docs/technical/runtime-storage-batch.md#验收与回滚)。
+
+### 隔离库验证
+
+[核验脚本](../../tests/biz/action-execution/verify-runtime-postgres.py)从仓库迁移重建相关表和函数，核对动作与回复的权限、回执、幂等和并发。它只接受没有网络和端口映射的 `cake-runtime-pg-*` 容器，创建新 `cake_projection_*` 数据库。输出目录必须尚未存在，包含 SQL、执行日志、源文件摘要、提交和数据库版本。
+
+在仓库根目录启动独立容器，确认 `pg_isready` 返回就绪后再执行脚本。已有合规测试容器时可直接指定其名称。
+
+```sh
+docker run --rm -d --name cake-runtime-pg-check --network none -e POSTGRES_HOST_AUTH_METHOD=trust postgres:15-alpine
+docker exec cake-runtime-pg-check pg_isready -h 127.0.0.1 -U postgres
+python3 tests/biz/action-execution/verify-runtime-postgres.py \
+  --container cake-runtime-pg-check --database cake_projection_doc_check \
+  --output "/tmp/cake-runtime-$(date +%s)"
+```
+
+默认模式执行五份迁移及并发断言。`--baseline-only` 只核对基础依赖。要复验历史数据升级，另用新库名和输出目录，加 `--before-storage-cutover` 停在 `20261124100200`，复制两份隔离库，各运行一次[升级用例](../../tests/supabase/storage-cutover.integration.sql)。一份直接切换，另一份给 psql 加 `-v prebackfill=1` 先分批还原。另查[流水与权限断言](../../tests/supabase/runtime-data-governance.sql)和[中心与预约断言](../../tests/supabase/runtime-storage-batch.sql)。
+
+[回复链集成测试](../../tests/channels/wecom/message/delivery/reply-chain.integration.spec.ts)需要单独的数据库副本。以下命令使用默认模式核验后的 `cake_projection_doc_check` 作为模板。如果换过库名，请按输出目录 `manifest.json` 的 `database` 值调整。测试会清空副本里的用例数据，未提供容器名和库名时会跳过。
+
+```sh
+docker exec cake-runtime-pg-check createdb -U postgres -T cake_projection_doc_check cake_projection_reply_chain_app_check
+CAKE_REPLY_TEST_CONTAINER=cake-runtime-pg-check CAKE_REPLY_TEST_DATABASE=cake_projection_reply_chain_app_check \
+  pnpm exec jest --runInBand --watchman=false --runTestsByPath tests/channels/wecom/message/delivery/reply-chain.integration.spec.ts
+```
+
+确认已保存结果后，运行 `docker stop cake-runtime-pg-check` 结束本次临时容器。上方的 `--rm` 会同时清除容器和其中的测试库。
+
+### 查询计划对照
+
+以下两组是 2026 年 10 月 21 日在隔离 PostgreSQL 15 上的合成实验。改查询后用 `EXPLAIN (ANALYZE, BUFFERS)` 对照索引条件、实际扫描行数和缓冲区访问量。耗时只供同环境比较。
+
+| 场景 | 原结果和复验要求 |
+| --- | --- |
+| [进群结果补写](../architecture/runtime-capabilities.md#运营事件补账) | 15 万条事件中按企业、事件名和幂等键精确锁定一行，`LockRows → Index Scan`，5 次缓存命中。复核跨企业隔离、重复写入、已知结果保护及日期和计数不变。[事务用例](../../tests/biz/action-execution/action-ops-projection.integration.sql) · [原试验](https://github.com/huajune/cake-agent-runtime/blob/v11.23.2/docs/technical/runtime-action-ops-events.md) |
+| [海绵轮询分页](../infrastructure/bull-queue-guide.md#定时任务与租约) | 60 万条事件中深页 `OFFSET 8000` 会跳过 8,000 行。使用[报名部分索引](../../supabase/migrations/20261021110000_booking_poll_seek_index.sql)按日期和 ID 分两次查，同日余量与后续日期分别命中 46 和 103 个缓冲区。把两段合成 REST 的 OR 条件仍会过滤 8,000 行。[造数方法与执行计划](https://github.com/huajune/cake-agent-runtime/blob/v11.23.2/docs/technical/runtime-background-jobs-explain.md) |

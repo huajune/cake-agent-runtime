@@ -76,7 +76,7 @@
 请根据方案文档 `<artifact-absolute-path>` 中的 **<WP编号>** 执行改造。
 
 硬性要求：
-1. 先阅读本仓库 `CLAUDE.md`、`AGENTS.md` 以及 `<WP编号>` 列出的目标源码与规则文档，核对现状后再动手。
+1. 先阅读本仓库 `AGENTS.md`、`docs/guides/engineering-standards.md` 以及 `<WP编号>` 列出的目标源码与规则文档，核对现状后再动手。
 2. 严守方案中的「全局执行纪律」与本包「禁忌与边界」，不越界改动无关模块，不重做 WP0 已修项。
 3. 保留本机其他会话未提交改动、stash 和工作树，只暂存本任务相关路径。
 4. 补齐方案要求的全部正反例单测/回归测试；若修改业务口径或手册正文，严格按 `.agents/skills/maintain-business-rules/SKILL.md` 同步更新 `docs/business-rules/`、`docs/prompt-rule-ledger.md` 与 `manual-loader.spec.ts`。

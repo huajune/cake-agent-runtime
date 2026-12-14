@@ -1,6 +1,6 @@
 # 运行能力与恢复边界
 
-本文描述六阶段改造及后续普通回复续投递的代码职责。执行模式的配置默认值为观察档。七套在途工单沿用原口径。代码合入、数据库迁移、生产发布和执行档启用是不同步骤。
+已进入执行档的主聊需要保护原输入、外部动作与分段投递结果。群任务和复聊各自负责恢复。排查时先确定动作归属，再查持久记录和实际回执。
 
 | 能力           | 所有者                                       | 保证与边界                                                                                     |
 | -------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------- |
@@ -13,35 +13,87 @@
 | 当前行动许可   | `biz/action-permit`                          | 入站、worker、生成前和实际派发前各自检查当前许可                                               |
 | 后台任务       | `infra/queue`                                | 持有者令牌租约、有界等待、共用队列参数及用尽告警                                               |
 
-## 外部成功与本地失败
+## 外部动作与恢复
 
-外部操作没有与本地数据库共享事务。派发前保存意图和归属。需要本地投影的动作在外部成功后保存结果及 `local_sync=pending`，后续补本地投影。普通回复分段在保存成功回执时直接完成，岗位记忆和跟进由整轮处理。超时、进程退出或写回失败都不能自行证明外部失败。成功证据无法落库时，已保存的 executing 行仍可被发现；恢复只能查证或交人工。
+排查报名、取消、改约、邀请和主聊分段投递时，先确认企业、账号、会话与原始输入。再按动作 ID 和原派发尝试查[动作表与回执表](../db/database-schema.md#回复执行与外部动作)。群任务和复聊另查[独立任务](#群任务与复聊)。
 
-自动核实有数量、时间和尝试预算。晚到可靠证据仍可结算原派发尝试；人工结论经过受控 RPC 留审计。没有经过验证的请求终态查询、幂等契约或可信回调时，系统保留未知，不承诺跨平台的全局恰好一次。
+- **当前结论**　`agent_action_records` 每个动作一行。`status`、`result`、`evidence` 表示当前采信的结果与依据。`previous_action_id` 关联同一企业和资源上的前次动作。取消与改约共用工单资源。
+- **每次回执**　`agent_action_evidence` 按企业、动作、尝试和回执摘要留证。同次派发可以有多份回执。核实预约要看主表采信的结果与原恢复信息，不能用最后到达的回执覆盖原结论。
+- **执行权**　`claim` 生成派发身份。核实接管只变更 owner 和 fence，`settle` 仍要提交原 `dispatchAttemptId`。其他尝试的回执只留证。[执行器](../../src/biz/action-execution/action-executor.service.ts) · [仓储](../../src/biz/action-execution/action-records.repository.ts) · [派发身份测试](../../tests/biz/action-execution/action-attempt-contract.postgres.sql)
+
+### 状态及恢复入口
+
+| 状态                 | 恢复行为                                                               |
+| -------------------- | ---------------------------------------------------------------------- |
+| registered           | 尚未调用外部，可取消或领取。不会由扫描器擅自开始业务动作               |
+| executing / unknown  | 查询或接受可靠回调。租约过期只授予核实权，不能再次派发                 |
+| succeeded / pending  | 外部已成功，只补本地状态。不能把补账失败展示为业务失败                 |
+| succeeded / complete | 读取原结果，不再派发                                                   |
+| failed               | 必须有“本次请求未生效且已终止”的证据。只有显式可重试的失败才能重新领取 |
+| cancelled            | 只允许取消未派发动作，不得复活                                         |
+
+超时、进程退出或保存回执失败都不能证明外部调用失败。海绵受理报名却没有返回工单号时，执行档保留未知状态并拦住同一资源的重复提交。当前有工单、群成员已存在、邀请卡获受理，也不能单独证明某次超时请求的最终结果。
+
+[恢复任务](../../src/biz/action-execution/action-recovery.service.ts)每分钟最多领取 25 条，整轮限时 30 秒，单次只读查询限时 5 秒。默认从原 `occurredAt` 起最多自动核实 24 小时、尝试 6 次，重试不刷新期限。超出预算仍可接收原尝试的可信证据。晚到回调核对企业、账号、聊天、请求号、文本类型和正文，已确认输入的回合不会因此重启或重发。
+
+### 运营事件补账
+
+外部成功时，需同步的动作先记 `local_sync=pending`。只补本地事实，不重新报名、发消息或邀请。[分段回复](../../src/biz/reply-execution/README.md#发一段文本要等几次数据库)在保存受理凭证时完成该段，岗位记忆和跟进由整轮收尾。
+
+[运营事件服务](../../src/biz/ops-events/services/action-ops-event.service.ts)按原 `occurredAt`、原工单号和派发前保存的 `recovery.opsEventPayload` 补账。重试跨天仍计入原报表日。
+
+| 动作             | 事件                         | 保留的业务幂等键                           |
+| ---------------- | ---------------------------- | ------------------------------------------ |
+| `sponge.booking` | `booking.succeeded`          | 原工单编号                                 |
+| `sponge.cancel`  | `booking.canceled`           | `工单编号:canceled`                        |
+| `sponge.modify`  | `booking.interview_modified` | `工单编号:interview_modified:本次改约指定的新面试时间` |
+
+- 数据库确认写入、确认重复或[关键写入队列](../infrastructure/bull-queue-guide.md#关键写入恢复)确认接收后才算持久化。两个通道都失败时保持待补账。进群结果通过 `enrich_booking_invite_event` 只补原报名的邀请信息，保留已知终态、原时间和计数。[查询计划对照](../db/database-schema.md#查询计划对照)
+- 后台与在线处理共用会话租约。补写工单时 `apply_active_booking_projection` 在候选人共享行上核对事件版本，保留较新的改约、其他工单和取消标记。过期动作不能恢复已取消的工单。[进度与版本](../../src/biz/candidate-progress/README.md)
+- 补写表单、身份与邀请时校验旧值和缓存代次。保留较新的身份与邀请时间，遇到冲突、缓存已过期或当前状态不可信时保留待处理。[补写实现](../../src/biz/action-execution/action-local-sync.service.ts)
+
+### 人工核实
+
+首次 `unknown` 即可查询，超过预算后 `review_required=true`。通过受控运维连接按企业、状态和时间小批量核对。仅 `service_role` 可调用 `review_agent_action(jsonb)`，同一事务记录审计与结论。[核实测试](../../tests/biz/action-execution/action-review.postgres.sql)
+
+1. 用 `corpId`、`actionId`、原 `accountId`、`payloadHash` 和 `dispatchAttemptId` 锁定原尝试，提交操作者 `operator` 与可追溯的 `basis` 编号。
+2. 证据不充分时用 `leave_unknown`。确认成功或失败时，`completion` 必须有 `requestTerminated=true`。`succeeded` 需要可补账的结果，`failed` 还需 `kind=definitive_no_effect`。
+3. 失败结论不能自动授权重试。已确认成功的动作不能降级，`retry_local_sync` 只恢复本地补账预算。
 
 ## 回复与后台恢复
 
 主聊在 Redis 中调度待处理消息，在 PostgreSQL 中登记 `execute` 回合及其分段发送结果。各模式都按原消息 ID 确认输入。应用启动时和此后每分钟检查到期回合。原进程最后一次保存原文、开始投递或续租后的 5 分钟内，可以按原文和受理凭证接着发。超过截止时间就放弃未发部分，按已有凭证补完本地收尾。正常收发与宕机后的两条时序见[企微消息服务架构](message-service-architecture.md#主聊收发时序)。
 
-群任务和复聊使用各自任务链，不创建主聊回合、计划或动作记录，不受主聊 cutover 约束。主聊报名成功后的提醒入队仍是主聊本地收尾，到期执行由复聊负责。群任务以 `sendAttempted` 保护已有发送尝试，重试和重启均不重发部分成功或结果未知的消息。所有任务仍须检查场景、时效与当前行动许可。已退役的群发送计划备份只用于隔离审计，不得直接恢复到当前队列；需要恢复旧任务时，须先恢复与其匹配的隔离处理逻辑。
+## 群任务与复聊
 
-## 开关与部署顺序
+主聊的 `ACTION_EXECUTION_MODE` 和 `ACTION_EXECUTION_CUTOVER_AT` 只控制主聊。报名后安排提醒属于主聊收尾，提醒到期后由复聊执行。两类独立任务均不创建主聊回合、输入或动作记录，派发前各自核对权限和时效。
 
-1. 按序单独验证并执行动作迁移 `20261021090000_agent_action_records.sql`、业务事件补账迁移 `20261021093000_action_ops_event_projection.sql`、回复迁移 `20261021100000_reply_turns.sql`、预约轮询索引 `20261021110000_booking_poll_seek_index.sql`、本地预约版本保护 `20261021130000_version_booking_projections.sql`。事件迁移依赖原有 `ops_events`，投影迁移依赖原有长期记忆表。观察档部署同样需要这些 RPC，不能连带执行其他历史待迁移文件。
-2. 普通回复还需 `20261106160000_ordinary_reply_single_pass.sql`，读回策略必须明确。应用保持 `ACTION_EXECUTION_MODE=observe`，核对观察数据、账号身份、回调路由及恢复告警。容器停止宽限期为 90 秒，覆盖默认 60 秒应用排空预算。
-3. 单独验收主聊边界前输入的处置、execute 义务与补账能力后，再设置输入切换边界并启用 execute。群任务和复聊不作为主聊切换义务移交。回退必须保留边界和已有执行记录的恢复能力。
-4. 11 月 12 日退役主聊旧协议时，曾在 v11.15.6 验证原派发身份、晚到回执和 ACK。该验收对应当时的数据库结构。
-5. 进度窗口当前固定 legacy，只记录差异；新统一口径需要另行评审和实现切换，不能随动作开关改变。
-6. 本批联合发布时，先准备并还原旧正文，再在维护窗口按版本顺序安装回复续发、回合与 HTTP 存储、正文删列、分段领取四份迁移。原进程租约 3 分钟，续发窗口 5 分钟。旧回合缺少可信截止时间时只核对已受理的部分。删列后的回滚需配套备份，并核对备份之后发生的外部投递。[五份迁移与验收](../technical/runtime-storage-batch.md#发布顺序)
+| 任务 | 中断或重启后先查 | 何时可以继续 |
+| --- | --- | --- |
+| [群任务](group-task-pipeline.md#关键机制) | 原 Bull 任务的 `sendAttempted`、同群当日场次成功键、分段结果与汇总 | 尚未派发可按重试预算继续。已有发送尝试且未确认完整成功时保留待核对结果，禁止整组重发或自动补发余段。 |
+| [复聊](reengagement-pipeline.md#托管账号掉线恢复) | 原触达槽、托管状态、渠道受理结果和最新工单 | 明确离线或明确拒收且零受理，才按原触达身份延后，重新核对后再生成。部分受理、未知或外部成功后记账失败，均不得据此再次派发。 |
+
+历史群发送计划只供隔离审计。旧执行任务须根据原请求和回执逐笔核实，不能将备份直接放回队列。两条链路共用邀请服务，邀请结果未知时都要停止，不能换群补发。
+
+## 执行模式与部署
+
+- `ACTION_EXECUTION_MODE` 默认 `observe`。启用 `execute` 时必须设置 `ACTION_EXECUTION_CUTOVER_AT`，核对原输入时间、持久回合身份、账号和恢复任务。观察记录不能升级为派发凭据。
+- 切回 `observe` 或 `off` 时保留切换边界，继续核实和补账。执行档或已有切换边界时，动作存储故障会停止新派发。涉及分段续发、快照或删列时按[验收与回滚](../db/database-schema.md#验收与回滚)核对数据库备份及其后的外部投递。
+- 清理任务每 10 分钟分批处理超过 90 天的正文与结果，每批最多 100 条，每轮最多 10,000 条或 30 秒。执行档保护未决和待补账动作。保留输入身份、动作身份和审计依据。回退应用无法恢复已清理正文。[保留测试](../../tests/biz/action-execution/action-retention.postgres.sql)
 
 ## 详细实现与验证
 
-- [动作状态、补账、人工核实与保留](../technical/runtime-action-records.md)
+- [动作状态与恢复](#状态及恢复入口) · [运营事件补账](#运营事件补账) · [人工核实](#人工核实)
 - [回复回合的 RPC、执行权校验与测试](../../src/biz/reply-execution/README.md)
 - [重试职责与故障矩阵](runtime-retry-boundaries.md)
 - [候选人进度与七套窗口](../../src/biz/candidate-progress/README.md)
-- [群任务与复聊恢复](../technical/runtime-scheduled-actions.md)
-- [后台作业](../technical/runtime-background-jobs.md)及[轮询 EXPLAIN 验证](../technical/runtime-background-jobs-explain.md)
-- [本轮实施、PR 与验证记录](../technical/runtime-systematization-validation.md)
+- [后台作业、租约与补账](../infrastructure/bull-queue-guide.md#定时任务与租约)
+- [隔离 PostgreSQL 验证](../db/database-schema.md#隔离库验证)
 
 确定性测试、隔离 PostgreSQL 事务/竞争验证与真实模型受控回归分别证明不同边界。模型回归使用虚构候选人和本地业务替身，不代表供应商线上幂等能力已经验证，也不代表已发布到生产。
+
+### 历史验收样本
+
+[11 月 4 日原始记录](https://github.com/huajune/cake-agent-runtime/blob/v11.24.0/docs/technical/runtime-acceptance-2026-11-04.json)可复核报名拒绝与已有工单、邀请成功后补账、未知结果和发送中断等场景。该轮包含生产只读核对、隔离测试和模拟调用，未修改生产模式或实际派发供应商请求。判断具体请求是否成功仍需查询原回执。
+
+[10 月 21 日集成回归](https://github.com/huajune/cake-agent-runtime/blob/v11.23.2/docs/technical/runtime-systematization-validation.md) · [10 月 28 日观察档检查](https://github.com/huajune/cake-agent-runtime/blob/v11.23.2/docs/technical/runtime-execute-readiness-2026-10-28.md) · [11 月 4 至 6 日验收过程](https://github.com/huajune/cake-agent-runtime/blob/v11.23.2/docs/technical/runtime-acceptance-2026-11-04.md) · [旧协议退役条件](https://github.com/huajune/cake-agent-runtime/blob/v11.23.2/docs/technical/runtime-action-records.md)

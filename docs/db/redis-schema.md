@@ -571,5 +571,5 @@ curl -X GET "$UPSTASH_REDIS_REST_URL/get/production:test-suite:progress:{batchId
 **参考**：
 
 - [database-schema.md](./database-schema.md) — Supabase 数据库表设计
-- [CLAUDE.md](../../CLAUDE.md) — 项目配置与环境变量
+- [本地开发](../guides/development-guide.md) — 项目配置与环境变量
 - [src/memory/README.md](../../src/memory/README.md) — 两层记忆当前实现
