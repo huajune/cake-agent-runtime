@@ -1,10 +1,10 @@
 import { HttpException, HttpStatus } from '@nestjs/common';
-import { MessageCallbackAdapterService } from '@wecom/message/ingress/callback-adapter.service';
+import { MessageCallbackAdapterService } from '@channels/adapters/wecom-stride/ingress/callback-adapter.service';
 import {
   ContactType,
   MessageSource,
   MessageType,
-} from '@wecom/message/ingress/message-callback.dto';
+} from '@channels/gateway/contracts/inbound-message';
 
 describe('MessageCallbackAdapterService', () => {
   let service: MessageCallbackAdapterService;

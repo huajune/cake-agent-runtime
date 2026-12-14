@@ -1,4 +1,4 @@
-import { RedisKeyBuilder } from '@wecom/message/runtime/redis-key.util';
+import { RedisKeyBuilder } from '@channels/gateway/runtime/redis-key.util';
 
 // 环境隔离由 RedisService.withPrefix 负责，本工具产出无 env 段
 const SCOPE = 'wecom:message';

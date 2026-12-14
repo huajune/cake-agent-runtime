@@ -5,7 +5,7 @@ import { ApiConfigService } from '@infra/config/api-config.service';
 import {
   GroupRouteCredentialsService,
   LEGACY_GROUP_CORP_ID,
-} from '@wecom/message/credentials/group-route-credentials.service';
+} from '@channels/adapters/wecom-stride/credentials/group-route-credentials.service';
 
 describe('GroupRouteCredentialsService', () => {
   let service: GroupRouteCredentialsService;

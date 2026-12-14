@@ -1,16 +1,11 @@
-import { MessageParser } from '@wecom/message/utils/message-parser.util';
-import {
-  EnterpriseMessageCallbackDto,
-  LocationPayload,
-} from '@wecom/message/ingress/message-callback.dto';
+import { MessageParser } from '@channels/gateway/utils/message-parser.util';
+import { InboundMessage, LocationPayload } from '@channels/gateway/contracts/inbound-message';
 import { MessageType, ContactType, MessageSource } from '@enums/message-callback.enum';
 import { ScenarioType } from '@enums/agent.enum';
 
 describe('MessageParser', () => {
-  const buildMessageData = (
-    overrides: Partial<EnterpriseMessageCallbackDto> = {},
-  ): EnterpriseMessageCallbackDto => {
-    const base: EnterpriseMessageCallbackDto = {
+  const buildMessageData = (overrides: Partial<InboundMessage> = {}): InboundMessage => {
+    const base: InboundMessage = {
       orgId: 'org_001',
       token: 'tok_abc123',
       botId: 'bot_001',

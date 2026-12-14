@@ -24,8 +24,6 @@
       "@agent/*": ["src/agent/*"],
       "@channels": ["src/channels"],
       "@channels/*": ["src/channels/*"],
-      "@wecom": ["src/channels/wecom"],
-      "@wecom/*": ["src/channels/wecom/*"],
       "@enums/*": ["src/enums/*"],
       "@test-suite/*": ["src/biz/test-suite/*"],
       "@evaluation/*": ["src/evaluation/*"],

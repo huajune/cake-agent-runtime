@@ -6,7 +6,6 @@ import { SpongeModule } from '@sponge/sponge.module';
 import { LlmModule } from '@/llm/llm.module';
 import { HostingConfigModule } from '@biz/hosting-config/hosting-config.module';
 import { MemoryModule } from '@memory/memory.module';
-import { RoomModule } from '@channels/wecom/room/room.module';
 import { OpsEventsModule } from '@biz/ops-events/ops-events.module';
 import { NotificationModule } from '@notification/notification.module';
 import { GroupTaskAdminService } from './services/group-task-admin.service';
@@ -37,7 +36,6 @@ import { GROUP_TASK_QUEUE_NAME } from './queue/group-task-queue.constants';
     LlmModule,
     HostingConfigModule,
     MemoryModule,
-    RoomModule,
     OpsEventsModule,
     NotificationModule,
     BullModule.registerQueue({

@@ -1,19 +1,20 @@
+import { ChannelRouter } from '@channels/gateway/routing/channel-router';
 import { BusinessTenantResolver } from '@infra/supabase/business-tenant';
-import { PendingHostingSourceService } from '@wecom/message/application/pending-hosting-source.service';
+import { PendingSourceResolver } from '@channels/gateway/contracts/channel-capabilities';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { LlmExecutorService } from '@/llm/llm-executor.service';
-import { MessagePipelineService } from '@wecom/message/application/pipeline.service';
-import { AcceptInboundMessageService } from '@wecom/message/application/accept-inbound-message.service';
-import { ReplyWorkflowService } from '@wecom/message/application/reply-workflow.service';
-import { MessageProcessingFailureService } from '@wecom/message/application/message-processing-failure.service';
-import { MessageDeduplicationService } from '@wecom/message/runtime/deduplication.service';
-import { MessageRuntimeConfigService } from '@wecom/message/runtime/message-runtime-config.service';
-import { SimpleMergeService } from '@wecom/message/runtime/simple-merge.service';
-import { MessageFilterService } from '@wecom/message/application/filter.service';
-import { MessageDeliveryService } from '@wecom/message/delivery/delivery.service';
-import { ImageDescriptionService } from '@wecom/message/application/image-description.service';
-import { ImageBrandBackfillService } from '@wecom/message/application/image-brand-backfill.service';
+import { MessagePipelineService } from '@channels/gateway/ingress/pipeline.service';
+import { AcceptInboundMessageService } from '@channels/gateway/ingress/accept-inbound-message.service';
+import { ReplyWorkflowService } from '@channels/gateway/ingress/reply-workflow.service';
+import { MessageProcessingFailureService } from '@channels/gateway/ingress/message-processing-failure.service';
+import { MessageDeduplicationService } from '@channels/gateway/runtime/deduplication.service';
+import { MessageRuntimeConfigService } from '@channels/gateway/runtime/message-runtime-config.service';
+import { SimpleMergeService } from '@channels/gateway/runtime/simple-merge.service';
+import { MessageFilterService } from '@channels/gateway/session/filter.service';
+import { MessageDeliveryService } from '@channels/gateway/delivery/delivery.service';
+import { ImageDescriptionService } from '@channels/gateway/ingress/image-description.service';
+import { ImageBrandBackfillService } from '@channels/gateway/ingress/image-brand-backfill.service';
 import { MessageTrackingService } from '@biz/monitoring/services/tracking/message-tracking.service';
 import { AlertNotifierService } from '@notification/services/alert-notifier.service';
 import { ChatSessionService } from '@biz/message/services/chat-session.service';
@@ -22,13 +23,13 @@ import { FollowUpSchedulerService } from '@agent/reengagement/follow-up-schedule
 import { ReengagementAnchorService } from '@agent/reengagement/anchor.service';
 import { ReengagementCommandService } from '@agent/reengagement/reengagement-command.service';
 import { OobReconcileService } from '@agent/reengagement/oob-reconcile.service';
-import { WecomMessageObservabilityService } from '@wecom/message/telemetry/wecom-message-observability.service';
-import { EnterpriseMessageCallbackDto } from '@wecom/message/ingress/message-callback.dto';
-import { DeliveryFailureError } from '@wecom/message/types';
+import { WecomMessageObservabilityService } from '@channels/gateway/telemetry/wecom-message-observability.service';
+import { InboundMessage } from '@channels/gateway/contracts/inbound-message';
+import { DeliveryFailureError } from '@channels/gateway/contracts';
 import { MessageType, ContactType, MessageSource } from '@enums/message-callback.enum';
 import { CallerKind } from '@enums/agent.enum';
 import { AlertLevel } from '@enums/alert.enum';
-import { FilterReason } from '@wecom/message/application/filter.service';
+import { FilterReason } from '@channels/gateway/session/filter.service';
 import { SystemConfigService } from '@biz/hosting-config/services/system-config.service';
 import { LongTermService } from '@memory/long-term/long-term.service';
 import { SessionStateService } from '@memory/short-term/session-state.service';
@@ -44,7 +45,7 @@ import { classifyReviewedOutcome } from '@agent/runner/turn-outcome';
 import { TurnFinalizer } from '@agent/runner/turn-finalizer';
 import { TurnOutcomeInterventionService } from '@agent/runner/turn-outcome-intervention.service';
 import { GroupBlacklistService } from '@biz/hosting-config/services/group-blacklist.service';
-import { BotService } from '@wecom/bot/bot.service';
+import { ChannelBotDirectory } from '@channels/gateway/contracts/channel-capabilities';
 
 describe('MessagePipelineService', () => {
   let service: MessagePipelineService;
@@ -152,16 +153,14 @@ describe('MessagePipelineService', () => {
     recordAgentRequest: jest.fn(),
     recordAgentResult: jest.fn(),
     markAiEnd: jest.fn(),
-    buildMergedRequestContent: jest
-      .fn()
-      .mockImplementation((messages: EnterpriseMessageCallbackDto[]) =>
-        messages
-          .map((message) =>
-            'text' in message.payload ? ((message.payload as { text?: string }).text ?? '') : '',
-          )
-          .filter(Boolean)
-          .join('\n'),
-      ),
+    buildMergedRequestContent: jest.fn().mockImplementation((messages: InboundMessage[]) =>
+      messages
+        .map((message) =>
+          'text' in message.payload ? ((message.payload as { text?: string }).text ?? '') : '',
+        )
+        .filter(Boolean)
+        .join('\n'),
+    ),
   };
 
   const mockLongTermService = {
@@ -190,7 +189,7 @@ describe('MessagePipelineService', () => {
     ackPendingMessageIds: jest.fn().mockResolvedValue(undefined),
   };
 
-  const validMessageData: EnterpriseMessageCallbackDto = {
+  const validMessageData: InboundMessage = {
     orgId: 'org-123',
     token: 'token-123',
     botId: 'bot-123',
@@ -212,7 +211,7 @@ describe('MessagePipelineService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         MessagePipelineService,
-        { provide: PendingHostingSourceService, useValue: pendingSource },
+        { provide: PendingSourceResolver, useValue: pendingSource },
         { provide: BusinessTenantResolver, useValue: tenants },
         AcceptInboundMessageService,
         {
@@ -226,6 +225,7 @@ describe('MessagePipelineService', () => {
           },
         },
         ReplyWorkflowService,
+        { provide: ChannelRouter, useValue: {} },
         MessageProcessingFailureService,
         { provide: MessageDeduplicationService, useValue: mockDeduplicationService },
         { provide: MessageRuntimeConfigService, useValue: mockRuntimeConfigService },
@@ -278,7 +278,7 @@ describe('MessagePipelineService', () => {
           useValue: { isGroupBlacklisted: jest.fn().mockResolvedValue(false) },
         },
         {
-          provide: BotService,
+          provide: ChannelBotDirectory,
           useValue: {
             resolveBotUserIdByImBotId: jest.fn().mockResolvedValue('manager-bob'),
           },

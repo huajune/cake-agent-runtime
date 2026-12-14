@@ -1,10 +1,12 @@
+import { StrideAdapter } from '@channels/adapters/wecom-stride/stride.adapter';
+import { ChannelRouter } from '@channels/gateway/routing/channel-router';
 import {
   captureProviderFetch,
   takeModelInvocations,
 } from '@observability/context/model-invocations';
 import { ReplyDeferredError, type ReplyTurn } from '@biz/reply-execution/reply-execution.types';
-import { ReplyWorkflowService } from '@channels/wecom/message/application/reply-workflow.service';
-import { EnterpriseMessageCallbackDto } from '@channels/wecom/message/ingress/message-callback.dto';
+import { ReplyWorkflowService } from '@channels/gateway/ingress/reply-workflow.service';
+import { InboundMessage } from '@channels/gateway/contracts/inbound-message';
 import { ContactType, MessageSource, MessageType } from '@enums/message-callback.enum';
 import { CallerKind } from '@enums/agent.enum';
 import { ReengagementAnchorService } from '@agent/reengagement/anchor.service';
@@ -299,14 +301,13 @@ describe('ReplyWorkflowService', () => {
     wecomObservability.markAiEnd.mockResolvedValue(undefined);
     wecomObservability.markReplySkipped.mockResolvedValue(undefined);
     wecomObservability.buildSuccessMetadata.mockResolvedValue({ ok: true });
-    wecomObservability.buildMergedRequestContent.mockImplementation(
-      (messages: EnterpriseMessageCallbackDto[]) =>
-        messages
-          .map((m) => {
-            const payload = m.payload as { text?: string; pureText?: string } | undefined;
-            return payload?.pureText ?? payload?.text ?? '';
-          })
-          .join('\n'),
+    wecomObservability.buildMergedRequestContent.mockImplementation((messages: InboundMessage[]) =>
+      messages
+        .map((m) => {
+          const payload = m.payload as { text?: string; pureText?: string } | undefined;
+          return payload?.pureText ?? payload?.text ?? '';
+        })
+        .join('\n'),
     );
     simpleMergeService.claimPendingSnapshot.mockResolvedValue({
       messages: [],
@@ -356,6 +357,7 @@ describe('ReplyWorkflowService', () => {
       handoffRecorder as never,
     );
 
+    const stride = new StrideAdapter({} as never, groupCredentials as never, config as never);
     service = new ReplyWorkflowService(
       deduplicationService as never,
       deliveryService as never,
@@ -376,9 +378,8 @@ describe('ReplyWorkflowService', () => {
       llm as never,
       botService as never,
       oobReconcile as never,
+      new ChannelRouter([stride], stride.connectionId),
       replyTurns as never,
-      groupCredentials as never,
-      config as never,
     );
   });
 
@@ -413,6 +414,15 @@ describe('ReplyWorkflowService', () => {
       },
     };
   }
+  it('stops replay when the incoming connection differs from the saved one', async () => {
+    const turn = persistedTurn();
+    replyTurns.open.mockResolvedValue(turn);
+    await service.processSingleMessage(createMessage({ connectionId: 'another-connection' }));
+    expect(runner.runInboundTurn).not.toHaveBeenCalled();
+    expect(deliveryService.deliverReply).not.toHaveBeenCalled();
+    expect(simpleMergeService.ackPendingMessageIds).not.toHaveBeenCalled();
+  });
+
   it.each(['direct', 'merged'])('blocks a moved group through %s ingress', async (path) => {
     const turn = persistedGroupTurn();
     replyTurns.open.mockResolvedValue(turn);
@@ -433,7 +443,7 @@ describe('ReplyWorkflowService', () => {
     'defers input when %s prevents group route verification',
     async (failure) => {
       const turn = persistedGroupTurn();
-      const primary = turn.recovery.primary as EnterpriseMessageCallbackDto;
+      const primary = turn.recovery.primary as InboundMessage;
       if (failure === 'missing-group') primary.groupId = undefined;
       replyTurns.open.mockResolvedValue(turn);
       if (failure === 'directory-failure')
@@ -454,7 +464,7 @@ describe('ReplyWorkflowService', () => {
     const turn = persistedGroupTurn();
     replyTurns.open.mockResolvedValue(turn);
     await service.processSingleMessage({
-      ...(turn.recovery.primary as EnterpriseMessageCallbackDto),
+      ...(turn.recovery.primary as InboundMessage),
       groupId: undefined,
       token: 'unverified-callback-token',
     });
@@ -2589,9 +2599,7 @@ describe('ReplyWorkflowService', () => {
   });
 });
 
-function createMessage(
-  overrides: Partial<EnterpriseMessageCallbackDto> = {},
-): EnterpriseMessageCallbackDto {
+function createMessage(overrides: Partial<InboundMessage> = {}): InboundMessage {
   return {
     orgId: 'corp-1',
     token: 'token-1',
@@ -2614,7 +2622,7 @@ function createMessage(
     externalUserId: 'external-user-1',
     _apiType: 'enterprise',
     ...overrides,
-  } as EnterpriseMessageCallbackDto;
+  } as InboundMessage;
 }
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));

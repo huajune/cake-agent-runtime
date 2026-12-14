@@ -1,7 +1,7 @@
 import {
   buildWecomTimingSummary,
   type WecomTraceTimings,
-} from '@channels/wecom/message/telemetry/wecom-trace-timing.util';
+} from '@channels/gateway/telemetry/wecom-trace-timing.util';
 
 /**
  * 时长折算是消息处理流水（message_processing_records）各耗时列的唯一来源，

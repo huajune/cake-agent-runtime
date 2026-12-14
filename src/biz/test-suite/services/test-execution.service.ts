@@ -13,12 +13,12 @@ import { StorageMessageSource, StorageMessageType } from '@enums/storage-message
 import { ChatSessionService } from '@biz/message/services/chat-session.service';
 import { ChatMessageInput } from '@biz/message/types/message.types';
 import {
-  EnterpriseMessageCallbackDto,
+  InboundMessage,
   MessageSource,
   MessageType,
   ContactType,
-} from '@wecom/message/ingress/message-callback.dto';
-import { MessageParser } from '@wecom/message/utils/message-parser.util';
+} from '@channels/gateway/contracts/inbound-message';
+import { MessageParser } from '@channels/gateway/utils/message-parser.util';
 import { TestChatRequestDto, TestChatResponse, VercelAIChatRequestDto } from '../dto/test-chat.dto';
 import { TestExecutionRepository } from '../repositories/test-execution.repository';
 import { TestExecution } from '../entities/test-execution.entity';
@@ -804,7 +804,7 @@ export class TestExecutionService {
   private buildSyntheticInboundMessage(
     request: TestChatRequestDto,
     sessionId: string,
-  ): EnterpriseMessageCallbackDto {
+  ): InboundMessage {
     const trimmedMessage = request.message?.trim();
     const imageUrl = request.imageUrls?.[0];
     const messageType = trimmedMessage || !imageUrl ? MessageType.TEXT : MessageType.IMAGE;
@@ -867,7 +867,7 @@ export class TestExecutionService {
   private toCurrentUserChatMessage(
     request: TestChatRequestDto,
     sessionId: string,
-    messageData: EnterpriseMessageCallbackDto,
+    messageData: InboundMessage,
   ): ChatMessageInput {
     return {
       chatId: sessionId,

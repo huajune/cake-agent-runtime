@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { CustomerService } from '@wecom/customer/customer.service';
+import { CustomerService } from '@channels/adapters/wecom-stride/customer/customer.service';
 import { HttpService } from '@infra/client-http/http.service';
 import { ApiConfigService } from '@infra/config/api-config.service';
 

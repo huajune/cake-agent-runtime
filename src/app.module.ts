@@ -18,7 +18,7 @@ import { AnalyticsModule } from '@analytics/analytics.module';
 import { NotificationModule } from '@notification/notification.module';
 import { ObservabilityModule } from '@/observability/observability.module';
 import { AgentModule } from './agent/agent.module';
-import { WecomModule } from '@channels/wecom/wecom.module';
+import { ChannelsModule } from '@channels/channels.module';
 import { BizModule } from '@biz/biz.module';
 import { OpsEventsModule } from '@biz/ops-events/ops-events.module';
 import { ActionExecutionModule } from '@biz/action-execution/action-execution.module';
@@ -92,7 +92,7 @@ import { CenterDashboardModule } from '@biz/center-dashboard/center-dashboard.mo
 
     // ==================== 业务域 (Business Domains) ====================
     AgentModule, // AI Agent 编排
-    WecomModule, // 企业微信渠道
+    ChannelsModule, // 渠道网关与适配器
     TestSuiteModule, // Agent 测试套件（顶层挂载；内部直接 import BizModule / AgentModule / EvaluationModule）
   ],
   providers: [HttpExceptionFilter, { provide: APP_GUARD, useClass: ApiTokenGuard }],

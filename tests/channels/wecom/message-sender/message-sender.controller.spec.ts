@@ -1,8 +1,11 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { MessageSenderController } from '@wecom/message-sender/message-sender.controller';
-import { MessageSenderService } from '@wecom/message-sender/message-sender.service';
-import { SendMessageDto, MessageType } from '@wecom/message-sender/dto/send-message.dto';
-import { CreateBroadcastDto } from '@wecom/message-sender/dto/create-broadcast.dto';
+import { MessageSenderController } from '@channels/adapters/wecom-stride/message-sender/message-sender.controller';
+import { MessageSenderService } from '@channels/adapters/wecom-stride/message-sender/message-sender.service';
+import {
+  SendMessageDto,
+  MessageType,
+} from '@channels/adapters/wecom-stride/message-sender/dto/send-message.dto';
+import { CreateBroadcastDto } from '@channels/adapters/wecom-stride/message-sender/dto/create-broadcast.dto';
 
 describe('MessageSenderController', () => {
   let controller: MessageSenderController;

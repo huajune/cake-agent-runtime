@@ -1,17 +1,15 @@
-import { MessagePipelineService } from '@wecom/message/application/pipeline.service';
-import { AcceptInboundMessageService } from '@wecom/message/application/accept-inbound-message.service';
-import { ReplyWorkflowService } from '@wecom/message/application/reply-workflow.service';
-import { PendingHostingSourceService } from '@wecom/message/application/pending-hosting-source.service';
+import { MessagePipelineService } from '@channels/gateway/ingress/pipeline.service';
+import { AcceptInboundMessageService } from '@channels/gateway/ingress/accept-inbound-message.service';
+import { ReplyWorkflowService } from '@channels/gateway/ingress/reply-workflow.service';
+import { PendingSourceResolver } from '@channels/gateway/contracts/channel-capabilities';
 import {
   ContactType,
-  EnterpriseMessageCallbackDto,
+  InboundMessage,
   MessageSource,
   MessageType,
-} from '@wecom/message/ingress/message-callback.dto';
+} from '@channels/gateway/contracts/inbound-message';
 
-function createEnterpriseMessage(
-  overrides: Partial<EnterpriseMessageCallbackDto> = {},
-): EnterpriseMessageCallbackDto {
+function createEnterpriseMessage(overrides: Partial<InboundMessage> = {}): InboundMessage {
   return {
     orgId: 'org_1',
     token: 'token_12345678',
@@ -67,7 +65,7 @@ describe('MessagePipelineService', () => {
       mockAcceptInboundMessage as unknown as AcceptInboundMessageService,
       mockReplyWorkflow as unknown as ReplyWorkflowService,
       directory as never,
-      pending as unknown as PendingHostingSourceService,
+      pending as unknown as PendingSourceResolver,
     );
   });
 

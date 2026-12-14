@@ -74,21 +74,21 @@
 
 ### 5. Agent / 消息管道处理失败
 
-- **位置**：[message-processing-failure.service.ts:102](../../src/channels/wecom/message/application/message-processing-failure.service.ts#L102)
+- **位置**：[message-processing-failure.service.ts:102](../../src/channels/gateway/ingress/message-processing-failure.service.ts)
 - **code**：`agent.invoke_failed` 或 `message.processing_failed`
 - **条件**：发送降级回复前的告警（非投递错误）
 
 ### 6. 降级回复也失败（CRITICAL）
 
-- **位置**：[message-processing-failure.service.ts:216](../../src/channels/wecom/message/application/message-processing-failure.service.ts#L216)
+- **位置**：[message-processing-failure.service.ts:216](../../src/channels/gateway/ingress/message-processing-failure.service.ts)
 - **code**：`message.delivery_failed`
 - **条件**：用户彻底收不到任何回复
 
 ### 7. Agent 主动降级（`isFallback`）
 
-- **位置**：[message-processing-failure.service.ts:301](../../src/channels/wecom/message/application/message-processing-failure.service.ts#L301)
+- **位置**：[message-processing-failure.service.ts:301](../../src/channels/gateway/ingress/message-processing-failure.service.ts)
 - **code**：`agent.fallback_required`
-- **触发链路**：[reply-workflow.service.ts:348](../../src/channels/wecom/message/application/reply-workflow.service.ts#L348) → `sendFallbackAlert`
+- **触发链路**：[reply-workflow.service.ts:348](../../src/channels/gateway/ingress/reply-workflow.service.ts) → `sendFallbackAlert`
 
 ---
 
@@ -247,7 +247,7 @@
 
 ### 31. Vision 描述连续失败（WARNING）
 
-- **位置**：[image-description.service.ts:87](../../src/channels/wecom/message/application/image-description.service.ts#L87)
+- **位置**：[image-description.service.ts:87](../../src/channels/gateway/ingress/image-description.service.ts)
 - **条件**：图片/表情描述连续失败达到 `ALERT_THRESHOLD`
 
 ---

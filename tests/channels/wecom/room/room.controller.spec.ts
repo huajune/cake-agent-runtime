@@ -1,6 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { RoomController } from '@wecom/room/room.controller';
-import { RoomService } from '@wecom/room/room.service';
+import { RoomController } from '@channels/adapters/wecom-stride/room/room.controller';
+import { RoomService } from '@channels/adapters/wecom-stride/room/room.service';
 
 describe('RoomController', () => {
   let controller: RoomController;

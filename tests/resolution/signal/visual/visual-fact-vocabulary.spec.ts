@@ -21,7 +21,7 @@ import { FIELD_OWNERSHIPS } from '@/resolution/signal/types';
 const REPO_SRC = join(__dirname, '../../../../src');
 const PRODUCERS = [
   'tools/save-image-description.tool.ts',
-  'channels/wecom/message/application/image-description.service.ts',
+  'channels/gateway/ingress/image-description.service.ts',
 ];
 
 describe('resolution/signal/visual · 词表单一居所', () => {

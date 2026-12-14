@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { MessageSenderService } from '@wecom/message-sender/message-sender.service';
+import { MessageSenderService } from '@channels/adapters/wecom-stride/message-sender/message-sender.service';
 import { HttpService } from '@infra/client-http/http.service';
 import { ApiConfigService } from '@infra/config/api-config.service';
 

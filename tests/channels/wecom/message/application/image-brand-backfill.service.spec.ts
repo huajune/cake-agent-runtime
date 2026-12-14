@@ -2,7 +2,7 @@ import { MessageType } from '@enums/message-callback.enum';
 import type { BrandResolution } from '@resolution/brand/brand-resolution.types';
 import { BrandResolutionService } from '@resolution/brand/brand-resolution.service';
 import { finalizeVisualFactSheet } from '@resolution/signal/visual';
-import { ImageBrandBackfillService } from '@channels/wecom/message/application/image-brand-backfill.service';
+import { ImageBrandBackfillService } from '@channels/gateway/ingress/image-brand-backfill.service';
 
 describe('ImageBrandBackfillService', () => {
   const imageDescription = { describeForBackfill: jest.fn() };

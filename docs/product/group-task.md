@@ -36,7 +36,7 @@ src/biz/group-task/
 │   └── group-task.processor.ts       # Plan / Prepare / Send / Summarize worker
 ├── providers/
 │   └── group-channel.provider.ts     # 企微能力域内抽象（GROUP_ROOM_QUERY / GROUP_MESSAGE_SENDER
-│                                     #   注入令牌，依赖倒置：biz/ 不 import channels/wecom）
+│                                     #   注入令牌，依赖倒置：biz/ 不 import channels/adapters/wecom-stride）
 ├── services/
 │   ├── group-task-scheduler.service.ts   # Cron 触发 + 配置闸门 + plan 入队
 │   ├── group-task-admin.service.ts       # trigger/retry/status/test-send 实现

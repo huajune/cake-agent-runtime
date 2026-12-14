@@ -16,8 +16,7 @@ import { MemoryModule } from '@memory/memory.module';
 import { SpongeModule } from '@sponge/sponge.module';
 import { LlmModule } from '@/llm/llm.module';
 import { NotificationModule } from '@notification/notification.module';
-import { CustomerModule } from '@wecom/customer/customer.module';
-import { MessageModule } from '@wecom/message/message.module';
+import { ChannelsModule } from '@channels/channels.module';
 import { ObservabilityModule } from '@/observability/observability.module';
 import { OpsEventsModule } from '@biz/ops-events/ops-events.module';
 import { HandoffEventsModule } from '@biz/handoff-events/handoff-events.module';
@@ -68,8 +67,7 @@ import {
     SpongeModule,
     LlmModule,
     NotificationModule,
-    CustomerModule,
-    forwardRef(() => MessageModule),
+    forwardRef(() => ChannelsModule),
     ObservabilityModule,
     OpsEventsModule,
     HandoffEventsModule,

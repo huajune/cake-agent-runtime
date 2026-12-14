@@ -202,7 +202,16 @@ export class ReplyTurnsService {
     const primary = recovery.primary as Record<string, unknown>;
     const tenantId = businessTenant();
     // Capture the verified tenant and route so recovery can finish the original input.
-    const keys = ['orgId', 'imBotId', 'chatId', 'imContactId', 'imRoomId', 'groupId', '_apiType'];
+    const keys = [
+      'connectionId',
+      'orgId',
+      'imBotId',
+      'chatId',
+      'imContactId',
+      'imRoomId',
+      'groupId',
+      '_apiType',
+    ];
     return {
       ...(tenantId !== undefined && { tenantId }),
       ...(typeof recovery.traceId === 'string' ? { traceId: recovery.traceId } : {}),

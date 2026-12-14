@@ -45,7 +45,29 @@ describe('AppModule 装配冒烟', () => {
       imports: [AppModule],
     }).compile();
 
-    expect(moduleRef).toBeDefined();
-    await moduleRef.close();
+    try {
+      const { MessageProcessor } = await import('@channels/gateway/runtime/message.processor');
+      const { ReplyRecoveryService } = await import(
+        '@channels/gateway/delivery/reply-recovery.service'
+      );
+      const { MessageIngressController } = await import(
+        '@channels/adapters/wecom-stride/ingress/message-ingress.controller'
+      );
+      const { ChannelGatewayService } = await import(
+        '@channels/gateway/ingress/channel-gateway.service'
+      );
+      const { ChannelRouter } = await import('@channels/gateway/routing/channel-router');
+      for (const entry of [
+        MessageProcessor,
+        ReplyRecoveryService,
+        MessageIngressController,
+        ChannelGatewayService,
+        ChannelRouter,
+      ]) {
+        expect(moduleRef.get(entry, { each: true })).toHaveLength(1);
+      }
+    } finally {
+      await moduleRef.close();
+    }
   }, 90_000);
 });

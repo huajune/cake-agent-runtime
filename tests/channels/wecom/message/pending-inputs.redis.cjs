@@ -6,15 +6,15 @@ const { Test } = require('@nestjs/testing');
 const { getQueueToken } = require('@nestjs/bull');
 const {
   SimpleMergeService,
-} = require('../../../../src/channels/wecom/message/runtime/simple-merge.service');
+} = require('../../../../src/channels/gateway/runtime/simple-merge.service');
 const { RedisService } = require('../../../../src/infra/redis/redis.service');
 const { RedisLeaseService } = require('../../../../src/infra/queue/redis-lease.service');
 const {
   MessageRuntimeConfigService,
-} = require('../../../../src/channels/wecom/message/runtime/message-runtime-config.service');
+} = require('../../../../src/channels/gateway/runtime/message-runtime-config.service');
 const {
   WecomMessageObservabilityService,
-} = require('../../../../src/channels/wecom/message/telemetry/wecom-message-observability.service');
+} = require('../../../../src/channels/gateway/telemetry/wecom-message-observability.service');
 
 const container = process.argv[2];
 if (!container?.startsWith('cake-pending-ack-'))

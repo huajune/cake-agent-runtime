@@ -1,6 +1,6 @@
 import { toErrorMessage } from '@infra/utils/error.util';
 import { Injectable, Logger } from '@nestjs/common';
-import { CustomerService } from '@wecom/customer/customer.service';
+import { CustomerDetailProvider } from '@biz/user/providers/customer-detail.provider';
 import { normalizeGenderValue } from '@resolution/candidate/gender';
 
 export interface CandidateGenderLookupParams {
@@ -15,7 +15,7 @@ export interface CandidateGenderLookupParams {
 export class CandidateProfileEnrichmentService {
   private readonly logger = new Logger(CandidateProfileEnrichmentService.name);
 
-  constructor(private readonly customerService: CustomerService) {}
+  constructor(private readonly customerService: CustomerDetailProvider) {}
 
   async lookupGenderFromCustomerDetail(
     params: CandidateGenderLookupParams,

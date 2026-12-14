@@ -19,9 +19,11 @@ const { ActionExecutorService } = app('./biz/action-execution/action-executor.se
 const { ReplyTurnsRepository } = app('./biz/reply-execution/reply-turns.repository');
 const { ReplyTurnsService } = app('./biz/reply-execution/reply-turns.service');
 const { DurableReplyDeliveryService } = app(
-  './channels/wecom/message/delivery/durable-reply-delivery.service',
+  './channels/gateway/delivery/durable-reply-delivery.service',
 );
-const { MessageDeliveryService } = app('./channels/wecom/message/delivery/delivery.service');
+const { ChannelRouter } = app('./channels/gateway/routing/channel-router');
+const { StrideAdapter } = app('./channels/adapters/wecom-stride/stride.adapter');
+const { MessageDeliveryService } = app('./channels/gateway/delivery/delivery.service');
 const { identifyAction, actionDigest } = app('./biz/action-execution/action-identity');
 app('@nestjs/common').Logger.overrideLogger(false);
 const db = new Pool({
@@ -95,9 +97,11 @@ function fixtureServices(transport, sender, permit) {
     new ActionRecordsRepository(transport.service),
     config,
   );
-  const durable = new DurableReplyDeliveryService(turns, executor, {}, permit, sender);
+  const stride = new StrideAdapter(sender, {}, {});
+  const router = new ChannelRouter([stride], stride.connectionId);
+  const durable = new DurableReplyDeliveryService(turns, executor, {}, permit, router);
   const delivery = new MessageDeliveryService(
-    sender,
+    router,
     {},
     { calculateDelay: () => 0 },
     { markFirstSegmentSent: async () => {} },
