@@ -1,4 +1,4 @@
-import { isPureFriendAddGreeting } from '@wecom/message/utils/friend-add-greeting.util';
+import { isPureFriendAddGreeting } from '@channels/gateway/utils/friend-add-greeting.util';
 
 describe('isPureFriendAddGreeting', () => {
   describe('排除：纯系统消息', () => {

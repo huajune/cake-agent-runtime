@@ -2,12 +2,12 @@ import { RedisLeaseService } from '@infra/queue/redis-lease.service';
 import { QueueFailureService } from '@infra/queue/queue-failure.service';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getQueueToken } from '@nestjs/bull';
-import { SimpleMergeService } from '@wecom/message/runtime/simple-merge.service';
+import { SimpleMergeService } from '@channels/gateway/runtime/simple-merge.service';
 import { RedisService } from '@infra/redis/redis.service';
-import { EnterpriseMessageCallbackDto } from '@wecom/message/ingress/message-callback.dto';
+import { InboundMessage } from '@channels/gateway/contracts/inbound-message';
 import { MessageType, ContactType, MessageSource } from '@enums/message-callback.enum';
-import { MessageRuntimeConfigService } from '@wecom/message/runtime/message-runtime-config.service';
-import { WecomMessageObservabilityService } from '@wecom/message/telemetry/wecom-message-observability.service';
+import { MessageRuntimeConfigService } from '@channels/gateway/runtime/message-runtime-config.service';
+import { WecomMessageObservabilityService } from '@channels/gateway/telemetry/wecom-message-observability.service';
 
 describe('SimpleMergeService', () => {
   let service: SimpleMergeService;
@@ -42,7 +42,7 @@ describe('SimpleMergeService', () => {
     markQueueAdd: jest.fn().mockResolvedValue(undefined),
   };
 
-  const validMessageData: EnterpriseMessageCallbackDto = {
+  const validMessageData: InboundMessage = {
     orgId: 'org-123',
     token: 'token-123',
     botId: 'bot-123',

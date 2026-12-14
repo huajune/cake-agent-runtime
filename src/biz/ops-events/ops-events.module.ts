@@ -23,7 +23,7 @@ import { ActionOpsEventService } from './services/action-ops-event.service';
  * （统计收口到面试通过，不采集入职）；JobDataAuditCronService 每日拉在招岗位做录入体检。
  *
  * 托管 bot 账号列表通过 BOT_ACCOUNT_PROVIDER 令牌注入（依赖倒置，见 providers/bot-account.provider.ts），
- * 由 @Global 的 BotModule 绑定到 wecom 的 BotService —— 故本模块不再 import channels/wecom。
+ * 由 Stride 的 BotModule 将账号查询令牌绑定到 BotService。
  */
 @Global()
 @Module({

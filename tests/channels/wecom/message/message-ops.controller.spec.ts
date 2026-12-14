@@ -1,6 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { MessageOpsController } from '@wecom/message/ingress/message-ops.controller';
-import { MessageProcessor } from '@wecom/message/runtime/message.processor';
+import { MessageOpsController } from '@channels/gateway/runtime/message-ops.controller';
+import { MessageProcessor } from '@channels/gateway/runtime/message.processor';
 
 describe('MessageOpsController', () => {
   let controller: MessageOpsController;

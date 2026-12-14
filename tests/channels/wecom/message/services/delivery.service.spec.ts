@@ -1,14 +1,16 @@
+import { STRIDE_PRIMARY_CONNECTION } from '@/types/hosting-route';
 import { HttpRequestError } from '@infra/client-http/http-request-error';
 import { ProviderBusinessError } from '@infra/client-http/provider-business-error';
 import { Test, TestingModule } from '@nestjs/testing';
-import { MessageDeliveryService } from '@wecom/message/delivery/delivery.service';
-import { MessageSenderService } from '@wecom/message-sender/message-sender.service';
+import { MessageDeliveryService } from '@channels/gateway/delivery/delivery.service';
+import { StrideAdapter } from '@channels/adapters/wecom-stride/stride.adapter';
+import { ChannelRouter } from '@channels/gateway/routing/channel-router';
 import { MessageTrackingService } from '@biz/monitoring/services/tracking/message-tracking.service';
 import { ActionPermitService } from '@biz/action-permit/services/action-permit.service';
-import { DeliveryContext, DeliveryFailureError, AgentReply } from '@wecom/message/types';
-import { WecomMessageObservabilityService } from '@wecom/message/telemetry/wecom-message-observability.service';
-import { TypingPolicyService } from '@wecom/message/delivery/typing-policy.service';
-import { MessageSplitter } from '@wecom/message/utils/message-splitter.util';
+import { DeliveryContext, DeliveryFailureError, AgentReply } from '@channels/gateway/contracts';
+import { WecomMessageObservabilityService } from '@channels/gateway/telemetry/wecom-message-observability.service';
+import { TypingPolicyService } from '@channels/gateway/delivery/typing-policy.service';
+import { MessageSplitter } from '@channels/gateway/utils/message-splitter.util';
 import { MESSAGE_SPLIT_MAX_SEGMENTS } from '@infra/config/constants/message.constants';
 
 describe('MessageDeliveryService', () => {
@@ -52,7 +54,13 @@ describe('MessageDeliveryService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         MessageDeliveryService,
-        { provide: MessageSenderService, useValue: mockMessageSenderService },
+        {
+          provide: ChannelRouter,
+          useValue: new ChannelRouter(
+            [new StrideAdapter(mockMessageSenderService as never, {} as never, {} as never)],
+            STRIDE_PRIMARY_CONNECTION,
+          ),
+        },
         { provide: MessageTrackingService, useValue: mockMonitoringService },
         { provide: TypingPolicyService, useValue: mockTypingPolicyService },
         { provide: WecomMessageObservabilityService, useValue: mockWecomObservabilityService },

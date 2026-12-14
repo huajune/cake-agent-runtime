@@ -1,6 +1,6 @@
 ---
 tags: [消息队列, 分布式锁, redis, bull, 学习]
-source: src/channels/wecom/message/runtime/simple-merge.service.ts
+source: src/channels/gateway/runtime/simple-merge.service.ts
 ---
 
 # 消息 Debounce 聚合与租约锁（SimpleMerge）
@@ -49,7 +49,7 @@ Agent 一轮要跑几十秒到几分钟，处理期间必须防止并发 worker 
 - 缺少阶段时间点时，对应耗时保留 `undefined`，不能把未执行或未观测到的阶段写成 0。
 - 时间差因时钟回拨变成负数时钳制为 0；窗口信息缺失时，净排队列退化为未扣减的原始等待。
 
-代码入口：[wecom-trace-timing.util.ts](../../src/channels/wecom/message/telemetry/wecom-trace-timing.util.ts)。展示和排障动线见 [[10-可观测性体系]]。
+代码入口：[wecom-trace-timing.util.ts](../../src/channels/gateway/telemetry/wecom-trace-timing.util.ts)。展示和排障动线见 [[10-可观测性体系]]。
 
 ## 关联
 

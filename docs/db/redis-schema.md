@@ -105,11 +105,11 @@
 
 ## 消息管道（wecom:message:\*）
 
-**Key 构造器**：[src/channels/wecom/message/runtime/redis-key.util.ts](../../src/channels/wecom/message/runtime/redis-key.util.ts) — `RedisKeyBuilder`
+**Key 构造器**：[src/channels/gateway/runtime/redis-key.util.ts](../../src/channels/gateway/runtime/redis-key.util.ts) — `RedisKeyBuilder`
 
 ### 1. `wecom:message:dedup:{messageId}` — 消息去重
 
-**代码位置**：[src/channels/wecom/message/runtime/deduplication.service.ts](../../src/channels/wecom/message/runtime/deduplication.service.ts)
+**代码位置**：[src/channels/gateway/runtime/deduplication.service.ts](../../src/channels/gateway/runtime/deduplication.service.ts)
 
 | 属性     | 值                                                    |
 | -------- | ----------------------------------------------------- |
@@ -131,12 +131,12 @@
 
 ### 2. `wecom:message:pending:{chatId}` — 消息聚合队列
 
-**代码位置**：[src/channels/wecom/message/runtime/simple-merge.service.ts](../../src/channels/wecom/message/runtime/simple-merge.service.ts)
+**代码位置**：[src/channels/gateway/runtime/simple-merge.service.ts](../../src/channels/gateway/runtime/simple-merge.service.ts)
 
 | 属性     | 值                                           |
 | -------- | -------------------------------------------- |
 | 数据结构 | List（RPUSH + LRANGE + LTRIM）               |
-| 存储内容 | JSON 序列化的 `EnterpriseMessageCallbackDto` |
+| 存储内容 | JSON 序列化的 `InboundMessage`。新消息包含服务端填写的 `connectionId`，旧格式仍可消费 |
 | TTL      | 300s 兜底（正常由 Worker 主动裁剪）          |
 
 **操作**：
@@ -183,7 +183,7 @@
 
 ### 5. `wecom:message:trace:{messageId}:v2` — 消息 Trace 上下文
 
-**代码位置**：[src/channels/wecom/message/telemetry/message-trace-store.service.ts](../../src/channels/wecom/message/telemetry/message-trace-store.service.ts)
+**代码位置**：[src/channels/gateway/telemetry/message-trace-store.service.ts](../../src/channels/gateway/telemetry/message-trace-store.service.ts)
 
 | 属性     | 值                                                |
 | -------- | ------------------------------------------------- |
@@ -424,7 +424,7 @@ Bull Queue 使用独立的 Redis TCP 连接（`UPSTASH_REDIS_TCP_URL`），所�
 
 ### 队列 1：`message-merge` — 消息聚合
 
-**代码位置**：[src/channels/wecom/message/runtime/simple-merge.service.ts](../../src/channels/wecom/message/runtime/simple-merge.service.ts) + [src/channels/wecom/message/runtime/message.processor.ts](../../src/channels/wecom/message/runtime/message.processor.ts)
+**代码位置**：[src/channels/gateway/runtime/simple-merge.service.ts](../../src/channels/gateway/runtime/simple-merge.service.ts) + [src/channels/gateway/runtime/message.processor.ts](../../src/channels/gateway/runtime/message.processor.ts)
 
 **Job 数据**：`{ chatId: string }`（jobId 格式：`{chatId}:{messageId}` 或 `{chatId}:followup:{ts}`）
 

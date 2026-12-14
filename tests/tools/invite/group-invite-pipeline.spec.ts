@@ -11,7 +11,7 @@ import { BusinessTenantResolver } from '@infra/supabase/business-tenant';
 import { GroupMembershipService } from '@biz/group-task/services/group-membership.service';
 import { GroupResolverService } from '@biz/group-task/services/group-resolver.service';
 import { OpsEventsRecorderService } from '@biz/ops-events/services/ops-events-recorder.service';
-import { RoomService } from '@channels/wecom/room/room.service';
+import { GroupInvitationChannel } from '@biz/group-task/providers/group-channel.provider';
 import { MemoryService } from '@memory/memory.service';
 import type { SessionStateService } from '@memory/short-term/session-state.service';
 import { OpsNotifierService } from '@notification/services/ops-notifier.service';
@@ -519,7 +519,7 @@ describe('runGroupInvitePipeline', () => {
             provide: GroupMembershipService,
             useValue: { listUserRooms: jest.fn().mockResolvedValue([]) },
           },
-          { provide: RoomService, useValue: mockRoomService },
+          { provide: GroupInvitationChannel, useValue: mockRoomService },
           { provide: MemoryService, useValue: mockMemoryService },
           { provide: OpsEventsRecorderService, useValue: mockOpsEventsRecorder },
           { provide: OpsNotifierService, useValue: mockOpsNotifier },

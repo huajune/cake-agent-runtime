@@ -1,8 +1,8 @@
 /**
  * 托管 bot 账号列表的域内抽象（依赖倒置）。
  *
- * `biz/` 禁止依赖 `channels/wecom/`，故运营事件域在此定义接口与注入令牌；
- * 由 `wecom/` 侧的 `BotService` 实现，并在 `BotModule` 把该令牌绑定到 `BotService`
+ * `biz/` 禁止依赖具体渠道实现，故运营事件域在此定义接口与注入令牌；
+ * 由 Stride 适配器的 `BotService` 实现，并在 `BotModule` 把该令牌绑定到 `BotService`
  * （`{ provide: BOT_ACCOUNT_PROVIDER, useExisting: BotService }`）。
  * 这样运营日报 / 分组解析只依赖本接口，不再 import 任何 wecom 具体实现。
  */

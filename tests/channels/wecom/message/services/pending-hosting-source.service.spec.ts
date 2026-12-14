@@ -1,5 +1,5 @@
-import { PendingHostingSourceService } from '@wecom/message/application/pending-hosting-source.service';
-import type { EnterpriseMessageCallbackDto } from '@wecom/message/ingress/message-callback.dto';
+import { PendingHostingSourceService } from '@channels/adapters/wecom-stride/credentials/pending-hosting-source.service';
+import type { InboundMessage } from '@channels/gateway/contracts/inbound-message';
 import { WECOM_API_TYPE } from '@shared-types/wecom-api.types';
 import { STRIDE_PRIMARY_CONNECTION } from '@/types/hosting-route';
 
@@ -10,7 +10,7 @@ const message = {
   timestamp: 1700000000000,
   groupId: 'old-group',
   token: 'fixture',
-} as unknown as EnterpriseMessageCallbackDto;
+} as unknown as InboundMessage;
 
 function setup(
   row = { hosting_connection_id: null as string | null, tenant_id: null as string | null },

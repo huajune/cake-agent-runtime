@@ -1,4 +1,4 @@
-import { TypingPolicyService } from '@channels/wecom/message/delivery/typing-policy.service';
+import { TypingPolicyService } from '@channels/gateway/delivery/typing-policy.service';
 
 describe('TypingPolicyService', () => {
   const runtimeConfig = {

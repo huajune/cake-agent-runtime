@@ -14,6 +14,24 @@ module.exports = {
   },
   ignorePatterns: ['.eslintrc.js'],
   overrides: [
+    {
+      // 业务模块和公共消息链路依赖契约，只有装配入口可选择具体适配器。
+      files: ['src/**/*.ts'],
+      excludedFiles: ['src/channels/channels.module.ts', 'src/channels/adapters/**/*.ts', 'src/resolution/**/*.ts'],
+      rules: {
+        '@typescript-eslint/no-restricted-imports': [
+          'error',
+          {
+            patterns: [
+              {
+                group: ['@channels/adapters/**', '@/channels/adapters/**', '**/channels/adapters/**', '../**/adapters/**'],
+                message: '请依赖渠道契约，在 ChannelsModule 中绑定适配器。',
+              },
+            ],
+          },
+        ],
+      },
+    },
     // 旧路径 memory/facts/geo-mappings 的 no-restricted-imports 规则已随门面删除
     // 一并移除（Phase 5 收口，geo-domain-refactor-plan §12：门面删除后此条随文件消失）。
     {
@@ -49,7 +67,6 @@ module.exports = {
                   '@/biz/*',
                   '@channels/*',
                   '@/channels/*',
-                  '@wecom/*',
                 ],
                 message:
                   'resolution 层禁止依赖业务/基础设施模块（仅 @infra/utils/date.util 窄例外）',
@@ -129,7 +146,6 @@ module.exports = {
                   '@/biz/*',
                   '@channels/*',
                   '@/channels/*',
-                  '@wecom/*',
                   '@sponge/*',
                   '@/sponge/*',
                   '@resolution/brand/*',

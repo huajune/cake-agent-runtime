@@ -31,7 +31,7 @@ sequenceDiagram
 
 ### 第一段发出后服务重启
 
-假设地址已经发出，班次尚未派发。恢复任务由企微消息模块注册，和接收消息的接口运行在同一个 Cake 进程。所有实例停机时，定时检查也暂停。启动时先查一次，此后每分钟从 `agent_reply_turns` 取出 `next_check_at` 已到的主聊执行回合，每轮最多 25 条。即使 Redis 待处理列表已经过期，也能找到 R，无需候选人或企微再次发送 B。[调度入口](../../src/channels/wecom/message/delivery/reply-recovery.service.ts) · [查询条件](../../src/biz/reply-execution/reply-turns.repository.ts)
+假设地址已经发出，班次尚未派发。恢复任务由 ChannelsModule 注册，和接收消息的接口运行在同一个 Cake 进程。所有实例停机时，定时检查也暂停。启动时先查一次，此后每分钟从 `agent_reply_turns` 取出 `next_check_at` 已到的主聊执行回合，每轮最多 25 条。即使 Redis 待处理列表已经过期，也能找到 R，无需候选人或企微再次发送 B。[调度入口](../../src/channels/gateway/delivery/reply-recovery.service.ts) · [查询条件](../../src/biz/reply-execution/reply-turns.repository.ts)
 
 ```mermaid
 sequenceDiagram
@@ -63,14 +63,16 @@ sequenceDiagram
 
 自动续发从保存最终分段开始。若服务在模型生成期间中断，或旧回合没有保存分段，恢复任务只能根据已有业务记录收尾。业务结果无法确认时转人工核实。群任务与复聊按各自的任务流程恢复。[群任务与复聊恢复](../technical/runtime-scheduled-actions.md)
 
-**候选人下一轮能接着聊什么，也取决于分段回执。** 假设两段分别介绍东门店和西站店。只有东门店那段获企微受理时，岗位记忆只登记东门店。重启后西站店那段也获受理，下一轮就能读到两家门店，这次推荐仍只算一轮。如果恢复的是首次私聊开场白，整条回复受理后，系统补记开场事件，按原回合输入时间排一次「开场后未回复」跟进。任何一步暂时写不进去，回合留待重试，完成后才确认原输入。[岗位记忆](../../src/memory/short-term/workbench.service.ts) · [开场与跟进收尾](../../src/channels/wecom/message/application/reply-workflow.service.ts)
+**候选人下一轮能接着聊什么，也取决于分段回执。** 假设两段分别介绍东门店和西站店。只有东门店那段获企微受理时，岗位记忆只登记东门店。重启后西站店那段也获受理，下一轮就能读到两家门店，这次推荐仍只算一轮。如果恢复的是首次私聊开场白，整条回复受理后，系统补记开场事件，按原回合输入时间排一次「开场后未回复」跟进。任何一步暂时写不进去，回合留待重试，完成后才确认原输入。[岗位记忆](../../src/memory/short-term/workbench.service.ts) · [开场与跟进收尾](../../src/channels/gateway/ingress/reply-workflow.service.ts)
 
 ## 1. 分层与职责
 
+[ChannelsModule](../../src/channels/channels.module.ts) 在 Cake 进程内装配 [Gateway 和 Stride](../../src/channels/README.md)。当前只启用第三方托管连接 `stride-primary`，企业和小组共用这条连接。新回合保存服务端指定的 `connectionId`，凭证由原适配器按需解析。旧队列和历史回合缺少该字段时沿用 Stride，显式未知或矛盾的连接停止派发。
+
 | 层 | 核心实现 | 职责 |
 | --- | --- | --- |
-| 接入 | `ingress/`、`MessageService` | 归一化企业和小组回调。普通入站快速应答，纳管发送回调先验证来源和请求归属。 |
-| 编排 | `application/`、`AgentRunner` | 准入、历史与图片准备、生成与守卫，按最终结果选择回复、沉默或转人工。 |
+| 接入 | `adapters/wecom-stride/ingress/`、`StrideWebhookService` | 归一化企业和小组回调。普通入站快速应答，纳管发送回调先验证来源和请求归属。 |
+| 编排 | `gateway/ingress/`、`AgentRunner` | 准入、历史与图片准备、生成与守卫，按最终结果选择回复、沉默或转人工。 |
 | 队列 | `runtime/` | 管理待处理输入、静默窗口、工作并发和会话锁。 |
 | 持久回合 | `biz/reply-execution` | 登记输入归属与回合执行权，保存待发分段、结局和待补办事项。 |
 | 投递 | `delivery/`、`biz/action-execution` | 校验当前权限，分段交给企微，记录每段受理凭证。服务内定时任务按原回合恢复。 |
@@ -80,21 +82,24 @@ sequenceDiagram
 
 | 服务                                                                                                                  | 当前职责                                                       |
 | --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| [MessageService](../../src/channels/wecom/message/message.service.ts)                                                 | 普通回调异步分派，验证并匹配纳管发送回执                              |
-| [AcceptInboundMessageService](../../src/channels/wecom/message/application/accept-inbound-message.service.ts)         | self 消息归档、过滤、去重、历史和图片准备                      |
-| [ReplyWorkflowService](../../src/channels/wecom/message/application/reply-workflow.service.ts)                        | `runInboundTurn`、有界 replay、最终副作用、投递、TurnFinalizer |
-| [SimpleMergeService](../../src/channels/wecom/message/runtime/simple-merge.service.ts)                                | Redis pending list、静默窗口 delayed job、租约锁与 follow-up   |
-| [MessageProcessor](../../src/channels/wecom/message/runtime/message.processor.ts)                                     | Bull 消费者、chat 串行、锁心跳                   |
-| [MessageRuntimeConfigService](../../src/channels/wecom/message/runtime/message-runtime-config.service.ts)             | 托管配置快照与聚合/投递/模型选择                               |
-| [MessageDeliveryService](../../src/channels/wecom/message/delivery/delivery.service.ts)                               | 最终文本分段、延迟和发送失败聚合                               |
+| [StrideWebhookService](../../src/channels/adapters/wecom-stride/ingress/stride-webhook.service.ts)                                                 | 核验来源，写入纳管发送回执，向 Stride 应答 |
+| [ChannelGatewayService](../../src/channels/gateway/ingress/channel-gateway.service.ts) | 统一准入后按运行配置分派到队列或直接处理 |
+| [ChannelRouter](../../src/channels/gateway/routing/channel-router.ts) | 选择来源连接，校验历史回合能否按原路恢复 |
+| [StrideAdapter](../../src/channels/adapters/wecom-stride/stride.adapter.ts) | 核对原路由，恢复凭证，判断发送是否获受理 |
+| [AcceptInboundMessageService](../../src/channels/gateway/ingress/accept-inbound-message.service.ts)         | self 消息归档、过滤、去重、历史和图片准备                      |
+| [ReplyWorkflowService](../../src/channels/gateway/ingress/reply-workflow.service.ts)                        | `runInboundTurn`、有界 replay、最终副作用、投递、TurnFinalizer |
+| [SimpleMergeService](../../src/channels/gateway/runtime/simple-merge.service.ts)                                | Redis pending list、静默窗口 delayed job、租约锁与 follow-up   |
+| [MessageProcessor](../../src/channels/gateway/runtime/message.processor.ts)                                     | Bull 消费者、chat 串行、锁心跳                   |
+| [MessageRuntimeConfigService](../../src/channels/gateway/runtime/message-runtime-config.service.ts)             | 托管配置快照与聚合/投递/模型选择                               |
+| [MessageDeliveryService](../../src/channels/gateway/delivery/delivery.service.ts)                               | 最终文本分段、延迟和发送失败聚合                               |
 | [ReplyTurnsService](../../src/biz/reply-execution/reply-turns.service.ts) | 持久化输入归属、原回复分段、执行权和投递结局 |
-| [DurableReplyDeliveryService](../../src/channels/wecom/message/delivery/durable-reply-delivery.service.ts) | 通过动作执行器核对各段状态，按原请求身份派发 |
-| [ReplyRecoveryService](../../src/channels/wecom/message/delivery/reply-recovery.service.ts) | 服务内定时检查到期回合，处理续发、本地收尾或人工核实 |
-| [WecomMessageObservabilityService](../../src/channels/wecom/message/telemetry/wecom-message-observability.service.ts) | batch trace 与消息流水的阶段打点                               |
+| [DurableReplyDeliveryService](../../src/channels/gateway/delivery/durable-reply-delivery.service.ts) | 通过动作执行器核对各段状态，按原请求身份派发 |
+| [ReplyRecoveryService](../../src/channels/gateway/delivery/reply-recovery.service.ts) | 服务内定时检查到期回合，处理续发、本地收尾或人工核实 |
+| [WecomMessageObservabilityService](../../src/channels/gateway/telemetry/wecom-message-observability.service.ts) | batch trace 与消息流水的阶段打点                               |
 
 ## 3. 入站与快速 ACK
 
-`POST /message` 归一化企微回调。普通入站尽快返回接收成功，历史写入、模型处理和回复发送随后执行。小组 `execute` 输入先核实路由身份。属于 Cake 发送请求的自发回调，验证来源后按原请求匹配并写入可信凭证，再返回接收成功。发送接口已明确受理的分段可以继续，无需等待自发回调。[渠道回调入口](../../src/channels/wecom/message/message.service.ts)
+`POST /message` 归一化企微回调。普通入站尽快返回接收成功，历史写入、模型处理和回复发送随后执行。小组 `execute` 输入先核实路由身份。属于 Cake 发送请求的自发回调，验证来源后按原请求匹配并写入可信凭证，再返回接收成功。发送接口已明确受理的分段可以继续，无需等待自发回调。[渠道回调入口](../../src/channels/adapters/wecom-stride/ingress/stride-webhook.service.ts)
 
 1. 入口处理自发消息并过滤来源、联系人、托管状态、黑名单、群聊、消息类型等条件。需要留档的消息写入渠道历史。
 2. 对准入的入站消息，Redis 以 `messageId` 执行 `SET NX EX`。同一 ID 在有效期内只进入一次处理。
@@ -102,7 +107,7 @@ sequenceDiagram
 
 ## 4. Debounce 与租约锁
 
-每条消息追加到 Redis 待处理列表，刷新最后消息时间，并安排 Bull 延迟检查。工作任务取得会话锁后复核静默窗口。窗口尚未结束或锁被占用时，安排下一次检查。窗口到期后用 `LRANGE` 读取当前列表，读取时保留消息。处理结束才按本轮实际接纳的 `messageId` 从列表移除对应项。未参与本轮的新输入留给后续任务。[列表读取与确认](../../src/channels/wecom/message/runtime/simple-merge.service.ts) · [工作任务](../../src/channels/wecom/message/runtime/message.processor.ts)
+每条消息追加到 Redis 待处理列表，刷新最后消息时间，并安排 Bull 延迟检查。工作任务取得会话锁后复核静默窗口。窗口尚未结束或锁被占用时，安排下一次检查。窗口到期后用 `LRANGE` 读取当前列表，读取时保留消息。处理结束才按本轮实际接纳的 `messageId` 从列表移除对应项。未参与本轮的新输入留给后续任务。[列表读取与确认](../../src/channels/gateway/runtime/simple-merge.service.ts) · [工作任务](../../src/channels/gateway/runtime/message.processor.ts)
 
 ### 4.1 锁与回合执行权
 
@@ -110,11 +115,11 @@ sequenceDiagram
 
 ### 4.2 Worker 并发
 
-企微的 `message-merge` 队列按实例限制同时领取的任务数。`system_config` 中的 `workerConcurrency` 可设 **1 至 100 的整数**，缺省 4。实例启动时按保存值注册 Bull 消费者。同一个聊天的任务仍要取得同一把 Redis 锁。[配置读写](../../src/biz/hosting-config/services/system-config.service.ts) · [消息处理](../../src/channels/wecom/message/runtime/message.processor.ts)
+企微的 `message-merge` 队列按实例限制同时领取的任务数。`system_config` 中的 `workerConcurrency` 可设 **1 至 100 的整数**，缺省 4。实例启动时按保存值注册 Bull 消费者。同一个聊天的任务仍要取得同一把 Redis 锁。[配置读写](../../src/biz/hosting-config/services/system-config.service.ts) · [消息处理](../../src/channels/gateway/runtime/message.processor.ts)
 
-例如，后台将 20 改成 50。保存成功后，接收请求的实例立即停止领取新任务，继续完成已领取的任务。新消息照常入队。旧消费者排空后，新消费者按 50 个槽领取任务。其余实例每 30 秒读取一次共享配置，按相同步骤调整。切换中再次修改时使用最后保存的值。[切换与排空](../../src/channels/wecom/message/runtime/message-worker-manager.service.ts)
+例如，后台将 20 改成 50。保存成功后，接收请求的实例立即停止领取新任务，继续完成已领取的任务。新消息照常入队。旧消费者排空后，新消费者按 50 个槽领取任务。其余实例每 30 秒读取一次共享配置，按相同步骤调整。切换中再次修改时使用最后保存的值。[切换与排空](../../src/channels/gateway/runtime/message-worker-manager.service.ts)
 
-后台和 `GET /message/worker-status` 分别显示已保存目标 `concurrency`、本实例已注册槽数 `registeredConcurrency` 和正在处理的任务数 `activeJobs`。排空或准备连接时，已注册槽数为 0，处理中可以大于 0。消费者取得 Redis 对阻塞连接的登记回执后才上报新槽数。上例完成时前两个数都为 50。Upstash 每个槽用独立阻塞连接领取任务，另共享普通命令和订阅两条连接，50 槽共用 52 条消费者连接。普通 Redis 用一个 Bull 消费者注册目标并发。[消费者连接](../../src/channels/wecom/message/runtime/message-worker-consumer.ts) · [后台面板](../../web/src/view/config/list/components/WorkerPanel/index.tsx)
+后台和 `GET /message/worker-status` 分别显示已保存目标 `concurrency`、本实例已注册槽数 `registeredConcurrency` 和正在处理的任务数 `activeJobs`。排空或准备连接时，已注册槽数为 0，处理中可以大于 0。消费者取得 Redis 对阻塞连接的登记回执后才上报新槽数。上例完成时前两个数都为 50。Upstash 每个槽用独立阻塞连接领取任务，另共享普通命令和订阅两条连接，50 槽共用 52 条消费者连接。普通 Redis 用一个 Bull 消费者注册目标并发。[消费者连接](../../src/channels/gateway/runtime/message-worker-consumer.ts) · [后台面板](../../web/src/view/config/list/components/WorkerPanel/index.tsx)
 
 
 ## 5. Agent、Outcome 与 replay
@@ -123,11 +128,11 @@ sequenceDiagram
 
 已登记的 `execute` 回合固定本轮输入。假设 A、B 已归到 R，此后到达的 C 留给下一批。未建立持久回合的路径，才会在生成后查看新输入，必要时丢弃尚未投递的版本，合入新消息再生成，最多重放 3 次。
 
-是否允许重放取决于 outcome、待提交的副作用和工具动作凭证。预约或邀请等动作已经成功、仍在执行或结果未知时，保留当前版本。工具在实际派发前发现新输入并中止，且此前没有阻止重放的动作凭证时，可以吸收新消息。[回合编排](../../src/channels/wecom/message/application/reply-workflow.service.ts) · [重放判定](../../src/agent/runner/turn-outcome.ts)
+是否允许重放取决于 outcome、待提交的副作用和工具动作凭证。预约或邀请等动作已经成功、仍在执行或结果未知时，保留当前版本。工具在实际派发前发现新输入并中止，且此前没有阻止重放的动作凭证时，可以吸收新消息。[回合编排](../../src/channels/gateway/ingress/reply-workflow.service.ts) · [重放判定](../../src/agent/runner/turn-outcome.ts)
 
 ## 6. 最终副作用、投递与 TurnFinalizer
 
-渠道按最终 `TurnOutcome` 执行。`reply` 经审核、分段和权限检查后发送，`skipped` 结束本轮，`handoff` 按业务意图转人工。与回复绑定的人工跟进工单在投递结局确定后，按原工单幂等键提交。发送接口返回 `errcode=0` 表示企微已受理该段，候选人是否已读仍是未知。[投递实现](../../src/channels/wecom/message/delivery/delivery.service.ts) · [各段受理凭证](../../src/channels/wecom/message/delivery/durable-reply-delivery.service.ts)
+渠道按最终 `TurnOutcome` 执行。`reply` 经审核、分段和权限检查后发送，`skipped` 结束本轮，`handoff` 按业务意图转人工。与回复绑定的人工跟进工单在投递结局确定后，按原工单幂等键提交。发送接口返回 `errcode=0` 表示企微已受理该段，候选人是否已读仍是未知。[投递实现](../../src/channels/gateway/delivery/delivery.service.ts) · [各段受理凭证](../../src/channels/gateway/delivery/durable-reply-delivery.service.ts)
 
 普通文本每段首次发送成功需要两次数据库往返。路由、会话锁和托管权限检查结束后，一次数据库请求同时核对回合并领取分段。企微受理后，一次请求保存本段回执和动作结果。两段合计四次，整轮结果另写一次。服务在两段之间重启时，恢复任务按已受理的段接着发。[分段读写与代码入口](../../src/biz/reply-execution/README.md#发一段文本要等几次数据库)
 
@@ -142,7 +147,7 @@ sequenceDiagram
 | `system_config`  | `workerConcurrency` | 启动按保存值注册，修改后排空并重新注册 Bull |
 | 代码常量         | pending TTL、锁租约/心跳、follow-up 最小延迟、replay 上限                | 发版           |
 
-托管配置的 `initialMergeWindowMs` 默认 3 秒。配置尚未加载时，消息服务的 `mergeDelayMs` 初始值为 2 秒。[托管默认配置](../../src/biz/hosting-config/types/hosting-config.types.ts) · [配置读取](../../src/channels/wecom/message/runtime/message-runtime-config.service.ts)
+托管配置的 `initialMergeWindowMs` 默认 3 秒。配置尚未加载时，消息服务的 `mergeDelayMs` 初始值为 2 秒。[托管默认配置](../../src/biz/hosting-config/types/hosting-config.types.ts) · [配置读取](../../src/channels/gateway/runtime/message-runtime-config.service.ts)
 
 ## 8. Redis 与回复表的分工
 

@@ -5,10 +5,10 @@ import StandaloneConnector from 'ioredis/built/connectors/StandaloneConnector';
 import type { RedisOptions } from 'ioredis';
 
 import { ConfigService } from '@nestjs/config';
-import { createMessageWorkerConsumer } from '@wecom/message/runtime/message-worker-consumer';
-import { MessageWorkerManagerService } from '@wecom/message/runtime/message-worker-manager.service';
-import { MessageProcessor } from '@wecom/message/runtime/message.processor';
-import { MessageOpsController } from '@wecom/message/ingress/message-ops.controller';
+import { createMessageWorkerConsumer } from '@channels/gateway/runtime/message-worker-consumer';
+import { MessageWorkerManagerService } from '@channels/gateway/runtime/message-worker-manager.service';
+import { MessageProcessor } from '@channels/gateway/runtime/message.processor';
+import { MessageOpsController } from '@channels/gateway/runtime/message-ops.controller';
 import { resolveBullPrefix } from '@infra/queue/bull.module';
 
 // Exercise hosted connection layout against the same disposable loopback server.
@@ -19,7 +19,7 @@ class LoopbackConnector extends StandaloneConnector {
 }
 
 // 此回归只消费队列任务，不加载模型工具和简历 PDF 的原生依赖。
-jest.mock('@wecom/message/application/pipeline.service', () => ({
+jest.mock('@channels/gateway/ingress/pipeline.service', () => ({
   MessagePipelineService: class {},
 }));
 

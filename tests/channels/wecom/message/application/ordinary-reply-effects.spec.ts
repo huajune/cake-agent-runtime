@@ -1,7 +1,7 @@
 import {
   ordinaryReplyEffects,
   readOrdinaryReplyEffects,
-} from '@channels/wecom/message/application/ordinary-reply-effects';
+} from '@channels/gateway/ingress/ordinary-reply-effects';
 import { TurnFinalizer } from '@agent/runner/turn-finalizer';
 import { blocksReplay } from '@agent/generator/tool-call-analysis';
 

@@ -1,4 +1,4 @@
-import { LogSanitizer } from '@wecom/message/utils/log-sanitizer.util';
+import { LogSanitizer } from '@channels/gateway/utils/log-sanitizer.util';
 
 describe('LogSanitizer', () => {
   describe('sanitizeMessageCallback', () => {

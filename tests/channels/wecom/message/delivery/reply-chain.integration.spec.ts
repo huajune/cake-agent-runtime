@@ -1,3 +1,7 @@
+import { StrideAdapter } from '@channels/adapters/wecom-stride/stride.adapter';
+import { ChannelRouter } from '@channels/gateway/routing/channel-router';
+import { ChannelGatewayService } from '@channels/gateway/ingress/channel-gateway.service';
+import { STRIDE_PRIMARY_CONNECTION } from '@/types/hosting-route';
 import { Test, type TestingModule } from '@nestjs/testing';
 import {
   BusinessTenantResolver,
@@ -48,26 +52,26 @@ import type { RecommendedJobSummary } from '@resolution/job/types';
 import { SessionStateService } from '@memory/short-term/session-state.service';
 import { AlertNotifierService } from '@notification/services/alert-notifier.service';
 import { IncidentReporterService } from '@observability/incidents/incident-reporter.service';
-import { BotService } from '@channels/wecom/bot/bot.service';
-import { MessageSenderService } from '@channels/wecom/message-sender/message-sender.service';
-import { GroupRouteCredentialsService } from '@channels/wecom/message/credentials/group-route-credentials.service';
-import { MessageService } from '@channels/wecom/message/message.service';
-import { MessageIngressController } from '@channels/wecom/message/ingress/message-ingress.controller';
-import { MessageCallbackAdapterService } from '@channels/wecom/message/ingress/callback-adapter.service';
-import { MessagePipelineService } from '@channels/wecom/message/application/pipeline.service';
-import { ReplyWorkflowService } from '@channels/wecom/message/application/reply-workflow.service';
-import { MessageProcessingFailureService } from '@channels/wecom/message/application/message-processing-failure.service';
-import { ImageDescriptionService } from '@channels/wecom/message/application/image-description.service';
-import { ImageBrandBackfillService } from '@channels/wecom/message/application/image-brand-backfill.service';
-import { MessageDeduplicationService } from '@channels/wecom/message/runtime/deduplication.service';
-import { SimpleMergeService } from '@channels/wecom/message/runtime/simple-merge.service';
-import { MessageRuntimeConfigService } from '@channels/wecom/message/runtime/message-runtime-config.service';
-import { WecomMessageObservabilityService } from '@channels/wecom/message/telemetry/wecom-message-observability.service';
-import { MessageDeliveryService } from '@channels/wecom/message/delivery/delivery.service';
-import { DurableReplyDeliveryService } from '@channels/wecom/message/delivery/durable-reply-delivery.service';
-import { ReplyRecoveryService } from '@channels/wecom/message/delivery/reply-recovery.service';
-import { TypingPolicyService } from '@channels/wecom/message/delivery/typing-policy.service';
-import type { EnterpriseMessageCallbackDto } from '@channels/wecom/message/ingress/message-callback.dto';
+import { ChannelBotDirectory } from '@channels/gateway/contracts/channel-capabilities';
+import { MessageSenderService } from '@channels/adapters/wecom-stride/message-sender/message-sender.service';
+import { GroupRouteCredentialsService } from '@channels/adapters/wecom-stride/credentials/group-route-credentials.service';
+import { StrideWebhookService } from '@channels/adapters/wecom-stride/ingress/stride-webhook.service';
+import { MessageIngressController } from '@channels/adapters/wecom-stride/ingress/message-ingress.controller';
+import { MessageCallbackAdapterService } from '@channels/adapters/wecom-stride/ingress/callback-adapter.service';
+import { MessagePipelineService } from '@channels/gateway/ingress/pipeline.service';
+import { ReplyWorkflowService } from '@channels/gateway/ingress/reply-workflow.service';
+import { MessageProcessingFailureService } from '@channels/gateway/ingress/message-processing-failure.service';
+import { ImageDescriptionService } from '@channels/gateway/ingress/image-description.service';
+import { ImageBrandBackfillService } from '@channels/gateway/ingress/image-brand-backfill.service';
+import { MessageDeduplicationService } from '@channels/gateway/runtime/deduplication.service';
+import { SimpleMergeService } from '@channels/gateway/runtime/simple-merge.service';
+import { MessageRuntimeConfigService } from '@channels/gateway/runtime/message-runtime-config.service';
+import { WecomMessageObservabilityService } from '@channels/gateway/telemetry/wecom-message-observability.service';
+import { MessageDeliveryService } from '@channels/gateway/delivery/delivery.service';
+import { DurableReplyDeliveryService } from '@channels/gateway/delivery/durable-reply-delivery.service';
+import { ReplyRecoveryService } from '@channels/gateway/delivery/reply-recovery.service';
+import { TypingPolicyService } from '@channels/gateway/delivery/typing-policy.service';
+import type { InboundMessage } from '@channels/gateway/contracts/inbound-message';
 import { ContactType, MessageSource, MessageType } from '@enums/message-callback.enum';
 import { RuntimePostgresClientFixture } from '../../../../helpers/runtime-postgres-client.fixture';
 
@@ -293,9 +297,16 @@ isolated('reply chain with actual PostgreSQL (simulated provider)', () => {
         DurableReplyDeliveryService,
         MessageDeliveryService,
         MessageSenderService,
+        StrideAdapter,
+        {
+          provide: ChannelRouter,
+          inject: [StrideAdapter],
+          useFactory: (stride: StrideAdapter) => new ChannelRouter([stride], stride.connectionId),
+        },
         ReplyRecoveryService,
         ReplyWorkflowService,
-        MessageService,
+        StrideWebhookService,
+        ChannelGatewayService,
         MessageCallbackAdapterService,
         GroupRouteCredentialsService,
         { provide: BusinessTenantResolver, useValue: tenants },
@@ -359,10 +370,10 @@ isolated('reply chain with actual PostgreSQL (simulated provider)', () => {
         {
           provide: MessagePipelineService,
           useValue: {
-            execute: jest.fn(async (message: EnterpriseMessageCallbackDto) => ({
+            execute: jest.fn(async (message: InboundMessage) => ({
               shouldDispatch: !message.isSelf,
             })),
-            processSingleMessage: (message: EnterpriseMessageCallbackDto) => {
+            processSingleMessage: (message: InboundMessage) => {
               const call = runForTenant(tenantId, () => workflow.processSingleMessage(message));
               processCalls.push(call);
               return call;
@@ -410,7 +421,7 @@ isolated('reply chain with actual PostgreSQL (simulated provider)', () => {
           useValue: { supportsVisionInput: jest.fn().mockResolvedValue(false) },
         },
         {
-          provide: BotService,
+          provide: ChannelBotDirectory,
           useValue: { resolveBotUserIdByImBotId: jest.fn().mockResolvedValue('fixture-bot-user') },
         },
         {
@@ -1359,6 +1370,36 @@ isolated('reply chain with actual PostgreSQL (simulated provider)', () => {
     expect(sendCalls.map((call) => (call.body.payload as { text: string }).text)).toEqual(parts);
     expect(ackPendingMessageIds).toHaveBeenCalledWith(chatId, [inboundId, second]);
     expect(pending).toEqual(new Set([newerInputId]));
+    expect(runInboundTurn).toHaveBeenCalledTimes(1);
+  }, 30000);
+
+  it('resumes a legacy turn without a connection field, skipping its accepted prefix', async () => {
+    await start();
+    interruptDelivery(1);
+    await submitInput('enterprise', { connectionId: 'untrusted-callback-value' });
+    expect(databaseState().turn.recovery.primary).toMatchObject({
+      connectionId: STRIDE_PRIMARY_CONNECTION,
+    });
+    client.query("UPDATE agent_reply_turns SET recovery = recovery #- '{primary,connectionId}';");
+    await restart('observe');
+    expireOwner();
+    await recoverStoredTurn();
+    assertAcceptedTurn();
+  }, 30000);
+
+  it('leaves the next segment pending when the stored connection is unavailable', async () => {
+    await start();
+    interruptDelivery(1);
+    await submitInput('group');
+    client.query(
+      "UPDATE agent_reply_turns SET recovery = jsonb_set(recovery, '{primary,connectionId}', to_jsonb('unregistered'::text));",
+    );
+    await restart('execute');
+    expireOwner();
+    await recoverStoredTurn();
+    expect(databaseState().actions).toHaveLength(1);
+    expect(sendCalls).toHaveLength(1);
+    expect(pending.has(inboundId)).toBe(true);
     expect(runInboundTurn).toHaveBeenCalledTimes(1);
   }, 30000);
 

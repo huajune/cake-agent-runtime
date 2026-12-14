@@ -1,6 +1,6 @@
-import { NewCustomerCallbackService } from '@wecom/customer/new-customer-callback.service';
+import { NewCustomerCallbackService } from '@channels/adapters/wecom-stride/customer/new-customer-callback.service';
 import { OpsEventsRecorderService } from '@biz/ops-events/services/ops-events-recorder.service';
-import { BotService } from '@wecom/bot/bot.service';
+import { BotService } from '@channels/adapters/wecom-stride/bot/bot.service';
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 

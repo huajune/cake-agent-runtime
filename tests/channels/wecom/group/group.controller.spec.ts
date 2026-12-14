@@ -1,7 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { GroupController } from '@wecom/group/group.controller';
+import { GroupController } from '@channels/adapters/wecom-stride/group/group.controller';
 import { HostingBindingsRepository } from '@biz/center-dashboard/hosting-bindings.repository';
-import { GroupService } from '@wecom/group/group.service';
+import { GroupService } from '@channels/adapters/wecom-stride/group/group.service';
 
 describe('GroupController', () => {
   let controller: GroupController;

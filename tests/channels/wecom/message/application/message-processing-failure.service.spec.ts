@@ -1,8 +1,8 @@
 import { ScenarioType } from '@enums/agent.enum';
 import { TEST_BOT_RECEIVERS } from '../../../../fixtures/feishu-receivers';
-import { MessageProcessingFailureService } from '@channels/wecom/message/application/message-processing-failure.service';
-import { DeliveryFailureError } from '@channels/wecom/message/types';
-import { MessageParser } from '@channels/wecom/message/utils/message-parser.util';
+import { MessageProcessingFailureService } from '@channels/gateway/ingress/message-processing-failure.service';
+import { DeliveryFailureError } from '@channels/gateway/contracts';
+import { MessageParser } from '@channels/gateway/utils/message-parser.util';
 
 describe('MessageProcessingFailureService', () => {
   const configService = {

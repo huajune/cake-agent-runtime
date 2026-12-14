@@ -15,7 +15,7 @@ import { UserHostingService } from '@biz/user/services/user-hosting.service';
 import { DailyStatsAggregatorService } from '@biz/monitoring/services/projections/daily-stats-aggregator.service';
 import { HourlyStatsAggregatorService } from '@biz/monitoring/services/projections/hourly-stats-aggregator.service';
 import { MessageTrackingService } from '@biz/monitoring/services/tracking/message-tracking.service';
-import { MessageProcessor } from '@wecom/message/runtime/message.processor';
+import { MessageProcessor } from '@channels/gateway/runtime/message.processor';
 
 const buildRecord = (overrides = {}) => ({
   messageId: 'msg-1',

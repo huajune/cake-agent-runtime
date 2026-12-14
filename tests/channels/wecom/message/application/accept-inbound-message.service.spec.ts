@@ -1,5 +1,5 @@
-import { AcceptInboundMessageService } from '@channels/wecom/message/application/accept-inbound-message.service';
-import { EnterpriseMessageCallbackDto } from '@channels/wecom/message/ingress/message-callback.dto';
+import { AcceptInboundMessageService } from '@channels/gateway/ingress/accept-inbound-message.service';
+import { InboundMessage } from '@channels/gateway/contracts/inbound-message';
 import { ContactType, MessageSource, MessageType } from '@enums/message-callback.enum';
 import { FilterReason } from '@enums/message-filter.enum';
 import { VERIFIED_HOSTING_ROUTE } from '@/types/hosting-route';
@@ -55,9 +55,6 @@ describe('AcceptInboundMessageService', () => {
   const groupBlacklistService = {
     isGroupBlacklisted: jest.fn(),
   };
-  const botService = {
-    resolveBotUserIdByImBotId: jest.fn(),
-  };
 
   let service: AcceptInboundMessageService;
 
@@ -88,7 +85,6 @@ describe('AcceptInboundMessageService', () => {
     userHostingService.pauseUser.mockResolvedValue(undefined);
     generalHandoffNotifier.notify.mockResolvedValue(true);
     groupBlacklistService.isGroupBlacklisted.mockResolvedValue(false);
-    botService.resolveBotUserIdByImBotId.mockResolvedValue(null);
     imageDescription.resolveArtworkUrl.mockImplementation((_id: string, url: string) =>
       Promise.resolve(url),
     );
@@ -105,7 +101,6 @@ describe('AcceptInboundMessageService', () => {
       userHostingService as never,
       generalHandoffNotifier as never,
       groupBlacklistService as never,
-      botService as never,
     );
   });
 
@@ -627,7 +622,7 @@ describe('AcceptInboundMessageService', () => {
     const COMPRESSED_URL = 'https://oss.example.com/compressed/thumb.jpg';
     const ARTWORK_URL = 'https://oss.example.com/artwork/original.jpg';
 
-    function createImageMessage(overrides: Partial<EnterpriseMessageCallbackDto> = {}) {
+    function createImageMessage(overrides: Partial<InboundMessage> = {}) {
       return createMessage({
         messageType: MessageType.IMAGE,
         payload: { imageUrl: COMPRESSED_URL, width: 96, height: 210, size: 8870 },
@@ -699,9 +694,7 @@ function flushMicrotasks(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve));
 }
 
-function createMessage(
-  overrides: Partial<EnterpriseMessageCallbackDto> = {},
-): EnterpriseMessageCallbackDto {
+function createMessage(overrides: Partial<InboundMessage> = {}): InboundMessage {
   return {
     orgId: 'corp-1',
     token: 'token-1',
@@ -723,5 +716,5 @@ function createMessage(
     contactName: '张三',
     _apiType: 'enterprise',
     ...overrides,
-  } as EnterpriseMessageCallbackDto;
+  } as InboundMessage;
 }

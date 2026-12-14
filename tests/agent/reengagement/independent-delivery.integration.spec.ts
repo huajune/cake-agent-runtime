@@ -1,11 +1,13 @@
+import { STRIDE_PRIMARY_CONNECTION } from '@/types/hosting-route';
 import { Test } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ReengagementDeliveryService } from '@agent/reengagement/follow-up.processor';
-import { MessageDeliveryService } from '@wecom/message/delivery/delivery.service';
-import { DurableReplyDeliveryService } from '@wecom/message/delivery/durable-reply-delivery.service';
-import { TypingPolicyService } from '@wecom/message/delivery/typing-policy.service';
-import { MessageSenderService } from '@wecom/message-sender/message-sender.service';
-import { WecomMessageObservabilityService } from '@wecom/message/telemetry/wecom-message-observability.service';
+import { MessageDeliveryService } from '@channels/gateway/delivery/delivery.service';
+import { DurableReplyDeliveryService } from '@channels/gateway/delivery/durable-reply-delivery.service';
+import { TypingPolicyService } from '@channels/gateway/delivery/typing-policy.service';
+import { StrideAdapter } from '@channels/adapters/wecom-stride/stride.adapter';
+import { ChannelRouter } from '@channels/gateway/routing/channel-router';
+import { WecomMessageObservabilityService } from '@channels/gateway/telemetry/wecom-message-observability.service';
 import { MessageTrackingService } from '@biz/monitoring/services/tracking/message-tracking.service';
 import { ActionPermitService } from '@biz/action-permit/services/action-permit.service';
 import { ActionExecutorService } from '@biz/action-execution/action-executor.service';
@@ -58,7 +60,13 @@ describe.each(['off', 'observe', 'execute'])(
                     : undefined,
             },
           },
-          { provide: MessageSenderService, useValue: sender },
+          {
+            provide: ChannelRouter,
+            useValue: new ChannelRouter(
+              [new StrideAdapter(sender as never, {} as never, {} as never)],
+              STRIDE_PRIMARY_CONNECTION,
+            ),
+          },
           { provide: ActionExecutorService, useValue: actions },
           { provide: ReplyTurnsRepository, useValue: turns },
           { provide: ActionPermitService, useValue: permit },

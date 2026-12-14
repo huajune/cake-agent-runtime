@@ -4,13 +4,13 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import { Socket } from 'node:net';
 import { ApiConfigModule } from '@infra/config/api-config.module';
-import { GroupRouteCredentialsService } from '@channels/wecom/message/credentials/group-route-credentials.service';
-import { MessageModule } from '@channels/wecom/message/message.module';
+import { GroupRouteCredentialsService } from '@channels/adapters/wecom-stride/credentials/group-route-credentials.service';
+import { ChannelsModule } from '@channels/channels.module';
 
 @Module({})
 class ExternalDependenciesStubModule {}
 
-describe('MessageModule credential provider visibility', () => {
+describe('ChannelsModule credential provider visibility', () => {
   it('resolves the real credential provider through module imports without external clients', async () => {
     const socket = jest.spyOn(Socket.prototype, 'connect').mockImplementation(() => {
       throw new Error('External connections are forbidden in module assembly tests');
@@ -19,8 +19,8 @@ describe('MessageModule credential provider visibility', () => {
       throw new Error('External HTTP is forbidden in module assembly tests');
     });
     try {
-      const builder = Test.createTestingModule({ imports: [MessageModule] });
-      const imports = Reflect.getMetadata(MODULE_METADATA.IMPORTS, MessageModule) as NonNullable<
+      const builder = Test.createTestingModule({ imports: [ChannelsModule] });
+      const imports = Reflect.getMetadata(MODULE_METADATA.IMPORTS, ChannelsModule) as NonNullable<
         ModuleMetadata['imports']
       >;
       // Keep the actual configuration modules. Replace unrelated application modules
@@ -33,7 +33,10 @@ describe('MessageModule credential provider visibility', () => {
         if (target !== ConfigModule && target !== ApiConfigModule)
           builder.overrideModule(target as Type<unknown>).useModule(ExternalDependenciesStubModule);
       }
-      const providers = Reflect.getMetadata(MODULE_METADATA.PROVIDERS, MessageModule) as Provider[];
+      const providers = Reflect.getMetadata(
+        MODULE_METADATA.PROVIDERS,
+        ChannelsModule,
+      ) as Provider[];
       for (const provider of providers) {
         const token = typeof provider === 'function' ? provider : provider.provide;
         if (token !== GroupRouteCredentialsService) builder.overrideProvider(token).useValue({});

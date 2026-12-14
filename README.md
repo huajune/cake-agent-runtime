@@ -100,7 +100,9 @@ cake-agent-runtime/
 │   │   ├── guardrail/          # input / tool / output 三层守卫
 │   │   ├── reply-repair/       # 受控回复修复
 │   │   └── reengagement/       # 主动复聊调度、生成和触达底账
-│   ├── channels/wecom/         # 企业微信接入、消息处理与发送
+│   ├── channels/               # 同进程渠道网关与适配器
+│   │   ├── gateway/            # 准入、会话过滤、队列、路由和投递
+│   │   └── adapters/wecom-stride/  # 企微第三方托管接入
 │   ├── biz/                    # 业务模块、监控、策略、测试套件、群任务
 │   ├── memory/                 # 四层记忆与生命周期
 │   ├── providers/              # 模型注册、重试降级和角色路由

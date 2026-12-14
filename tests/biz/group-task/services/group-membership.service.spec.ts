@@ -1,12 +1,12 @@
 import { ConfigService } from '@nestjs/config';
 import { GroupMembershipService } from '@biz/group-task/services/group-membership.service';
-import { RoomService } from '@channels/wecom/room/room.service';
+import { GroupRoomQuery } from '@biz/group-task/providers/group-channel.provider';
 import { RedisService } from '@infra/redis/redis.service';
 
 describe('GroupMembershipService', () => {
   let service: GroupMembershipService;
   let redisService: jest.Mocked<RedisService>;
-  let roomService: jest.Mocked<RoomService>;
+  let roomService: jest.Mocked<GroupRoomQuery>;
   let configService: jest.Mocked<ConfigService>;
   let setStore: Map<string, Set<string>>;
 
@@ -31,10 +31,10 @@ describe('GroupMembershipService', () => {
       }),
     }) as unknown as jest.Mocked<RedisService>;
 
-  const createRoomServiceMock = (): jest.Mocked<RoomService> =>
+  const createRoomServiceMock = (): jest.Mocked<GroupRoomQuery> =>
     ({
       getEnterpriseGroupChatList: jest.fn(),
-    }) as unknown as jest.Mocked<RoomService>;
+    }) as unknown as jest.Mocked<GroupRoomQuery>;
 
   beforeEach(() => {
     setStore = new Map<string, Set<string>>();

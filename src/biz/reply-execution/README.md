@@ -20,7 +20,7 @@ Redis 在入口按消息 ID 去重，把等候处理的消息放在队列里，�
 
 预约预检如果要求补资料或确认资料，回合只保存该次预检所得的跟进阶段。重启后沿用原回合和输入时间排程。同一回复承诺转人工时，先核对原工单，再按同一动作标识确认暂停托管和飞书通知的受理情况。飞书明确拒绝的通知可重试，受理情况未知的通知留待核实。飞书任务用原任务标识入队，确认这些步骤后才确认输入。
 
-结算回合时，数据库也按实际受理段数更新主流水和回合快照。这样即使原进程在发送前退出，详情页也能看到恢复后的投递结果。[企微回复编排](../../channels/wecom/message/application/reply-workflow.service.ts) · [转人工派发](../intervention/intervention.service.ts)
+结算回合时，数据库也按实际受理段数更新主流水和回合快照。这样即使原进程在发送前退出，详情页也能看到恢复后的投递结果。[企微回复编排](../../channels/gateway/ingress/reply-workflow.service.ts) · [转人工派发](../intervention/intervention.service.ts)
 
 ## 发一段文本要等几次数据库
 
@@ -65,9 +65,9 @@ Redis 在入口按消息 ID 去重，把等候处理的消息放在队列里，�
 | [reply-turns.service.ts](reply-turns.service.ts) | 本模块对外提供的回合操作，包括登记输入、保存分段、记录发送结果和确认输入。 |
 | [reply-turns.repository.ts](reply-turns.repository.ts) | `transition()` 调用数据库函数 `transition_agent_reply_turn` 更新回合。`due()` 查询到期记录。 |
 | [reply-recovery-lease.service.ts](reply-recovery-lease.service.ts) | 恢复任务怎样和正在处理消息的任务共用同一把聊天锁。 |
-| [reply-workflow.service.ts](../../channels/wecom/message/application/reply-workflow.service.ts) | 企微侧的调用入口。`processMessageCore()` 登记输入，`ackDurableTurn()` 写岗位记忆、排跟进、确认原消息。 |
-| [durable-reply-delivery.service.ts](../../channels/wecom/message/delivery/durable-reply-delivery.service.ts) | 逐段核对动作和回执，用原请求 ID 调用企微发送接口。 |
-| [reply-recovery.service.ts](../../channels/wecom/message/delivery/reply-recovery.service.ts) | 启动和定时检查都通过 `recoverDue()` 选取到期回合，决定接着发送、补办本地事项或通知人工。 |
+| [reply-workflow.service.ts](../../channels/gateway/ingress/reply-workflow.service.ts) | 企微侧的调用入口。`processMessageCore()` 登记输入，`ackDurableTurn()` 写岗位记忆、排跟进、确认原消息。 |
+| [durable-reply-delivery.service.ts](../../channels/gateway/delivery/durable-reply-delivery.service.ts) | 逐段核对动作和回执，用原请求 ID 调用企微发送接口。 |
+| [reply-recovery.service.ts](../../channels/gateway/delivery/reply-recovery.service.ts) | 启动和定时检查都通过 `recoverDue()` 选取到期回合，决定接着发送、补办本地事项或通知人工。 |
 
 集成测试在两段之间重启应用，保留隔离数据库里的回合和回执，用模拟企微接口核对每段实际发送了几次。开场跟进入队失败后再次重启，也有对应的用例。[应用重启集成测试](../../../tests/channels/wecom/message/delivery/reply-chain.integration.spec.ts)
 

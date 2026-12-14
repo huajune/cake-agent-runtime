@@ -2,7 +2,7 @@
 
 > 本文列出消息处理时读写的数据。收发架构、恢复时序和按段续投递的版本边界见[企微消息服务架构](../architecture/message-service-architecture.md#主聊收发时序)。
 >
-> 关键实现：[message](../../src/channels/wecom/message)、[agent](../../src/agent)、[memory](../../src/memory)、[monitoring](../../src/biz/monitoring)。
+> 关键实现：[渠道入口](../../src/channels/README.md)、[agent](../../src/agent)、[memory](../../src/memory)、[monitoring](../../src/biz/monitoring)。
 
 ## 1. 数据落点
 
@@ -24,7 +24,7 @@ Redis key 的完整字段、TTL 和所有者见 [Redis 数据模型](../db/redis
 ## 2. 主时序
 
 ```text
-WeCom callback
+Stride callback → StrideWebhookService → ChannelGatewayService
   → intake 过滤、去重、写 user 历史、创建单消息流水
   → pending list + delayed job
   → quiet-window worker 取得 chat 处理锁
@@ -38,6 +38,7 @@ WeCom callback
       → TurnOutcome
   → 未固定输入回合时，符合条件可合入新输入并重放，最多 3 次
   → 按最终 outcome 投递回复、沉默或转人工，执行该结局要求的业务动作
+  → 文本发送经 ChannelRouter 按原连接交给 StrideAdapter，记录各段受理结果
   → 用实际投递结果结算 TurnFinalizer
   → 按本轮接纳的消息 ID 确认输入，等待 turn-end 落盘，释放处理锁
 ```
@@ -129,12 +130,12 @@ turn-end 更新短期 facts、工作台与阶段相关投影，并刷新同一 c
 
 | 职责               | 文件                                                                                                                        |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------- |
-| Intake             | [accept-inbound-message.service.ts](../../src/channels/wecom/message/application/accept-inbound-message.service.ts)         |
-| pending 与静默窗口 | [simple-merge.service.ts](../../src/channels/wecom/message/runtime/simple-merge.service.ts)                                 |
-| Worker             | [message.processor.ts](../../src/channels/wecom/message/runtime/message.processor.ts)                                       |
-| 主编排与 replay    | [reply-workflow.service.ts](../../src/channels/wecom/message/application/reply-workflow.service.ts)                         |
+| Intake             | [accept-inbound-message.service.ts](../../src/channels/gateway/ingress/accept-inbound-message.service.ts)         |
+| pending 与静默窗口 | [simple-merge.service.ts](../../src/channels/gateway/runtime/simple-merge.service.ts)                                 |
+| Worker             | [message.processor.ts](../../src/channels/gateway/runtime/message.processor.ts)                                       |
+| 主编排与 replay    | [reply-workflow.service.ts](../../src/channels/gateway/ingress/reply-workflow.service.ts)                         |
 | Agent outcome      | [agent-runner.service.ts](../../src/agent/runner/agent-runner.service.ts)                                                   |
 | Replay 判定        | [turn-outcome.ts](../../src/agent/runner/turn-outcome.ts)                                                                   |
 | Turn-end 收口      | [turn-finalizer.ts](../../src/agent/runner/turn-finalizer.ts)                                                               |
-| 请求观测           | [wecom-message-observability.service.ts](../../src/channels/wecom/message/telemetry/wecom-message-observability.service.ts) |
+| 请求观测           | [wecom-message-observability.service.ts](../../src/channels/gateway/telemetry/wecom-message-observability.service.ts) |
 | 记忆生命周期       | [lifecycle.service.ts](../../src/memory/lifecycle.service.ts)                                                               |

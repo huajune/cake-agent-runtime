@@ -1,6 +1,6 @@
 import { GroupResolverService } from '@biz/group-task/services/group-resolver.service';
 import { ConfigService } from '@nestjs/config';
-import { RoomService } from '@channels/wecom/room/room.service';
+import { GroupRoomQuery } from '@biz/group-task/providers/group-channel.provider';
 
 describe('GroupResolverService', () => {
   let service: GroupResolverService;
@@ -16,7 +16,7 @@ describe('GroupResolverService', () => {
 
     service = new GroupResolverService(
       mockConfigService as unknown as ConfigService,
-      mockRoomService as unknown as RoomService,
+      mockRoomService as unknown as GroupRoomQuery,
     );
   });
 

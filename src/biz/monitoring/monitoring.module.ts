@@ -1,7 +1,7 @@
 import { Module, Global, forwardRef } from '@nestjs/common';
 import { HandoffEventsModule } from '@biz/handoff-events/handoff-events.module';
 import { ScheduleModule } from '@nestjs/schedule';
-import { MessageModule } from '@wecom/message/message.module';
+import { ChannelsModule } from '@channels/channels.module';
 import { BizMessageModule } from '@biz/message/message.module';
 import { AnalyticsModule } from '@analytics/analytics.module';
 import { NotificationModule } from '@notification/notification.module';
@@ -60,7 +60,7 @@ import { AGENT_EVENT_PERSISTER } from '@observability/persistence/agent-event-pe
   imports: [
     HandoffEventsModule,
     ScheduleModule.forRoot(),
-    forwardRef(() => MessageModule),
+    forwardRef(() => ChannelsModule),
     BizMessageModule,
     AnalyticsModule,
     NotificationModule,

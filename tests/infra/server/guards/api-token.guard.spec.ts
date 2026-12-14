@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { Reflector } from '@nestjs/core';
 import type { DashboardAccessService } from '@infra/server/dashboard-access/dashboard-access.service';
 import { ApiTokenGuard, IS_PUBLIC_KEY } from '@infra/server/guards/api-token.guard';
-import { MessageOpsController } from '@wecom/message/ingress/message-ops.controller';
+import { MessageOpsController } from '@channels/gateway/runtime/message-ops.controller';
 
 describe('API authentication', () => {
   const authenticate = jest.fn();

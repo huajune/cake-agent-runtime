@@ -10,7 +10,7 @@ import { MonitoringHourlyStatsRepository } from '@biz/monitoring/repositories/ho
 import { MonitoringErrorLogRepository } from '@biz/monitoring/repositories/error-log.repository';
 import { UserHostingService } from '@biz/user/services/user-hosting.service';
 import { MessageTrackingService } from '@biz/monitoring/services/tracking/message-tracking.service';
-import { MessageProcessor } from '@wecom/message/runtime/message.processor';
+import { MessageProcessor } from '@channels/gateway/runtime/message.processor';
 import { addLocalDays, formatLocalMinute, getLocalDayStart } from '@infra/utils/date.util';
 
 const buildRecord = (overrides = {}) => ({

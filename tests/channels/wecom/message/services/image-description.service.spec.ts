@@ -1,6 +1,8 @@
+import { ArtworkProvider } from '@channels/gateway/contracts/channel-capabilities';
+import { StrideArtworkService } from '@channels/adapters/wecom-stride/stride-artwork.service';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
-import { ImageDescriptionService } from '@wecom/message/application/image-description.service';
+import { ImageDescriptionService } from '@channels/gateway/ingress/image-description.service';
 import { LlmExecutorService } from '@/llm/llm-executor.service';
 import { ChatSessionService } from '@biz/message/services/chat-session.service';
 import { ModelRole } from '@/llm/llm.types';
@@ -44,6 +46,7 @@ describe('ImageDescriptionService', () => {
         { provide: LlmExecutorService, useValue: mockLlm },
         { provide: ChatSessionService, useValue: mockChatSessionService },
         { provide: AlertNotifierService, useValue: mockAlertService },
+        { provide: ArtworkProvider, useClass: StrideArtworkService },
         { provide: ConfigService, useValue: mockConfigService },
         { provide: RequestContextService, useValue: mockRequestContext },
       ],

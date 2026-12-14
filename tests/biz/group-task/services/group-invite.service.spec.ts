@@ -18,7 +18,7 @@ import {
 import { GroupResolverService } from '@biz/group-task/services/group-resolver.service';
 import { GroupMembershipService } from '@biz/group-task/services/group-membership.service';
 import { GroupContext } from '@biz/group-task/group-task.types';
-import { RoomService } from '@channels/wecom/room/room.service';
+import { GroupInvitationChannel } from '@biz/group-task/providers/group-channel.provider';
 import { MemoryService } from '@memory/memory.service';
 import { OpsEventsRecorderService } from '@biz/ops-events/services/ops-events-recorder.service';
 import { OpsNotifierService } from '@notification/services/ops-notifier.service';
@@ -97,7 +97,7 @@ describe('GroupInviteService', () => {
         { provide: BusinessTenantResolver, useValue: tenants },
         { provide: GroupResolverService, useValue: groupResolver },
         { provide: GroupMembershipService, useValue: groupMembership },
-        { provide: RoomService, useValue: roomService },
+        { provide: GroupInvitationChannel, useValue: roomService },
         { provide: MemoryService, useValue: memoryService },
         { provide: OpsEventsRecorderService, useValue: opsEventsRecorder },
         { provide: OpsNotifierService, useValue: opsNotifier },

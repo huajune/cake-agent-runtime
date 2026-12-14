@@ -1,6 +1,6 @@
 import { toErrorMessage } from '@infra/utils/error.util';
 import { Logger } from '@nestjs/common';
-import type { RoomService } from '@channels/wecom/room/room.service';
+import type { GroupInvitationChannel } from '@biz/group-task/providers/group-channel.provider';
 import type { GroupContext } from '@biz/group-task/group-task.types';
 
 const logger = new Logger('enterprise_room_count');
@@ -35,7 +35,7 @@ interface EnterpriseRoomItem {
  */
 export async function refreshMemberCountsFromEnterpriseList(params: {
   groups: GroupContext[];
-  roomService: Pick<RoomService, 'getEnterpriseGroupChatList' | 'syncRoom'>;
+  roomService: Pick<GroupInvitationChannel, 'getEnterpriseGroupChatList' | 'syncRoom'>;
   enterpriseToken: string;
   maxPages?: number;
 }): Promise<GroupContext[]> {

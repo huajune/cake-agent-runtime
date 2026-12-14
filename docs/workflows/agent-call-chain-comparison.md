@@ -81,7 +81,7 @@ Prompt section 终序、`FINAL_CHECK_RULES` 和工具注册规则在所有场景
 
 | 职责          | 文件                                                                                                |
 | ------------- | --------------------------------------------------------------------------------------------------- |
-| 生产主编排    | [reply-workflow.service.ts](../../src/channels/wecom/message/application/reply-workflow.service.ts) |
+| 生产主编排    | [reply-workflow.service.ts](../../src/channels/gateway/ingress/reply-workflow.service.ts) |
 | Runner        | [agent-runner.service.ts](../../src/agent/runner/agent-runner.service.ts)                           |
 | Preparation   | [preparation.service.ts](../../src/agent/generator/preparation/preparation.service.ts)              |
 | Generator     | [generator.agent.ts](../../src/agent/generator/generator.agent.ts)                                  |

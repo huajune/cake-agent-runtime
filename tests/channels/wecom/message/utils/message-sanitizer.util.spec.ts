@@ -1,5 +1,5 @@
-import { MessageSanitizer } from '@wecom/message/utils/message-sanitizer.util';
-import { EnterpriseMessageCallbackDto } from '@wecom/message/ingress/message-callback.dto';
+import { MessageSanitizer } from '@channels/gateway/utils/message-sanitizer.util';
+import { InboundMessage } from '@channels/gateway/contracts/inbound-message';
 
 describe('MessageSanitizer', () => {
   describe('sanitizeString', () => {
@@ -59,9 +59,7 @@ describe('MessageSanitizer', () => {
   });
 
   describe('sanitize', () => {
-    const buildMessageData = (
-      overrides: Partial<EnterpriseMessageCallbackDto> = {},
-    ): EnterpriseMessageCallbackDto => {
+    const buildMessageData = (overrides: Partial<InboundMessage> = {}): InboundMessage => {
       return {
         token: 'tok_abcdefgh',
         messageId: 'msg_001',
@@ -72,7 +70,7 @@ describe('MessageSanitizer', () => {
         isSelf: false,
         timestamp: '1700000000000',
         ...overrides,
-      } as EnterpriseMessageCallbackDto;
+      } as InboundMessage;
     };
 
     it('should sanitize token field', () => {
@@ -92,8 +90,8 @@ describe('MessageSanitizer', () => {
     it('should sanitize orgId field when present', () => {
       const messageData = buildMessageData({
         orgId: 'org_xyz789',
-      } as Partial<EnterpriseMessageCallbackDto> & { orgId?: string });
-      const result = MessageSanitizer.sanitize(messageData as EnterpriseMessageCallbackDto);
+      } as Partial<InboundMessage> & { orgId?: string });
+      const result = MessageSanitizer.sanitize(messageData as InboundMessage);
       expect(result.orgId).toContain('****');
     });
 

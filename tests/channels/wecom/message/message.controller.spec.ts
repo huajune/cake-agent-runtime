@@ -1,12 +1,12 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { MessageIngressController } from '@wecom/message/ingress/message-ingress.controller';
-import { MessageService } from '@wecom/message/message.service';
+import { MessageIngressController } from '@channels/adapters/wecom-stride/ingress/message-ingress.controller';
+import { StrideWebhookService } from '@channels/adapters/wecom-stride/ingress/stride-webhook.service';
 import { MessageType, ContactType, MessageSource } from '@enums/message-callback.enum';
-import { MessageCallbackAdapterService } from '@wecom/message/ingress/callback-adapter.service';
+import { MessageCallbackAdapterService } from '@channels/adapters/wecom-stride/ingress/callback-adapter.service';
 
 describe('MessageController', () => {
   let ingressController: MessageIngressController;
-  let service: MessageService;
+  let service: StrideWebhookService;
 
   const mockMessageService = {
     handleMessage: jest.fn(),
@@ -23,7 +23,7 @@ describe('MessageController', () => {
       controllers: [MessageIngressController],
       providers: [
         {
-          provide: MessageService,
+          provide: StrideWebhookService,
           useValue: mockMessageService,
         },
         {
@@ -34,7 +34,7 @@ describe('MessageController', () => {
     }).compile();
 
     ingressController = module.get<MessageIngressController>(MessageIngressController);
-    service = module.get<MessageService>(MessageService);
+    service = module.get<StrideWebhookService>(StrideWebhookService);
   });
 
   afterEach(() => {

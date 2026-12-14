@@ -60,9 +60,7 @@ flowchart TD
 - Test Suite / Debug 直接调用 `invokeReviewed()`（流式测试调用 `stream()`），复用生成与输出审查，但不自动获得 `runInboundTurn` 的输入预检、统一 `TurnOutcome` 分类和渠道 Replay / 投递语义。
 - 主动复聊使用独立的 `ReengagementAgent.compose()` + `generateStructured()`，不复用主链 Generator、Preparation、Output Guardrail 或 `TurnFinalizer`；它只复用 LLM 执行层、部分记忆读取能力和 `TurnOutcome` 数据契约。
 
-Runner 的接口已经渠道中立；Nest 模块依赖尚未完全端口化：`AgentModule` 仍引用 WeCom 的
-`CustomerModule` / `MessageModule`，`ToolModule` 仍引用 `RoomModule` / `MessageSenderModule`。
-因此不能把当前物理依赖图描述为“Agent 已完全渠道无关”。
+Runner 保留渠道中立的调用接口。`AgentModule` 通过 `ChannelsModule` 复用投递服务。定位、加群、客户详情通过能力接口注入，Stride 负责实现。当前运行时仍使用原有企微账号和会话标识。
 
 ---
 
@@ -72,7 +70,7 @@ Runner 的接口已经渠道中立；Nest 模块依赖尚未完全端口化：`A
 
 | 层                 | 当前职责                                              | 主要入口                                          |
 | ------------------ | ----------------------------------------------------- | ------------------------------------------------- |
-| Channels           | 回调适配、过滤、去重、聚合、per-chat 锁、Replay、投递 | `src/channels/wecom/message/`                     |
+| Channels           | 回调适配、过滤、去重、聚合、per-chat 锁、Replay、投递 | `src/channels/gateway/`                     |
 | Agent runner       | 入站预检、已审生成、终态分类、副作用意图              | `src/agent/runner/agent-runner.service.ts`        |
 | Agent generator    | prepare、AI SDK 多步循环、空文本恢复、turn-end 闭包   | `src/agent/generator/generator.agent.ts`          |
 | Preparation        | 六阶段门面：归一化、外部快照、裁决、Prompt 与工具装配 | `src/agent/generator/preparation/`                |
@@ -102,7 +100,7 @@ Runner 的接口已经渠道中立；Nest 模块依赖尚未完全端口化：`A
 
 | 能力               | 负责模块                                                                                                        | 状态与记录落点                                                                                    | 收口程度 |
 | ------------------ | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | -------- |
-| 触发与入口         | 被动入站 `channels/wecom/message`；主动复聊 `agent/reengagement`；测试/调试 `biz/test-suite`、`AgentController` | Bull `message-merge`、复聊队列、Cron；被动入站只走 `runInboundTurn()`，复聊为独立协议（ADR-0001） | 已收口   |
+| 触发与入口         | 被动入站 `channels/gateway`；主动复聊 `agent/reengagement`；测试/调试 `biz/test-suite`、`AgentController` | Bull `message-merge`、复聊队列、Cron；被动入站只走 `runInboundTurn()`，复聊为独立协议（ADR-0001） | 已收口   |
 | 身份与会话         | 渠道解析稳定 `botUserId`；维度口径见 [记忆与状态全局视图](./memory-and-state.md#2-维度口径)                     | `corpId / userId / sessionId(=chatId) / botUserId`                                                | 已收口   |
 | 回合执行循环       | `agent/runner` → `agent/generator` → `llm/`                                                                     | 进程内 `TurnLedger`；无持久检查点，异常时由 pending 重放整轮                                      | 已收口   |
 | 上下文与记忆       | `agent/generator/preparation`、`memory/`                                                                        | 第 5、7 节                                                                                        | 已收口   |
@@ -684,8 +682,9 @@ AppModule
 │  ├─ GuardrailModule
 │  ├─ ReplyRepairAgent / ReplyRepairContextProvider / RepairEvidenceBuilder
 │  └─ reengagement scheduler / processor / agent
-├─ WecomModule
-│  └─ MessageModule + Bot/Chat/Contact/Customer/Group/Room/Sender
+├─ ChannelsModule
+│  ├─ ChannelGatewayService / ChannelRouter / MessageProcessor / ReplyRecoveryService
+│  └─ StrideAdapterModule + StrideWebhookService / StrideAdapter
 ├─ Business
 │  ├─ BizModule
 │  ├─ OpsEvents / HandoffEvents / HostingMemberConfig
@@ -862,7 +861,7 @@ DuLiDay token；所选 provider 还必须有对应 API key。Supabase、飞书�
 | Providers         | [`router.service.ts`](../../src/providers/router.service.ts)                                                           |
 | Memory            | [`memory.service.ts`](../../src/memory/memory.service.ts)                                                              |
 | Tools             | [`tool-registry.service.ts`](../../src/tools/tool-registry.service.ts)                                                 |
-| WeCom reply       | [`reply-workflow.service.ts`](../../src/channels/wecom/message/application/reply-workflow.service.ts)                  |
+| WeCom reply       | [`reply-workflow.service.ts`](../../src/channels/gateway/ingress/reply-workflow.service.ts)                  |
 | Reengagement flow | [`follow-up.processor.ts`](../../src/agent/reengagement/follow-up.processor.ts)                                        |
 | Reengagement LLM  | [`reengagement.agent.ts`](../../src/agent/reengagement/reengagement.agent.ts)                                          |
 | Evaluation 解析   | [`conversation-parser.service.ts`](../../src/evaluation/conversation-parser.service.ts)                                |

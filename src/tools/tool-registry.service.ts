@@ -38,7 +38,7 @@ import { GroupInviteService } from '@biz/group-task/services/group-invite.servic
 import { UserHostingService } from '@biz/user/services/user-hosting.service';
 import { PrivateChatMonitorNotifierService } from '@notification/services/private-chat-monitor-notifier.service';
 import { InterventionService } from '@biz/intervention/intervention.service';
-import { MessageSenderService } from '@channels/wecom/message-sender/message-sender.service';
+import { LocationSender } from '@channels/gateway/contracts/location-sender';
 import { SessionStateService } from '@memory/short-term/session-state.service';
 import { LongTermService } from '@memory/long-term/long-term.service';
 import { CollectionFormService } from '@tools/collection/collection-form.service';
@@ -85,7 +85,7 @@ export class ToolRegistryService {
     spongeService: SpongeService,
     geocodingService: GeocodingService,
     groupInviteService: GroupInviteService,
-    messageSenderService: MessageSenderService,
+    messageSenderService: LocationSender,
     privateChatMonitorNotifier: PrivateChatMonitorNotifierService,
     private readonly chatSessionService: ChatSessionService,
     private readonly llm: LlmExecutorService,

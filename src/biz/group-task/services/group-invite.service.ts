@@ -8,7 +8,7 @@ import type {
 } from '@biz/action-execution/action-execution.types';
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { RoomService } from '@channels/wecom/room/room.service';
+import { GroupInvitationChannel } from '@biz/group-task/providers/group-channel.provider';
 import { MemoryService } from '@memory/memory.service';
 import { OpsEventsRecorderService } from '@biz/ops-events/services/ops-events-recorder.service';
 import { OpsNotifierService } from '@notification/services/ops-notifier.service';
@@ -118,7 +118,7 @@ export class GroupInviteService implements OnModuleInit {
   constructor(
     private readonly groupResolver: GroupResolverService,
     private readonly groupMembership: GroupMembershipService,
-    private readonly roomService: RoomService,
+    private readonly roomService: GroupInvitationChannel,
     private readonly memoryService: MemoryService,
     private readonly opsEventsRecorder: OpsEventsRecorderService,
     private readonly opsNotifier: OpsNotifierService,

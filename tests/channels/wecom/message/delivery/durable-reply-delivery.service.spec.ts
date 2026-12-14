@@ -1,7 +1,9 @@
-import { DurableReplyDeliveryService } from '@channels/wecom/message/delivery/durable-reply-delivery.service';
+import { StrideAdapter } from '@channels/adapters/wecom-stride/stride.adapter';
+import { ChannelRouter } from '@channels/gateway/routing/channel-router';
+import { DurableReplyDeliveryService } from '@channels/gateway/delivery/durable-reply-delivery.service';
 import type { ReplyTurn } from '@biz/reply-execution/reply-execution.types';
 import type { ActionCallbacks, ActionIntent } from '@biz/action-execution/action-execution.types';
-import type { DeliveryContext } from '@channels/wecom/message/types';
+import type { DeliveryContext } from '@channels/gateway/contracts';
 
 const turn: ReplyTurn = {
   deliveryPolicy: 'single_pass',
@@ -32,12 +34,13 @@ describe('ordinary reply segment external-result boundaries', () => {
   const registry = { register: jest.fn() };
   const permit = { evaluate: jest.fn() };
   const sender = { sendMessage: jest.fn() };
+  const stride = new StrideAdapter(sender as never, {} as never, {} as never);
   const service = new DurableReplyDeliveryService(
     turns as never,
     executor as never,
     registry as never,
     permit as never,
-    sender as never,
+    new ChannelRouter([stride], stride.connectionId),
   );
   beforeEach(() => {
     jest.resetAllMocks();

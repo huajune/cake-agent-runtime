@@ -1,14 +1,12 @@
-import { MessageIngressController } from '@wecom/message/ingress/message-ingress.controller';
+import { MessageIngressController } from '@channels/adapters/wecom-stride/ingress/message-ingress.controller';
 import {
   ContactType,
-  EnterpriseMessageCallbackDto,
+  InboundMessage,
   MessageSource,
   MessageType,
-} from '@wecom/message/ingress/message-callback.dto';
+} from '@channels/gateway/contracts/inbound-message';
 
-function createEnterpriseMessage(
-  overrides: Partial<EnterpriseMessageCallbackDto> = {},
-): EnterpriseMessageCallbackDto {
+function createEnterpriseMessage(overrides: Partial<InboundMessage> = {}): InboundMessage {
   return {
     orgId: 'org_1',
     token: 'token_12345678',
