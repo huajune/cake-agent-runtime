@@ -1,5 +1,6 @@
 import { StrideAdapter } from '@channels/adapters/wecom-stride/stride.adapter';
 import { ChannelRouter } from '@channels/gateway/routing/channel-router';
+import { withExecutionSignal } from '@infra/utils/execution-signal';
 import {
   captureProviderFetch,
   takeModelInvocations,
@@ -620,6 +621,37 @@ describe('ReplyWorkflowService', () => {
     );
     expect(wecomObservability.startRequestTrace).not.toHaveBeenCalled();
   });
+  it.each(['late result', 'vision error'])(
+    'defers on lease loss without a new generation, send, fallback or ACK (%s)',
+    async (outcome) => {
+      const owner = new AbortController();
+      replyTurns.open.mockResolvedValueOnce(persistedTurn());
+      replyTurns.withGenerationLease.mockImplementationOnce((_turn, _owned, work) =>
+        withExecutionSignal(owner.signal, work),
+      );
+      const run = runner.runInboundTurn.getMockImplementation()!;
+      runner.runInboundTurn.mockImplementationOnce(async (...args) => {
+        owner.abort(new ReplyDeferredError('renew_not_confirmed'));
+        if (outcome === 'vision error') throw new Error('vision provider failed');
+        return run(...args);
+      });
+      const message = createMessage({
+        token: 'current-enterprise-token',
+        messageType: MessageType.IMAGE,
+        payload: { imageUrl: 'https://example.com/job-card.jpg' },
+      });
+      await expect(service.processMergedMessages([message], 'lease-lost')).resolves.toBe(
+        'deferred',
+      );
+      expect(runner.runInboundTurn).toHaveBeenCalledTimes(1);
+      expect(imageDescription.describeAndUpdateAsync).not.toHaveBeenCalled();
+      expect(deliveryService.deliverReply).not.toHaveBeenCalled();
+      expect(processingFailureService.handleProcessingError).not.toHaveBeenCalled();
+      expect(simpleMergeService.ackPendingMessageIds).not.toHaveBeenCalled();
+      expect(replyTurns.acked).not.toHaveBeenCalled();
+    },
+  );
+
   it('stops ACK repair when its lease is lost after pending removal', async () => {
     const turn = persistedTurn('settled');
     const owned = jest.fn().mockResolvedValue(undefined);

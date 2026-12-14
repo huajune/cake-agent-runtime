@@ -1,5 +1,6 @@
 import { ConfigService } from '@nestjs/config';
 import { runForTenant } from '@infra/supabase/business-tenant';
+import { currentExecutionSignal } from '@infra/utils/execution-signal';
 import { ReplyTurnsService } from '@biz/reply-execution/reply-turns.service';
 import { ReplyDeferredError, type ReplyTurn } from '@biz/reply-execution/reply-execution.types';
 
@@ -116,10 +117,60 @@ describe('durable reply input boundaries', () => {
     await jest.advanceTimersByTimeAsync(60_000);
     expect(repository.transition).toHaveBeenCalledTimes(11);
   });
+  it('does not renew a turn after a concurrent delivery ownership check failed', async () => {
+    const { service, repository } = setup();
+    let release!: () => void;
+    const heartbeat = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const owned = jest
+      .fn()
+      .mockResolvedValueOnce(heartbeat)
+      .mockRejectedValueOnce(new Error('lost'));
+    await service.withGenerationLease(turn, owned, async (assertActive) => {
+      await jest.advanceTimersByTimeAsync(60_000);
+      await expect(assertActive()).rejects.toThrow('renew_not_confirmed');
+      release();
+    });
+    expect(repository.transition).not.toHaveBeenCalled();
+  });
+
   it('requires confirmed effects and terminal writes before acknowledging input', async () => {
     const { service, repository } = setup();
     repository.transition.mockRejectedValue(new Error('write may have committed'));
     await expect(service.saveEffects(turn, {})).rejects.toThrow('save_effects_not_confirmed');
     await expect(service.settle(turn)).rejects.toThrow('settle_not_confirmed');
   });
+
+  it.each(['redis', 'database'])(
+    'stops new work after a failed %s renewal and waits for in-flight work to settle',
+    async (failure) => {
+      const { service, repository } = setup();
+      const owned = jest.fn().mockResolvedValue(undefined);
+      if (failure === 'redis') owned.mockRejectedValueOnce(new Error('worker changed'));
+      else repository.transition.mockRejectedValueOnce(new Error('fence lost'));
+      const settled = jest.fn();
+      let finish!: () => void;
+      const inFlight = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      let active: AbortSignal | undefined;
+      const result = service.withGenerationLease(turn, owned, async (assertActive) => {
+        active = currentExecutionSignal();
+        await inFlight;
+        settled();
+        await assertActive();
+      });
+      await jest.advanceTimersByTimeAsync(180_000);
+      expect(active?.aborted).toBe(true);
+      expect(active?.reason).toBeInstanceOf(ReplyDeferredError);
+      expect(currentExecutionSignal()).toBeUndefined();
+      expect(owned).toHaveBeenCalledTimes(1);
+      expect(repository.transition).toHaveBeenCalledTimes(failure === 'redis' ? 0 : 1);
+      expect(settled).not.toHaveBeenCalled();
+      finish();
+      await expect(result).rejects.toThrow('renew_not_confirmed');
+      expect(settled).toHaveBeenCalledTimes(1);
+    },
+  );
 });

@@ -105,6 +105,8 @@ sequenceDiagram
 2. 对准入的入站消息，Redis 以 `messageId` 执行 `SET NX EX`。同一 ID 在有效期内只进入一次处理。
 3. 对需要分派的消息创建 trace 和 intake 流水，按需准备图片，异步写入 `chat_messages`。AI 回复开启时，按配置进入聚合队列或直接处理单条消息。
 
+同一进程内，[流水追踪服务](../../src/biz/monitoring/services/tracking/message-tracking.service.ts)在读取初始记录以写入终态、或删除已合并的源记录前，等待对应消息的初始写入结束。聚合回收仍在后台执行，避免较慢的写入在删除后重新插入一条“处理中”记录。跨进程写入仍由数据库约束处理。
+
 ## 4. Debounce 与租约锁
 
 每条消息追加到 Redis 待处理列表，刷新最后消息时间，并安排 Bull 延迟检查。工作任务取得会话锁后复核静默窗口。窗口尚未结束或锁被占用时，安排下一次检查。窗口到期后用 `LRANGE` 读取当前列表，读取时保留消息。处理结束才按本轮实际接纳的 `messageId` 从列表移除对应项。未参与本轮的新输入留给后续任务。[列表读取与确认](../../src/channels/gateway/runtime/simple-merge.service.ts) · [工作任务](../../src/channels/gateway/runtime/message.processor.ts)
@@ -112,6 +114,8 @@ sequenceDiagram
 ### 4.1 锁与回合执行权
 
 聚合任务和恢复任务使用同一把按 `chatId` 区分的 Redis 锁。聚合工作进程获得 90 秒租约，持锁期间每 30 秒用自身令牌续期，锁冲突后安排 30 秒重检。待处理列表有 300 秒有效期，重检时可续期。数据库另按回合校验执行权。即使其他实例已取得聊天锁，也要等原回合的数据库租约到期，才能接管未完成的投递。
+
+执行模式下，[主聊回合](../../src/biz/reply-execution/reply-turns.service.ts)每分钟检查会话锁并续租数据库执行权。无法确认持有权时，当前执行者停止续租，取消本轮模型请求和重试等待，阻止新的工具调用、模型切换及回复投递。已经发出的请求仍按原动作凭证核实。工作进程等待在途处理结束，再交给[现有恢复流程](../../src/biz/reply-execution/README.md)处理未完成的义务。取消信号只在本轮进程内生效。
 
 ### 4.2 Worker 并发
 

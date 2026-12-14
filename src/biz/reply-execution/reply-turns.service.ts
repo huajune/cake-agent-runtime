@@ -1,4 +1,5 @@
 import { toErrorMessage } from '@infra/utils/error.util';
+import { withExecutionSignal } from '@infra/utils/execution-signal';
 import { businessTenant } from '@infra/supabase/business-tenant';
 import { randomUUID } from 'crypto';
 import { Injectable, Logger } from '@nestjs/common';
@@ -102,13 +103,21 @@ export class ReplyTurnsService {
   async withGenerationLease<T>(
     turn: ReplyTurn,
     assertOwned: (() => Promise<void>) | undefined,
-    work: () => Promise<T>,
+    work: (assertActive: () => Promise<void>) => Promise<T>,
   ): Promise<T> {
+    const controller = new AbortController();
     let renewing: Promise<void> | undefined;
+    const stop = (error: unknown): void => {
+      if (controller.signal.aborted) return;
+      clearInterval(timer);
+      controller.abort(new ReplyDeferredError('renew_not_confirmed', error));
+      this.logger.warn(`reply.renew_failed ${turn.logicalTurnId}: ${String(error)}`);
+    };
     const timer = setInterval(() => {
       if (renewing) return;
       renewing = (async () => {
         await assertOwned?.();
+        controller.signal.throwIfAborted();
         const current = await this.update(turn, REPLY_TURN_OPERATION.RENEW);
         if (
           current.status === REPLY_TURN_STATUS.SETTLED ||
@@ -116,16 +125,24 @@ export class ReplyTurnsService {
         )
           clearInterval(timer);
       })()
-        .catch((error: unknown) => {
-          this.logger.warn(`reply.renew_failed ${turn.logicalTurnId}: ${String(error)}`);
-        })
+        .catch(stop)
         .finally(() => {
           renewing = undefined;
         });
     }, 60_000);
     timer.unref();
+    const assertActive = async (): Promise<void> => {
+      controller.signal.throwIfAborted();
+      try {
+        await assertOwned?.();
+      } catch (error) {
+        stop(error);
+      }
+      controller.signal.throwIfAborted();
+    };
     try {
-      return await work();
+      // Wait for in-flight actions to finish recording evidence before releasing the worker.
+      return await withExecutionSignal(controller.signal, () => work(assertActive));
     } finally {
       clearInterval(timer);
       await renewing;

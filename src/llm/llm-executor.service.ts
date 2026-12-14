@@ -1,6 +1,8 @@
 import { boundedModelAttempts } from '@infra/config/constants/runtime-retry.constants';
 import { toErrorMessage } from '@infra/utils/error.util';
-import { sleep } from '@infra/utils/async.util';
+import { attachReplayEvidence } from '@infra/utils/action-receipt.util';
+import { currentExecutionSignal } from '@infra/utils/execution-signal';
+import { setTimeout as delay } from 'node:timers/promises';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
   Output,
@@ -144,6 +146,9 @@ export class LlmExecutorService {
       replyModelRoute,
       ...routeOptions
     } = options;
+    const signal = currentExecutionSignal(routeOptions.abortSignal);
+    signal?.throwIfAborted();
+    if (signal) routeOptions.abortSignal = signal;
     const plan = await this.resolveExecutionPlanWithOverrides(routeOptions, replyModelRoute);
     const executionStartMs = Date.now();
     const trail: LlmAttemptTrace[] = [];
@@ -158,9 +163,10 @@ export class LlmExecutorService {
     let carried: ResumableSteps | null = null;
     let attemptOrdinal = 0;
     const toolFence = new ToolReplayFence(toolReplayPolicy);
-    const fencedTools = toolFence.wrap(routeOptions.tools);
+    const fencedTools = toolFence.wrap(routeOptions.tools, signal);
     const attemptedProviders = new Set<string>();
     for (const modelId of this.iterateCandidateModels(plan)) {
+      signal?.throwIfAborted();
       const provider = modelId.split('/')[0];
       if (attemptedProviders.has(provider)) continue;
       if (replyModelRoute?.unavailableProviders.has(provider)) {
@@ -193,17 +199,20 @@ export class LlmExecutorService {
       previousModelId = modelId;
 
       for (let attempt = 1; attempt <= retryConfig.maxRetries; attempt += 1) {
+        signal?.throwIfAborted();
         const attemptStartMs = Date.now();
         attemptOrdinal += 1;
         const resumed = this.selectResumableSteps(carried);
         const completedSteps: LoopStep[] = [];
         onAttemptStart?.({ modelId, attempt, resumedStepCount: resumed.steps.length });
         try {
+          signal?.throwIfAborted();
           const result = await generateText({
             ...this.buildAttemptParams(params, resumed, modelId, completedSteps),
             model,
             maxRetries: 0,
           } as Parameters<typeof generateText>[0]);
+          signal?.throwIfAborted();
           this.assertUsableChatResult(result, plan.role);
           validateResult?.(result);
           trail.push({
@@ -244,6 +253,8 @@ export class LlmExecutorService {
             modelId,
           };
           toolFence.observe(carried.steps);
+          // Keep the outcome of any tool that started before the owner lost its lease.
+          if (signal?.aborted) throw attachReplayEvidence(signal.reason, toolFence.snapshot());
           const category = this.reliable.classifyError(err);
           if (category === 'provider_unavailable' || category === 'rate_limited')
             replyModelRoute?.unavailableProviders.add(provider);
@@ -267,7 +278,6 @@ export class LlmExecutorService {
             throw this.buildExhaustedError(plan, trail, lastRawError, toolFence.snapshot());
           }
 
-          if (routeOptions.abortSignal?.aborted) throw routeOptions.abortSignal.reason ?? err;
           if (!this.reliable.shouldRetry(category, attempt, retryConfig)) {
             break;
           }
@@ -279,7 +289,12 @@ export class LlmExecutorService {
             `${modelId} 重试 ${attempt}/${retryConfig.maxRetries}, 等待 ${backoff}ms` +
               (completedSteps.length > 0 ? `, 已完成 ${completedSteps.length} 步将续接` : ''),
           );
-          await sleep(backoff);
+          try {
+            await delay(backoff, undefined, { signal });
+          } catch (error) {
+            if (signal?.aborted) throw attachReplayEvidence(signal.reason, toolFence.snapshot());
+            throw error;
+          }
         }
       }
     }
@@ -320,8 +335,11 @@ export class LlmExecutorService {
       replyModelRoute,
       ...routeOptions
     } = options;
+    const signal = currentExecutionSignal(routeOptions.abortSignal);
+    signal?.throwIfAborted();
+    if (signal) routeOptions.abortSignal = signal;
     const toolFence = new ToolReplayFence(toolReplayPolicy);
-    routeOptions.tools = toolFence.wrap(routeOptions.tools);
+    routeOptions.tools = toolFence.wrap(routeOptions.tools, signal);
     const plan = await this.resolveExecutionPlanWithOverrides(routeOptions, replyModelRoute);
     const executionStartMs = Date.now();
     const trail: LlmAttemptTrace[] = [];
@@ -332,6 +350,7 @@ export class LlmExecutorService {
     let previousModelId: string | undefined;
     const attemptedProviders = new Set<string>();
     for (const modelId of this.iterateCandidateModels(plan)) {
+      signal?.throwIfAborted();
       const provider = modelId.split('/')[0];
       if (attemptedProviders.has(provider)) continue;
       if (replyModelRoute?.unavailableProviders.has(provider)) {
@@ -375,6 +394,7 @@ export class LlmExecutorService {
         try {
           for (;;) {
             const { value, done } = await probe.read();
+            signal?.throwIfAborted();
             if (done) throw new Error('Model stream closed before producing a response');
             if (value.type === 'error') throw value.error;
             if (value.type === 'abort') throw new Error(value.reason ?? 'Model stream aborted');
@@ -402,7 +422,7 @@ export class LlmExecutorService {
           err = new Error(String(error));
         }
         lastError = err;
-        if (routeOptions.abortSignal?.aborted) throw routeOptions.abortSignal.reason ?? err;
+        if (signal?.aborted) throw attachReplayEvidence(signal.reason, toolFence.snapshot());
         const category = this.reliable.classifyError(err);
         if (category === 'provider_unavailable' || category === 'rate_limited')
           replyModelRoute?.unavailableProviders.add(provider);
