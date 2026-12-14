@@ -99,7 +99,8 @@ async function main() {
     model: screen.model,
     threshold: screen.threshold,
     repeats,
-    archivedBaseline: 'docs/technical/jev-input-guard-eval-2026-12-03.csv',
+    archivedBaseline:
+      'https://github.com/huajune/cake-agent-runtime/blob/v11.24.0/docs/technical/jev-input-guard-eval-2026-12-03.csv',
     ...summarizeRuns(EVAL_CASES, runs),
   };
   const out = arg('out', '');

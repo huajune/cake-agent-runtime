@@ -4,7 +4,7 @@
 
 **最后更新** 2026-11-26（核对消息存储、查询及保留期）
 
-本文的消息排障路径按 #1588 和 #1589 联合代码说明。生产迁移进度见[联合迁移手册](../technical/runtime-storage-batch.md#基线与生产现状)。
+本文的消息排障路径按 #1588 和 #1589 联合代码说明。生产验收见[消息存储切换记录](../db/database-schema.md#消息存储切换记录)。
 
 ---
 
@@ -308,7 +308,7 @@ AnalyticsDashboardService
 | POST | `/analytics/clear` | 清空所有监控数据 | - |
 | POST | `/analytics/cache/clear?type=all\|metrics\|history\|agent` | 清除缓存 | - |
 
-中心访问回合完整请求、模型调用清单及单次原文均返回 HTTP 403。[消息接口](../../src/biz/message/message.controller.ts) · [中心访问范围](../../src/biz/center-dashboard/README.md#可见范围)
+中心访问回合完整请求、模型调用清单及单次原文均返回 HTTP 403。[消息接口](../../src/biz/message/message.controller.ts) · [中心访问范围](../product/organization-members-and-business-accounts.md#登录后如何确定数据和菜单)
 
 > API 默认启用 `ApiTokenGuard`，Dashboard 使用个人的 Supabase 访问令牌；自动化监控可使用服务端 `CAKE_MACHINE_API_TOKEN`。
 

@@ -1,6 +1,6 @@
 # 租户数据表与字段
 
-2026-11-26，按 Supabase 测试库系统目录核对。蛋糕的 `public` 有 34 张实体表，15 张有名为 `tenant_id` 的物理列，19 张采用其他归属方式或尚未落列。此处统计表结构，历史行的归属完整率须另按业务时间核对。Supabase 服务自身的 Auth、Storage、系统表以及 SQL 视图各自独立于这一口径。上期移出的策略历史保存在 `strategy_archive.strategy_config_changelog`，属于平台归档。[归档表的 7 个字段](database-schema.md#13-strategy_config_changelog---策略变更日志)
+2026-11-26，按 Supabase 测试库系统目录核对。蛋糕的 `public` 有 34 张实体表，15 张有名为 `tenant_id` 的物理列，19 张采用其他归属方式或尚未落列。此处统计表结构，历史行的归属完整率须另按业务时间核对。Supabase 服务自身的 Auth、Storage、系统表以及 SQL 视图各自独立于这一口径。上期移出的策略历史保存在 `strategy_archive.strategy_config_changelog`，属于平台归档。[归档表的 7 个字段](database-schema.md#13-策略逐字段变更归档)
 
 ## 本期新增的 7 张实体表
 

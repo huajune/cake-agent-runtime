@@ -176,10 +176,7 @@ function readBaseline(tasks: Task[]): Map<string, boolean> {
     throw new Error(
       'Historical inputs changed. Regenerate the baseline with the old rules before comparing scores.',
     );
-  const path = join(
-    __dirname,
-    '../../docs/technical/jev-output-guard-eval-2026-12-03/decisions.csv',
-  );
+  const path = join(__dirname, '../../tests/fixtures/jev-output-guard/decisions.csv');
   const archived = readFileSync(path, 'utf8');
   const samples = new Map(CASES.map((c) => [c.id, c]));
   const hits = new Map<string, boolean>();

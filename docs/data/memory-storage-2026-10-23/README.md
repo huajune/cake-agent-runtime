@@ -12,4 +12,9 @@
 
 物理空间 65,609,728 字节包含表、索引和 TOAST。CHECK 违规 0 只说明现有约束通过，不证明候选人陈述真实。工单指针非空不等于外部工单仍有效。
 
-相关说明：[现状与健康报告](../../product/memory-system-status-2026-10-23.md)、[设计与运行机制](../../architecture/memory-candidate-state-design.md)。
+## 如何解读
+
+本次快照中，Bot 关系档的身份、意向和摘要非空覆盖率分别为 10.80%、42.03% 和 52.72%。这些比例描述存储内容，不能用来计算识别准确率或招聘转化率。历史行与 Bot 关系行分开统计，组织迁移后的数据应重新核实分母。
+
+- 复核当时的样本、清理范围及验证过程可查 [10 月体检报告](https://github.com/huajune/cake-agent-runtime/blob/v11.23.2/docs/product/memory-system-status-2026-10-23.md)和[实施记录](https://github.com/huajune/cake-agent-runtime/blob/v11.23.2/docs/product/memory-audit-optimization-2026-10.md)。
+- 维护现行实现请查[记忆与候选人状态](../../architecture/memory-candidate-state-design.md)和[租户数据归属](../../db/tenant-schema.md)。

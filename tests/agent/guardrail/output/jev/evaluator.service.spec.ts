@@ -47,10 +47,7 @@ describe('出站 Jev 的真实调度和规则处置', () => {
 
   it('按分组对照的正确数接入 21 项更好和 1 项持平，每项只属于一组', () => {
     const csv = readFileSync(
-      resolve(
-        __dirname,
-        '../../../../../docs/technical/jev-output-guard-eval-2026-12-03/per-rule.csv',
-      ),
+      resolve(__dirname, '../../../../fixtures/jev-output-guard/per-rule.csv'),
       'utf8',
     );
     const wins: string[] = [],

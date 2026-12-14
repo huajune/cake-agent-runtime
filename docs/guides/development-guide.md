@@ -1,558 +1,68 @@
-# 开发指南
+# 本地开发与提交
 
-**最后更新**: 2026-03-25
+[仓库首页](../../README.md) · [项目规范](../../AGENTS.md) · [运行时架构](../architecture/agent-runtime-architecture.md) · 更新于 2026-12-14
 
-本文档提供完整的开发流程、最佳实践和团队协作规范。
+## 启动服务
 
-## 目录
-
-- [开发环境设置](#开发环境设置)
-- [开发流程](#开发流程)
-- [代码规范](#代码规范)
-- [Git 工作流](#git-工作流)
-- [测试指南](#测试指南)
-- [调试技巧](#调试技巧)
-- [常见问题](#常见问题)
-
----
-
-## 开发环境设置
-
-### 前置要求
-
-- **Node.js**: >= 20.x
-- **pnpm**: >= 10.x
-- **Git**: >= 2.x
-
-### 安装步骤
+在仓库根目录使用 Node.js 22 或更高版本。pnpm 版本取自 [package.json](../../package.json) 的 `packageManager`，前后端共用工作区和锁文件。
 
 ```bash
-# 1. 克隆项目
-git clone <repository-url>
-cd cake-agent-runtime
+node --version
+pnpm --version
+pnpm install --frozen-lockfile
+test -e .env.local || cp .env.example .env.local
+```
 
-# 2. 安装依赖
-pnpm install
+先填写本地配置，再启动服务。核对[配置示例](../../.env.example)与[启动校验](../../src/infra/config/env.validation.ts)，不要提交本地凭据。
 
-# 3. 配置环境变量
-cp .env.example .env
-# 编辑 .env 文件，填入必要配置
+| 用途 | 本地检查 |
+| --- | --- |
+| 模型与守卫 | 为各 `AGENT_*_MODEL` 角色配置对应供应商。Jev 凭据和不可用时的处理见[语义判定](../architecture/semantic-decision-taxonomy.md)。 |
+| 缓存与队列 | 缓存使用 `UPSTASH_REDIS_REST_URL` 和 `UPSTASH_REDIS_REST_TOKEN`。Bull 还需要 TCP 连接，依次检查 `UPSTASH_REDIS_TCP_URL`、`REDIS_URL`、`REDIS_HOST` 等连接参数。 |
+| 数据与登录 | 本地指向测试 Supabase。应用连接与迁移连接分别配置。后台使用员工会话，专用自动化凭据不交给浏览器。[账号初始化](../../src/biz/center-dashboard/README.md#环境初始化) |
+| 业务集成 | 按测试环境配置 Stride、DuLiDay 和所需的飞书能力。涉及发消息、工单或回写时，先确认目标环境与数据范围。 |
 
-# 4. 启动开发服务
+```bash
 pnpm run start:dev
 ```
 
-### Git Hooks 自动安装
+该命令先构建 `web/`，再启动 NestJS 文件监听。在另一个终端执行 `curl http://localhost:8585/agent/health` 检查服务。端口以本地 `PORT` 为准。开发 Dashboard 时另开终端运行 `pnpm run web:dev`。
 
-项目使用 **husky** 管理 Git hooks，`pnpm install` 时会自动安装：
+## 选择验证方式
 
-- **pre-commit**: 提交前自动运行 lint、format 和 test
-- **pre-push**: 禁止直接推送到 master 分支
+| 改动 | 从这里开始 |
+| --- | --- |
+| 单个行为 | `pnpm run test -- tests/agent/runner/agent-runner.service.spec.ts --watchman=false --runInBand`，按改动替换测试路径。 |
+| 依赖注入和模块注册 | `pnpm run test:di-smoke` |
+| Prompt、工具说明与业务规则 | 先读[维护流程](../../.agents/skills/maintain-business-rules/SKILL.md)，检查[规则台账](../prompt-rule-ledger.md)，执行 `pnpm run business-rules:validate` 和相关行为测试。 |
+| 质量指标 | `pnpm run quality-ledger:validate` 校验[指标台账](../quality-metrics-ledger.md)，指标名来自[评估口径](../architecture/agent-quality-evaluation.md)。 |
+| 数据库与查询 | 先读[查询与后台任务红线](../knowledge-base/15-数据库工程实践.md#查询与后台任务红线)。用 `pnpm run db:status:test` 核对测试库版本。迁移先在测试库验收，生产变更随对应代码版本发布。 |
+| 开发工具与权限 | `pnpm run tooling:test` 在临时仓库和模拟 MCP 服务中验证，不需要业务凭据。 |
+| 本地综合检查 | `pnpm run ci:static` 包括 lint、工具测试、类型、地理、词表、质量和业务规则校验。`pnpm run ci:check` 在此基础上执行构建和单测。 |
 
----
+只读检查用 `lint:check`、`format:check`、`typecheck`。`lint` 和 `format` 会修改源文件。连接真实模型的评测、飞书回写和数据库迁移各自有外部影响，先核对脚本入口与目标。
 
-## 开发流程
+[GitHub CI](../../.github/workflows/ci.yml) 对仅修改根目录的 README、AGENTS、CLAUDE 或文档导航和开发指南的 PR 检查空白差异。常规代码、业务规则、台账和混合变更执行完整检查，包括重复率、隔离 Redis 队列测试和模块装配。ESLint 已启用 Prettier 错误检查，无需重复扫描。
 
-### 1. 创建功能分支
+## 提交与评审
 
-```bash
-# 从 develop 分支创建新分支
-git checkout develop
-git pull origin develop
-git checkout -b feature/your-feature-name
-```
+1. 从 `develop` 建功能分支。用 `git status --short`、`git diff` 和 `git diff --cached` 区分本次改动与其他工作。只暂存和提交本任务涉及的路径，保留其他会话的 stash 和工作树。
+2. 使用带中文描述的 Conventional Commits。[提交前检查](../../.husky/pre-commit)只读暂存区中的 `src/**/*.ts`，用 ESLint 和内置的 Prettier 规则检查。部分暂存文件以暂存内容为准。[提交信息校验](../../.husky/commit-msg)检查标题。[推送前检查](../../.husky/pre-push)拦截直推受保护分支并检查提交差异，不在本机重复全量构建和测试。
+3. 日常 PR 目标为 `develop`，按[模板](../../.github/pull_request_template.md)填写运营说明、风险与验证。纯工程改动的运营说明写「无」。检查结果和批准应对应最新提交，详见[评审与批准机制](../infrastructure/codex-review-approval.md)。
+4. 正式发版通过 `develop → master` 的发布 PR。版本号、待发布元数据和变更日志由工作流维护。合并策略见[版本与发布指南](../workflows/version-release-guide.md)，上线和回滚见[部署指南](../workflows/deploy-guide.md)。
 
-分支命名规范：
+[共享规范](../../AGENTS.md)由三款工具共用。Claude Code 使用 `@AGENTS.md` 导入，项目权限在[仓库设置](../../.claude/settings.json)中。编辑不触发暂存或全仓格式化。变更协议、运行时或前端时按[工程规范](engineering-standards.md)自查。
 
-- `feature/xxx`: 新功能
-- `fix/xxx`: Bug 修复
-- `docs/xxx`: 文档更新
-- `refactor/xxx`: 代码重构
-- `test/xxx`: 测试相关
+## Claude Code 预览
 
-### 2. 开发代码
+[启动配置](../../.claude/launch.json)使用当前 Node 和 pnpm，后端端口 8080，前端 5175。常规开发使用 `backend` 和 `web`。
 
-```bash
-# 启动开发服务器（支持热重载）
-pnpm run start:dev
+`backend-prod-preview` 不自动提取 `.env.production` 的服务密钥。此入口只使用本机私有目录下的 `~/.config/cake-agent-runtime/preview.json`，与下方 MCP 文件使用相同的目录、权限和 `workspace` 约束。额外字段 `url` 和 `key` 分别填写预览专用 Supabase 地址和受限凭据。未配置时预览拒绝启动。预览开关会关闭相关后台任务，数据库权限仍取决于授予预览账号的权限，不要复用生产管理员密钥。
 
-# 修改代码...
+## 本机 MCP
 
-# 查看实时日志
-tail -f logs/combined-$(date +%Y-%m-%d).log
-```
+Claude Code 读取根目录 `.mcp.json`，Antigravity 的 `.agents/mcp_config.json` 链接到它，Codex 读取受信任项目的 `.codex/config.toml`。只给当前工作区配置 `feishu-mcp`、`supabase` 和 `upstash`，使用 Node 绝对路径启动[同一个入口](../../scripts/ai-tools/mcp.cjs)，两个参数依次为脚本绝对路径和服务名。三端配置均不存密钥，不随 Git 分发。Claude 本地只启用上述服务。
 
-### 3. 代码质量检查
-
-项目配置了 **Git hooks**，会在 commit 时自动运行：
-
-```bash
-# commit 时自动执行：
-# 1. lint-staged: 对暂存文件运行 eslint 和 prettier
-# 2. pnpm run test: 运行所有测试
-
-git add .
-git commit -m "feat: 添加新功能"
-```
-
-如果需要手动运行检查：
-
-```bash
-# 代码检查并自动修复
-pnpm run lint
-
-# 代码格式化
-pnpm run format
-
-# 运行测试
-pnpm run test
-
-# 测试覆盖率
-pnpm run test:cov
-```
-
-### 4. 提交代码
-
-遵循 [Conventional Commits](https://www.conventionalcommits.org/) 规范：
-
-```bash
-# 格式：<type>(<scope>): <subject>
-
-# 示例：
-git commit -m "feat: 添加候选人咨询场景"          # 新功能（次版本号 +1）
-git commit -m "fix: 修复消息发送失败问题"        # Bug 修复（修订号 +1）
-git commit -m "docs: 更新 API 文档"              # 文档更新
-git commit -m "refactor: 重构 Agent 服务"        # 代码重构
-git commit -m "test: 添加消息服务单元测试"       # 测试
-git commit -m "chore: 更新依赖版本"              # 构建/工具变更
-```
-
-**Commit Type 说明**：
-
-| Type       | 说明                             | 版本号变化 |
-| ---------- | -------------------------------- | ---------- |
-| `feat`     | 新功能                           | 次版本 +1  |
-| `fix`      | Bug 修复                         | 修订号 +1  |
-| `docs`     | 文档更新                         | 无         |
-| `style`    | 代码格式（不影响代码运行）       | 无         |
-| `refactor` | 重构（既不是新增功能也不是修复） | 无         |
-| `perf`     | 性能优化                         | 修订号 +1  |
-| `test`     | 添加或修改测试                   | 无         |
-| `chore`    | 构建过程或辅助工具的变动         | 无         |
-
-### 5. 推送代码
-
-```bash
-# 推送到远程分支
-git push origin feature/your-feature-name
-
-# 如果尝试推送 master 分支，Git hook 会阻止
-# ❌ git push origin master  # 被禁止
-```
-
-### 6. 创建 Pull Request
-
-1. 在 GitHub/GitLab 上创建 Pull Request
-2. 目标分支选择 `develop`
-3. 填写 PR 描述，说明改动内容
-4. 等待代码审查
-5. 审查通过后合并到 `develop`
-
----
-
-## 代码规范
-
-### TypeScript 规范
-
-项目使用 **ESLint** 和 **Prettier** 自动检查和格式化代码。
-
-**配置文件**：
-
-- `.eslintrc.js`: ESLint 规则
-- `.prettierrc`: Prettier 格式化规则
-
-**自动格式化**（推荐）：
-
-在 VS Code 中安装插件并配置保存时自动格式化：
-
-```json
-// .vscode/settings.json
-{
-  "editor.formatOnSave": true,
-  "editor.defaultFormatter": "esbenp.prettier-vscode",
-  "editor.codeActionsOnSave": {
-    "source.fixAll.eslint": true
-  }
-}
-```
-
-### 命名规范
-
-**文件命名**：
-
-- 模块文件：`kebab-case.module.ts`
-- 服务文件：`kebab-case.service.ts`
-- 控制器：`kebab-case.controller.ts`
-- 接口：`kebab-case.interface.ts`
-
-**代码命名**：
-
-- 类名：`PascalCase`
-- 接口：`PascalCase`
-- 变量/函数：`camelCase`
-- 常量：`UPPER_SNAKE_CASE`
-- 私有属性：`private readonly`
-
-**示例**：
-
-```typescript
-// ✅ 正确
-export class MessageService {
-  private readonly logger = new Logger(MessageService.name);
-
-  async sendMessage(content: string): Promise<void> {
-    // ...
-  }
-}
-
-// ❌ 错误
-export class message_service {
-  public Logger = new Logger('MessageService');
-
-  async SendMessage(Content: string): Promise<void> {
-    // ...
-  }
-}
-```
-
-### 注释规范
-
-**类和方法注释**：
-
-```typescript
-/**
- * 消息发送服务
- *
- * 职责：
- * 1. 通过托管平台发送消息给用户
- * 2. 支持单发和群发
- * 3. 处理消息发送失败重试
- */
-@Injectable()
-export class MessageSenderService {
-  /**
-   * 发送消息给指定用户
-   *
-   * @param token - 小组 token
-   * @param content - 消息内容
-   * @param toWxid - 目标微信 ID
-   * @returns 发送结果
-   */
-  async sendMessage(token: string, content: string, toWxid: string): Promise<boolean> {
-    // ...
-  }
-}
-```
-
-**复杂逻辑注释**：
-
-```typescript
-// ❌ 不要写显而易见的注释
-const count = messages.length; // 获取消息数量
-
-// ✅ 解释为什么这样做
-// 限制最多保留 30 条历史消息，避免上下文过长影响 AI 响应质量
-const recentMessages = messages.slice(-30);
-```
-
----
-
-## Git 工作流
-
-### 分支策略
-
-```
-master (主分支，生产环境)
-  ↑
-develop (开发分支)
-  ↑
-feature/xxx (功能分支)
-fix/xxx (修复分支)
-```
-
-**分支说明**：
-
-- **master**: 生产环境分支，只接受来自 `develop` 的合并
-- **develop**: 开发分支，所有功能分支合并到这里
-- **feature/xxx**: 功能开发分支，从 `develop` 创建
-- **fix/xxx**: Bug 修复分支，从 `develop` 创建
-
-### 版本发布流程
-
-```bash
-# 1. 将 develop 合并到 master
-git checkout master
-git pull origin master
-git merge develop
-
-# 2. 推送到远程（触发 CI/CD）
-git push origin master
-
-# 3. GitHub Actions 自动执行：
-#    - 分析 commits 更新版本号
-#    - 生成 CHANGELOG.md
-#    - 创建版本 tag (v1.2.3)
-#    - 触发部署流程
-```
-
-### Git Hooks
-
-项目使用 **husky** 配置了以下 hooks：
-
-#### pre-commit（提交前检查）
-
-自动运行：
-
-1. **lint-staged**: 对暂存区文件运行 eslint 和 prettier
-2. **pnpm run test**: 运行所有测试
-
-```bash
-# .husky/pre-commit
-#!/bin/sh
-. "$(dirname "$0")/_/husky.sh"
-
-# 对暂存区文件运行 lint 和 format
-echo "Running lint-staged..."
-pnpm exec lint-staged || exit 1
-
-# 运行测试
-echo "Running tests..."
-pnpm run test || exit 1
-
-echo "✅ All checks passed!"
-```
-
-#### pre-push（推送前检查）
-
-禁止直接推送到 master 分支：
-
-```bash
-# .husky/pre-push
-#!/bin/sh
-. "$(dirname "$0")/_/husky.sh"
-
-current_branch=$(git symbolic-ref HEAD | sed -e 's,.*/\(.*\),\1,')
-
-if [ "$current_branch" = "master" ]; then
-  echo "❌ ERROR: Direct push to master branch is not allowed!"
-  echo "Please create a feature branch and submit a pull request."
-  exit 1
-fi
-
-echo "✅ Pre-push check passed!"
-```
-
-#### 跳过 Hooks（紧急情况）
-
-```bash
-# 跳过 pre-commit 检查（不推荐）
-git commit --no-verify -m "emergency fix"
-
-# 跳过 pre-push 检查（不推荐）
-git push --no-verify origin feature/xxx
-```
-
----
-
-## 测试指南
-
-### 单元测试
-
-```bash
-# 运行所有测试
-pnpm run test
-
-# 监听模式（开发时推荐）
-pnpm run test:watch
-
-# 生成覆盖率报告
-pnpm run test:cov
-```
-
-### 编写测试
-
-**测试文件命名**：`*.spec.ts`
-
-**示例**：
-
-```typescript
-// message-sender.service.spec.ts
-import { Test, TestingModule } from '@nestjs/testing';
-import { MessageSenderService } from './message-sender.service';
-
-describe('MessageSenderService', () => {
-  let service: MessageSenderService;
-
-  beforeEach(async () => {
-    const module: TestingModule = await Test.createTestingModule({
-      providers: [MessageSenderService],
-    }).compile();
-
-    service = module.get<MessageSenderService>(MessageSenderService);
-  });
-
-  it('should be defined', () => {
-    expect(service).toBeDefined();
-  });
-
-  it('should send message successfully', async () => {
-    const result = await service.sendMessage('token', 'content', 'wxid_123');
-    expect(result).toBe(true);
-  });
-});
-```
-
-### API 测试
-
-使用 `api-test.http` 文件测试接口（需要 REST Client 插件）：
-
-```http
-### 健康检查
-GET http://localhost:8585/agent/health
-
-### 调试聊天（完整原始响应）
-POST http://localhost:8585/agent/debug-chat
-Content-Type: application/json
-
-{
-  "message": "你好",
-  "conversationId": "debug-001"
-}
-```
-
----
-
-## 调试技巧
-
-### VS Code 调试
-
-配置 `.vscode/launch.json`：
-
-```json
-{
-  "version": "0.2.0",
-  "configurations": [
-    {
-      "type": "node",
-      "request": "launch",
-      "name": "Debug NestJS",
-      "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["run", "start:dev"],
-      "console": "integratedTerminal"
-    }
-  ]
-}
-```
-
-使用方法：
-
-1. 在代码中设置断点（点击行号左侧）
-2. 按 `F5` 启动调试
-3. 程序会在断点处暂停
-
-### 日志调试
-
-```typescript
-// 使用 Logger
-import { Logger } from '@nestjs/common';
-
-export class MessageService {
-  private readonly logger = new Logger(MessageService.name);
-
-  async handleMessage(message: string) {
-    this.logger.log(`收到消息: ${message}`);
-    this.logger.debug(`详细信息: ${JSON.stringify(message)}`);
-    this.logger.error(`错误信息: ${error.message}`, error.stack);
-  }
-}
-```
-
-查看日志：
-
-```bash
-# 查看实时日志
-tail -f logs/combined-$(date +%Y-%m-%d).log
-
-# 查看错误日志
-tail -f logs/error-$(date +%Y-%m-%d).log
-
-# 过滤特定内容
-tail -f logs/combined-*.log | grep "MessageService"
-```
-
----
-
-## 常见问题
-
-### 端口被占用
-
-```bash
-# 查找占用端口的进程
-lsof -i :8585
-
-# 杀死进程
-kill -9 <PID>
-
-# 或修改 .env 中的 PORT
-PORT=8081
-```
-
-### 依赖安装失败
-
-```bash
-# 清理缓存重新安装
-pnpm store prune
-rm -rf node_modules
-pnpm install
-```
-
-### 热重载不工作
-
-```bash
-# 清理 dist 目录重新启动
-rm -rf dist
-pnpm run start:dev
-```
-
-### Git hooks 不生效
-
-```bash
-# 重新安装 husky
-rm -rf .husky
-pnpm exec husky init
-```
-
-### 测试失败
-
-```bash
-# 查看详细错误信息
-pnpm run test -- --verbose
-
-# 只运行特定测试文件
-pnpm run test -- message.service.spec.ts
-
-# 更新快照
-pnpm run test -- -u
-```
-
----
-
-## 相关文档
-
-- [README.md](../README.md) - 项目概览和快速开始
-- [消息服务架构](../architecture/message-service-architecture.md)
-- [版本与发布指南](../workflows/version-release-guide.md)
-
----
-
-**祝开发愉快！** 🚀
+- 凭据存放在当前用户的 `~/.config/cake-agent-runtime/mcp.json`。目录权限 `0700`，文件 `0600`。`workspace` 必须是当前仓库真实绝对路径。按服务名分别维护 `appId/appSecret`、`project/authorization`、`email/apiKey`。仅限可信代码和本机使用，勿在对话、命令参数、日志或提交中粘贴凭据。
+- 工作区只列出获准的查询工具，调用时再次校验。Supabase 固定项目并使用 `read_only=true`，Redis 只接受限定的读命令和数据库 ID。飞书不开放写入。客户端限制无法替代服务端密钥的最小权限管理。
+- 凭据更新后重新建立会话。用 `claude mcp list`、`codex mcp list` 和 Antigravity 项目设置中的 MCP Tools 核对服务。旧会话可能仍持有之前的连接和工具列表。生产写入、飞书通知等操作走独立且有明确授权的流程。

@@ -1,6 +1,6 @@
 # Agent 运行时架构
 
-**最后更新** 2026-11-25。本次核对企微消息接入、回合执行与投递恢复。横切能力地图初版为 10 月 15 日，其余专题沿用 9 月 11 日的核对结果。
+**最后更新** 2026-12-14，核对测试入口和出站审查。
 
 **面向**：研发、测试与运行时排障
 
@@ -32,7 +32,7 @@ flowchart TD
     E --> H["LlmExecutorService"]
     R --> H
     H --> I["Router → Reliable → Registry"]
-    E --> J["确定性 Output → Runner 有界 rewrite / replan → 二审"]
+    E --> J["本地与 Jev 审查 → 必要时修复一次并复审"]
     J --> K["TurnOutcome"]
     K --> B
     B --> L["Delivery + side-effect commit + TurnFinalizer"]
@@ -57,7 +57,7 @@ flowchart TD
 当前并非所有调用方都经过完整 `runInboundTurn`：
 
 - WeCom 生产入站调用 `AgentRunnerService.runInboundTurn()`，执行完整的输入守卫、生成、输出守卫和终态分类。
-- Test Suite / Debug 直接调用 `invokeReviewed()`（流式测试调用 `stream()`），复用生成与输出审查，但不自动获得 `runInboundTurn` 的输入预检、统一 `TurnOutcome` 分类和渠道 Replay / 投递语义。
+- 调试和非流式单条测试调用 `invokeReviewed()`，流式测试调用 `stream()`，多轮回放直接调用 `invoke()`。测试覆盖范围见[入口对比](../workflows/agent-call-chain-comparison.md)。
 - 主动复聊使用独立的 `ReengagementAgent.compose()` + `generateStructured()`，不复用主链 Generator、Preparation、Output Guardrail 或 `TurnFinalizer`；它只复用 LLM 执行层、部分记忆读取能力和 `TurnOutcome` 数据契约。
 
 Runner 的接口已经渠道中立；Nest 模块依赖尚未完全端口化：`AgentModule` 仍引用 WeCom 的
@@ -252,25 +252,18 @@ GeneratorAgent.invoke(params)
 
 ### 4.3 出站审查与修复
 
-`invokeReviewed()` 调用只含确定性规则的 `OutputGuardrailService`。规则按
-`replan > repair > observe > pass` 聚合；只有 observe 命中时，返回 `pass` 并保留
-命中记录。Output 只产出真实草稿审查、派生的 `repairMode` 和可选精确去重文本，不调用评审模型。
-旧 revise / block 都映射为 repair，原严格拒发属性由 `allowFailOpen: false` 独立保留。Runner 的
-`resolution: { outcome: reply | handoff | skipped, reasonCode? }` 表达处置，Trace 用 `finalOutcome`；
-advisory 不产生最终处置，旧记录按原阶段兼容读取。
-Runner 根据这些结果决定是否执行最多一次修复：
+`invokeReviewed()` 调用 `OutputGuardrailService`，按主题运行本地检查和 [Jev 语义判定](semantic-decision-taxonomy.md)。审查结果按 `replan > repair > observe > pass` 聚合。仅有观察命中时保留记录，返回 `pass`。Output 提供草稿审查、`repairMode` 和可选的去重文本。Runner 决定是否修复，最多一次。
 
-- rewrite：代码围栏、内部 reasoning、JSON 信封等封闭形态优先确定性剥离/拆封，其余交给
-  无工具的 `ReplyRepairAgent` 局部重写；
-- replan：首版没有已提交副作用时，用完全相同参数再调一次 Generator，不注入守卫反馈、
-  不裁工具集；已有副作用则拒绝重进、降级 rewrite 并告警；
-- 重生成若由真实工具明确短路为 `handoff/skipped`，优先保留工具终态，不伪造二审；纯无工具空产物仍按修复失败处理。其余产物接受确定性二审：rewrite 对账首版工具轨迹，replan 对账重生成版自己的工具轨迹；
-- 二审后比较结构、岗位极性、日期与已完成 booking 状态是否退化；机械剥离/拆封跳过比较，
-  replan 首版的违规岗位内容豁免结构与极性比较；
-- replan 首版不回退、二审不 fail-open，仍不过以 `replan_exhausted` 转人工；rewrite 按既有
-  风险分级收敛，已提交的工具副作用不重复执行；
-- 仅元叙述旁白时 skipped，保留已有工具意图、不新增介入；纯推理/工具残文直接 handoff；
-- 最终投递文本还会经过 `formatReply`。
+| 路径 | 处理方式 | 复审与收敛 |
+| --- | --- | --- |
+| `rewrite` | 对代码围栏、推理标签、JSON 信封优先机械拆封，其他情况由无工具的 `ReplyRepairAgent` 局部改写。 | 复用首版工具轨迹。机械拆封跳过退化比较，其他改写按规则风险决定能否放行。 |
+| `replan` | 沿用生成参数和工具集，不注入反馈。首版已提交业务动作时改用 `rewrite` 并告警。 | 用新草稿自己的工具轨迹复审。若仍未通过，以 `replan_exhausted` 转人工，不回退首版。 |
+
+真实工具明确短路为 `handoff` 或 `skipped` 时保留工具终态。没有工具结果且生成内容为空时按修复失败处理。其他修复产物复审后检查结构、岗位极性、日期和已完成预约的状态是否退化。重生成时，首版的违规岗位内容豁免结构与极性比较。
+
+纯元叙述旁白按 `skipped` 处理，保留已有工具意图。纯推理或工具残文转人工。最终投递文本再经过 `formatReply`。
+
+审查与最终处置分别记录。Runner 用 `resolution.outcome` 和原因码表达处置，Trace 用 `finalOutcome`，advisory 只有审查结果。历史 `revise` 和 `block` 按 `repair` 解释，严格拒发由 `allowFailOpen: false` 表达。
 
 出站入口用 `guard-context.service.ts` 准备事实，从 `topics/` 调度各场景，再用 `decision.ts` 计算处置。`output-rule-catalog.ts` 派生场景目录，`output/repeated-segments.ts` 在审查前精确去重，Runner 负责正文提取和发送格式。
 `reply-repair/` 拥有修复模型、上下文 provider、
@@ -439,7 +432,7 @@ tools 序列用于获得 Qwen 的隐式前缀缓存；命中量从 AI SDK
 | 作用域              | 当前内容                            | 生命周期 / 边界                                                                                | 存储                     |
 | ------------------- | ----------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------ |
 | short-term 消息窗口 | 原始对话                            | 滚动 7 天（锚点 = 最新连续咨询段的末条消息），再按 24,000 字符预算裁剪；300 条只是物理硬上限 | Supabase；Redis 热缓存   |
-| short-term 会话状态 | facts、岗位工作台、阶段指针         | 7 天；facts hash 多 12 小时沉淀余量                                                            | Redis                    |
+| short-term 会话状态 | facts、岗位工作台、阶段指针         | 7 天，事实和阶段指针另留 12 小时供沉淀读取                                                            | Redis                    |
 | episode             | 连续咨询切片                        | 闲置 7 天划界，不是独立层                                                                      | 无独立 key/表            |
 | long-term 关系档    | profile、job intent、最多 20 段摘要 | 持久；候选人 × bot 隔离                                                                        | Supabase + 2h Redis 缓存 |
 
@@ -596,19 +589,17 @@ Provider 专属 `providerOptions` 当前只承载 thinking / reasoning 配置；
 
 ## 11. 四个防线作用位：Input / Prompt / Tool / Output
 
-运行时防线共有四个作用位。Prompt 是生成侧防线；Input / Tool / Output 是具有确定性判定、动作拒绝
-或最终 veto 权的执行 guardrail。不能因为 Prompt 不负责最终拦截，就把它从架构防线中省略。
+Prompt 引导模型生成。Input、Tool 和 Output 分别决定是否进入生成、是否允许执行工具、草稿是否需要修复。
 
 | 防线   | 时机                      | 职责                                                                               | 权限边界                                |
 | ------ | ------------------------- | ---------------------------------------------------------------------------------- | --------------------------------------- |
 | Input  | Generator 前 / prepare 内 | 高危风险短路；Prompt Injection 追加 system 防护                                    | 可阻断整轮或硬化 system，不决定工具准入 |
 | Prompt | prepare / 模型生成前      | 用 identity、手册、渠道规范、策略红线、阶段策略、证据块和 final-check 引导首版生成 | 负责“教”和预防，不作为最终放行依据      |
 | Tool   | 工具执行前                | jobId provenance、precheck、身份、硬筛、拉群城市/时机等确定性门禁                  | 可拒绝动作或短路 loop，不审查最终文案   |
-| Output | 生成后、投递前            | 确定性规则裁决；Runner 执行必要的一次 repair                                        | 草稿验收，可 observe / repair / replan |
+| Output | 生成后、投递前            | 本地核对与 Jev 判定，Runner 按需修复一次                                        | 草稿验收，可 observe / repair / replan |
 
-四个作用位不是“都写一遍同一条规则”。Prompt 负责降低首次违规率，Tool 负责守住业务动作，Output 只拦
-可从生成结果与证据确定性判断的错误；同一约束若存在教/拦配对，必须在
-[Prompt 规则台账](../prompt-rule-ledger.md) 中互链，禁止多处漂移。
+Output 依据草稿、会话与工具证据判断违规。同一约束同时有生成指引和运行时拦截时，在
+[Prompt 规则台账](../prompt-rule-ledger.md) 中互链。
 
 本表描述 WeCom 主 Generator 链。独立主动复聊不自动继承这四层实现，必须在复聊 pipeline 中逐项
 提供等价的确定性停止条件、无工具物理边界、结构化输出协议和投递底账。
@@ -652,13 +643,9 @@ Provider 专属 `providerOptions` 当前只承载 thinking / reasoning 配置；
 
 ### 12.2 Test Suite 与 Evaluation
 
-- `src/evaluation/` 只提供通用 LLM 评分和对话解析，无 DB / HTTP。
-- `src/biz/test-suite/` 负责单条、多轮、批次、Bull 执行、fixture、导入回写、lineage 和流式观测。
-- 非流式 test-suite 通过 `callerKind=TEST_SUITE` 调用 `runner.invokeReviewed()`；可指定模型并
-  `disableFallbacks=true` 保证模型保真。它不自动执行 `runInboundTurn` 的 input guard / outcome 分类，也不
-  经过 WeCom Replay 与真实投递。
-- 流式 test-suite 调用 `runner.stream()`；Debug Controller 调用 `runner.invokeReviewed()` 并手动挂
-  `agent_start/end` 观测。调试结果不能当作完整生产消息闭环的等价验证。
+- [对话解析器](../../src/evaluation/conversation-parser.service.ts)拆分历史对话，`src/biz/test-suite/` 负责批次、执行、评审和回写。
+- 非流式单条和场景批次通过 `invokeReviewed()` 审查回复。调试接口也使用此入口。流式测试走 `stream()`，多轮回归用 `invoke()` 逐轮生成并记录结果。
+- 测试不会自动执行企微主聊的入站预检、重放、投递与人工介入提交。执行状态和质量评审分别记录。
 
 详见 [测试套件架构](./test-suite-architecture.md)。
 

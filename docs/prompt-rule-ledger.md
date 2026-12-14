@@ -1028,7 +1028,7 @@ b1ccff8f3 / 2d29d2a76 / cdd065947）；同批删除「真人手打过就停」�
 本节问题**不得**写进手册、final-check 或工具 description。业务口径归 HO-04 与 `handoff/risks.ts`。2026-12-04 删除五类旧关键词与正则。
 未命中或判定失败时进入 Agent loop。辱骂、投诉由 `raise_risk_alert` 接续，面试结果追问、主动要真人和残障披露由 `request_handoff` 接续。判据只写口径与反例类别，不放评测样本原句；改动须重跑
 `pnpm run eval:input-semantic-guard` 并重新标定阈值。建立于 2026-12-03（用户裁定，见
-`docs/technical/jev-input-guard-eval-2026-12-03.md`）。
+[入站评测与当日裁定](architecture/semantic-decision-taxonomy.md#入站转人工)）。
 
 | #   | 规则摘要                                                                                           | 来源                    | 加入       | 时效 |
 | --- | -------------------------------------------------------------------------------------------------- | ----------------------- | ---------- | ---- |

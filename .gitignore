@@ -64,11 +64,14 @@ scripts/agent-debug-response*.json
 .history
 *.history
 
-# Codex (if not needed in repo)
+# Legacy local Codex files
 .codex.md
 codex.config.yml
 
+# Local project MCP settings
 .mcp.json
+/.agents/mcp_config.json
+/.codex/config.toml
 
 tenant_token_cache.json
 user_token_cache.json

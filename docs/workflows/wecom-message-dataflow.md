@@ -104,7 +104,7 @@ replay 定局后，`TurnOutcomeInterventionService` 才提交最终 outcome 声�
 - `delivered=false` 时仍吸收用户事实，但不投影未送达的助手文本；
 - 处理锁释放前 `await whenSettled()`，避免下一个 job 与本轮记忆写入并发。
 
-turn-end 更新短期 facts、工作台与阶段相关投影，并刷新同一 chat 的 delayed consolidation job。闲置达到 3 天后，consolidation 将本段咨询沉淀为长期 profile、job intent 和一条 episodic 摘要。
+回合收尾更新会话事实、岗位工作台和阶段投影，并刷新本会话的延迟沉淀任务。默认闲置 7 天后，任务复核最新消息时间，再按本段咨询的证据更新长期档案和摘要。[沉淀与读写](../architecture/memory-architecture.md)
 
 ## 3. 容易混淆的边界
 
@@ -114,7 +114,7 @@ turn-end 更新短期 facts、工作台与阶段相关投影，并刷新同一 c
 
 ### 两层记忆不是两个 Redis key
 
-“两层”指作用域：short-term 与 long-term。short-term 内含 7 天消息窗口和 3 天会话状态；`turnHints` 是本轮 sidecar，episode 是沉淀计算边界，都不是独立存储层。
+短期记忆包括消息窗口和会话状态，长期记忆按候选人与托管账号的关系保存。消息窗口、会话状态有效期、闲置沉淀间隔分别配置，默认均为 7 天。事实缓存和阶段指针另留 12 小时供沉淀读取。`turnHints` 仅在本轮生效，episode 用于划分咨询段。[配置定义](../../src/memory/memory.config.ts)
 
 ### `currentUserMessage`
 

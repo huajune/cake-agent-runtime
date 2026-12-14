@@ -1,7 +1,6 @@
 # 蛋糕记忆与候选人状态：设计、数据结构与运行机制
 
-> 核查日期：2026-10-23。本文以 v11.14.1 已发布代码为基线；本地记忆、收资及 preparation 目录与该标签无差异。PR #1456 的测试基础设施改动不算生产行为。
-> 面向产品、后端与 Agent 同事。运行数据和健康判断见[现状报告](../product/memory-system-status-2026-10-23.md)。示例都是虚构结构，不包含真实候选人。
+> 供产品和研发查阅。示例使用虚构数据。涉及存储规模的统计见[带日期的汇总快照](../data/memory-storage-2026-10-23/README.md)。2026-12-14 核对组织边界、长期档案和摘要读取。
 
 ## 1. 设计目标：按事实归属拆分状态
 
@@ -58,7 +57,9 @@ flowchart TB
 
 ## 3. 身份、范围与数据存储
 
-### 3.1 四种键的范围
+### 3.1 同一组织内的四种范围
+
+先按[业务归属](../product/organization-members-and-business-accounts.md#一条消息的归属与权限)确定 `tenantId`。下列身份均在同一组织内解释。
 
 - **人**：`corpId + userId`，用于共享预约指针和人级工单关系。
 - **人 × 托管账号**：再加稳定的 `botUserId`（企微 wecomUserId），用于长期语义记忆隔离。轮换的 `imBotId` 是渠道标识，不能代替主键。
@@ -67,13 +68,14 @@ flowchart TB
 
 ### 3.2 长期表的实际数据库设计
 
-2026-10-23 生产 schema 核查：`agent_long_term_memories` 共 13 列。
+长期记忆的写入契约见[存储实现](../../src/memory/stores/supabase.store.ts)与[组织记忆迁移](../../supabase/migrations/20261123123000_tenant_memories.sql)。
 
 | 列 | 类型／可空 | 结构与职责 |
 | --- | --- | --- |
 | id | uuid，NOT NULL | 行标识 |
-| corp_id / user_id | text，NOT NULL | 租户和候选人 |
-| bot_user_id | text，可空 | 非空为 bot 关系行；空为 legacy 共享行 |
+| tenant_id | text，可空 | 业务所属组织，历史归属不足时留空 |
+| corp_id / user_id | text，NOT NULL | 企微企业和候选人 |
+| bot_user_id | text，可空 | 非空为托管账号关系行，空为候选人共享行 |
 | semantic_profile | jsonb，NOT NULL | 9 字段身份信封对象；字段可 null |
 | semantic_job_intent | jsonb，可空 | 11 个长期意向字段的稀疏信封对象 |
 | episodic_session_summaries | jsonb，NOT NULL | 裸 SummaryEntry 数组，最多 20 段 |
@@ -83,7 +85,7 @@ flowchart TB
 | active_booking_versions | jsonb，NOT NULL | 每工单 occurred_at／deleted 与 reset_at，防旧投影复活 |
 | created_at / updated_at | timestamptz，NOT NULL | 行创建／变更时间，不能代替每个事实的时间 |
 
-关系行唯一约束是 `(corp_id,user_id,bot_user_id)`。普通 PostgreSQL UNIQUE 允许多个 NULL，因此额外用 `(corp_id,user_id) WHERE bot_user_id IS NULL` 的部分唯一索引保证共享行唯一。另有 bot 关系检索、更新时间等索引。不能仅看到 bot_user_id 为 NULL 就认定应删除：共享工单、metadata、冻结旧记忆和水位均可能有价值。
+`(tenant_id, corp_id, user_id, bot_user_id)` 使用 `UNIQUE NULLS NOT DISTINCT`。同一组织、企业和候选人最多有一行 `bot_user_id IS NULL` 的共享记录。该行可保存预约指针等有效信息。按托管账号召回的档案与共享记录分开读取。
 
 JSONB 适合少量结构化字段与每候选人聚合读写；它不意味着无 schema。TypeScript/Zod、写入 RPC 与已验证 CHECK 共同约束。高频报表不要反复展开全历史 JSONB，应该用有界查询或预聚合。
 
@@ -96,6 +98,7 @@ erDiagram
   LEGACY_SHARED_ROW ||--o{ EXTERNAL_WORK_ORDER : "关联引用，非数据库外键"
   COLLECTION_FORM ||--o| EXTERNAL_WORK_ORDER : "成功后记录工单号"
   BOT_RELATION_MEMORY {
+    text tenant_id
     text corp_id
     text user_id
     text bot_user_id
@@ -123,7 +126,7 @@ erDiagram
 
 ### 3.3 Redis 与内存结构
 
-以下 key 省略环境前缀，生产实际有命名空间隔离。
+下表只写业务键的后缀。组织内的完整键以 `{env}:tenant:{encodedTenantId}:` 开头。详见[租户业务键](../db/redis-schema.md#租户业务键)。
 
 | Key／对象 | 结构 | 默认物理 TTL／上限 |
 | --- | --- | --- |
@@ -192,7 +195,7 @@ sequenceDiagram
   participant J as 沉淀 Worker
   C->>M: onTurnStart
   M->>M: 消息窗口、facts、stage、长期档案并行读取
-  M-->>P: semantic + 会话状态 + 可选最近摘要
+  M-->>P: 身份和意向 + 会话状态
   P->>P: 本轮线索、公证投影、工单快照、Prompt
   P->>T: 模型调用可用工具
   T->>T: 确定性校验，单据持久化，真实动作回执
@@ -205,7 +208,7 @@ sequenceDiagram
   J->>M: 先身份／意向，再摘要与水位
 ```
 
-回合开始的最近摘要只在会话缺失或距离上次已满沉淀间隙的回访首轮提供，正文最多 300 码点；连续回合不重复加，更多历史由 recall_history 拉取。Prompt 展示可以含待确认信息，工具默认只 unwrap high 的长期身份；消费门槛不同是有意设计。
+回合开始读取当前咨询段的消息与会话状态，结合长期身份和意向。历史咨询摘要由 `recall_history` 按需读取。[记忆读取接口](../../src/memory/memory.service.ts)
 
 回合末按最终投递结局处理，不能把未真正发送的助手内容投影成已告知候选人的事实。岗位池、焦点、已展示岗位分别维护；池中前 10 条保留完整摘要、后 20 条精简，裁剪不会用“忘记已展示”来换空间。
 
@@ -273,33 +276,16 @@ booking 要求本轮 ready_to_book、真实召回岗位和有效表单。外发 
 
 ### 7.4 动作恢复与预约版本
 
-`agent_action_records` 是外部动作的持久记录能力，和一轮内存 TurnLedger 不同。部署默认 ACTION_EXECUTION_MODE=observe：观察记录不等于执行凭据，也不会据此跳过原有调用；execute 才启用对应执行保护。本次没有核验生产实时开关，因此这里只描述代码能力，不宣称生产已启用 execute。预约指针保留 work_order_id、linked_at、job_id 和已提交的 interview_time；后者是提交时快照，工单当前面试时间仍以海绵查询为准。
+`agent_action_records` 持久保存外部动作，`TurnLedger` 记录本轮工具行为。观察档的记录不能充当已派发凭据。切换与恢复要求见[动作记录与恢复](runtime-capabilities.md#外部动作与恢复)。
 
 `active_booking_versions` 按工单保存 occurred_at／deleted，另有 reset_at。投影 RPC 采用行锁、原事件时间、成功行动记录检查与墓碑；过期恢复不能重新添加已经被更新取消的预约。同版本删除优先于 set，较新工单不被旧 reset 清掉，活动列表当前封顶 10 项，版本墓碑不能随列表裁剪随便丢弃。
 
-## 8. 健康评估与文档维护结论
-
-最新 34,916 行中现有 CHECK 违规 0；bot 关系档身份非空覆盖 10.80%、意向 42.03%、摘要 52.72%。这描述存储构成，不是识别准确率或转化率。metadata 空 2,017 行，其中 2,012 行是 legacy、当前 bot 关系行 5 行，属于关联信息遗留。健康证未知的 19,286 个 bot 关系行包含尚未进入收资的情况，不能据此认定漏采或故障；应按应采集人群另行评估，不用猜测填满。
-
-本轮发现并更新的项目说明：候选人档案 3 天旧 TTL、stage 物理 TTL、摘要纯工具消费、意向整组覆盖、摘要二态、收资缺快照须先 query、实施记录仍称生产未迁移等。架构文档新增指向 CandidateProgress 与版本保护的入口。
-
-个人知识库同步情况：
-
-| 内容 | 核查结论与处理范围 |
-| --- | --- |
-| 状态所有权、权威来源与生命周期 | 保留原论述，补齐 CandidateProgress／行动许可、stage 物理 TTL 和当前边界 |
-| 收资、事实与记忆：证据与冲突裁决 | 将整组覆盖改为字段时间合并；补 metadata、四态、首轮摘要与三态沉淀 |
-| 收资与预约事务状态机 | 补齐只读进度入口、表单和业务真相分离、指针版本保护 |
-| Excalidraw 图谱与交互 HTML | 后续已原位同步 05／11／12／13／14 五张可编辑图，保留布局并补齐当前语义；其余图与旧交互 HTML 未全面重审 |
-
-未来应先量化发布后抽取成本、沉淀积压、首轮摘要使用效果和多窗口差异，再决定替换模型、移出会话锁、统一候选人进度时间窗。已有约束和 5 条业务回归不足以证明全业务健康；对于表单丢失、外部状态未知、行动恢复异常，需要独立告警与证据链。
-
-## 9. 可核查实现入口
+## 8. 可核查实现入口
 
 - [Memory 规范](../../src/memory/README.md)、[配置](../../src/memory/memory.config.ts)、[长期类型](../../src/memory/long-term/long-term.types.ts)、[短期类型](../../src/memory/short-term/short-term.types.ts)。
 - [生命周期](../../src/memory/lifecycle.service.ts)、[沉淀](../../src/memory/long-term/consolidation.service.ts)、[时效事实](../../src/memory/temporal-facts.ts)、[健康证四态](../../src/resolution/candidate/health-certificate-state.ts)。
 - [表单域设计](collection-form-machine.md)、[表单结构](../../src/resolution/collection/form.types.ts)、[当轮账本](../../src/agent/generator/preparation/turn-ledger.ts)。
 - [候选人进度](../../src/biz/candidate-progress/README.md)、[进度服务](../../src/biz/candidate-progress/services/candidate-progress.service.ts)、[上下文装配](../../src/agent/generator/preparation/booking-context-loader.service.ts)。
-- [事实完整性迁移](../../supabase/migrations/20261023160000_memory_fact_integrity.sql)、[预约投影版本](../../supabase/migrations/20261021130000_version_booking_projections.sql)、[持久行动记录](../technical/runtime-action-records.md)。
+- [事实完整性迁移](../../supabase/migrations/20261023160000_memory_fact_integrity.sql)、[预约投影版本](../../supabase/migrations/20261021130000_version_booking_projections.sql)、[持久行动记录](runtime-capabilities.md#外部动作与恢复)。
 
 文档是实现的解释，不能反过来覆盖代码或证明生产变更完成。本次只修改说明材料，不更改业务逻辑、生产数据、发布状态或 PR 审批策略。
