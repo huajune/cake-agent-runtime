@@ -1,4 +1,4 @@
-import { MessageWorkerManagerService } from '@channels/wecom/message/runtime/message-worker-manager.service';
+import { MessageWorkerManagerService } from '@channels/gateway/runtime/message-worker-manager.service';
 
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 

@@ -1,16 +1,11 @@
 ---
 name: architect-review-handoff
-description: >-
-  跨模型双工协作工作流（本代理担任架构师与验收官，GPT/Codex 等外部执行代理负责编码交付）。
-  当用户要求：出改造方案、写开工文档、拆工作包或 PR 切片给 GPT/Codex 去实现、
-  将问题簇/需求/BadCase 整理成可直接派发执行的蓝图；
-  或者要求检查、审查、验收 GPT/Codex 提交的改动、分支、diff 或 PR，核实红线并给出返工指令时，
-  务必使用本 skill。即使用户只说“给个方案让 gpt 去改”“写开工文档”“帮我看看 gpt 改得对不对/有没有漏”也要激活。
+description: 为跨工具交接编写可执行的工作包，或按蓝图验收已有分支、PR 与实现，核对边界、证据及遗漏。普通编码无需启动交接。
 ---
 
 # 架构出方案 + 验收检查（双工协作）
 
-本 skill 固化「**我负责深度研判、出精确开工文档与最终验收检查；GPT/Codex 负责按包实现、补测试与提 PR**」的双工协作流程，确保执行方不凭猜测写代码、不返工、不破坏仓库红线，且验收环节能抓出隐蔽遗漏与副作用。
+明确设计、实现、验收各自的交付物。只有用户要求交接时才准备给执行方的指令，外发和委派另按授权处理。
 
 ## 模式识别
 
@@ -27,7 +22,7 @@ description: >-
 
 1. **锁定代码基线**：确认当前仓库路径、分支、`HEAD` commit 与最新 tag，明确本任务默认**只读研判**（除非用户显式要求改代码，否则不修改业务代码）。
 2. **加载本仓契约**：按需核对：
-   - 协作与编码入口：`CLAUDE.md`、`AGENTS.md`、`.github/PULL_REQUEST_TEMPLATE.md`；
+   - 协作与编码入口见 `AGENTS.md`、`docs/guides/engineering-standards.md` 和 `.github/pull_request_template.md`。
    - 架构与设计原则：`docs/principles/rules-vs-semantics-design-philosophy.md`（P1–P11）、`docs/principles/bitter-lessons.md`（L1–L12）；
    - 业务规则与 Prompt 台账：`docs/business-rules/README.md`、`docs/prompt-rule-ledger.md`、`.agents/skills/maintain-business-rules/SKILL.md`。
 3. **保护敏感信息**：产出的开工文档、审查报告和派发指令中，脱敏真实候选人姓名、11 位手机号、密钥与生产凭据。
@@ -47,7 +42,7 @@ description: >-
 
 2. **前置暴露待拍板决策（Decision Gates）**
    - 凡涉及产品口径、合规边界、历史业务基线冲突或数据契约取舍，不要替用户擅自拍板，也不要因此阻塞全盘进度。
-   - 在文档顶部用醒目提示块列出 **2–4 条需人类确认的决策**，并写清「默认合规方案」与「哪些工作包不依赖这些决策、可立即开工」。
+   - 只列影响实施且必须由用户裁定的问题。其余按现有约束推进，注明关键假设。
 
 3. **按 PR 粒度切分工作包（建议 1 WP = 1 PR）**
    - 按风险、改动面、依赖顺序排优先级（通常：`WP0 清账` → `P0 止血/死循环/事实错乱` → `P1 极低风险快赢/主链路补强` → `P2 长尾`）。

@@ -128,7 +128,7 @@ curl -X POST 'https://open.feishu.cn/open-apis/contact/v3/users/batch_get_id?use
 | `src/infra/feishu/services/alert.service.ts`                       | 告警发送、节流控制               |
 | `src/infra/feishu/services/webhook.service.ts`                     | Webhook 签名、HTTP 发送          |
 | `src/infra/feishu/services/card-builder.service.ts`                | 飞书卡片构建（Markdown、@人）    |
-| `src/channels/wecom/message/services/pipeline.service.ts`          | 降级告警、投递失败告警触发点     |
+| `src/channels/gateway/ingress/message-processing-failure.service.ts`          | 降级告警、投递失败告警触发点     |
 | `src/tools/duliday-interview-booking.tool.ts`                      | 面试预约通知                     |
 | `src/tools/invite-to-group.tool.ts`                                | 群满员告警                       |
 | `src/biz/group-task/services/notification-sender.service.ts`       | 群任务预览/汇总通知              |

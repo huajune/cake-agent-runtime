@@ -2,6 +2,14 @@
 
 Codex 官方 Connector 负责审查代码，`Codex Review Approval` 工作流负责把可核验的无问题结果转换成 GitHub `APPROVE`。只使用 GitHub 自动提供的 `GITHUB_TOKEN`，不需要 OpenAI API key、Codex 登录凭证或新的第三方账号。
 
+## 分支与检查
+
+日常改动向 `develop` 提交 PR，发布按[版本流程](../workflows/version-release-guide.md)进入 `master`。本地钩子、GitHub 检查、正式批准分别核对。
+
+- [CI Checks](../../.github/workflows/ci.yml)处理指向 `develop` 和 `master` 的 PR。先看运行记录中的检查范围。发布元数据等特定路径可能走轻量检查，具体条件看 `Detect CI scope`。
+- 检查长期等待时，先比对 PR 当前提交与检查关联的提交，再核对触发事件、目标分支和仓库保护规则。仓库内的工作流定义不能证明远端规则已启用。
+- [批准工作流](../../.github/workflows/codex-review-approval.yml)通过[批准脚本](../../scripts/codex-review-approval.js)核验证据。批准不能代替 CI，工作流也不会自动合并。
+
 ## 通过条件
 
 - 同仓库、非草稿、未关闭、目标 `develop` 的 PR。
@@ -39,7 +47,7 @@ Actions 日志和 step summary 会说明本轮是否提交批准，以及未批�
 
 ## Claude 保留与恢复
 
-旧 `.github/workflows/ai-code-review.yml` 和已有 Claude secret 保留；旧工作流在 GitHub Actions 处禁用。只有在最新 Codex 证据确认无问题并正式批准后，才清理旧 Claude 自动化失败留下的固定文案 Request changes；不删除评审历史，不清理实质性问题。
+备用的 [Claude 评审工作流](../../.github/workflows/ai-code-review.yml)读取[仓库评审规则](../../.github/review-rules.md)。当前启用状态在 GitHub Actions 中核实。只有在最新 Codex 证据确认无问题并正式批准后，才清理旧 Claude 自动化失败留下的固定文案 Request changes。不删除评审历史，不清理实质性问题。
 
 Claude 账号恢复后：先停用 `Codex Review Approval`，按需要关闭 Codex 网页自动评审，再启用旧 `AI Code Review`，手动选择一个 PR 验证；只有 OAuth 已失效时才更新原 secret。不同时启用两套自动裁决流程。
 

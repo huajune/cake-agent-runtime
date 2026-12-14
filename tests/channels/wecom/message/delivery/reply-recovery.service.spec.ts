@@ -9,8 +9,8 @@ import { ReplyRecoveryLeaseService } from '@biz/reply-execution/reply-recovery-l
 import type { ReplyTurn } from '@biz/reply-execution/reply-execution.types';
 import { CronRunnerService } from '@infra/queue/cron-runner.service';
 import { IncidentReporterService } from '@observability/incidents/incident-reporter.service';
-import { ReplyWorkflowService } from '@channels/wecom/message/application/reply-workflow.service';
-import { ReplyRecoveryService } from '@channels/wecom/message/delivery/reply-recovery.service';
+import { ReplyWorkflowService } from '@channels/gateway/ingress/reply-workflow.service';
+import { ReplyRecoveryService } from '@channels/gateway/delivery/reply-recovery.service';
 
 const NOW = Date.parse('2026-11-04T07:00:00.000Z');
 

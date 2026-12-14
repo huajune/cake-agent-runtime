@@ -1,5 +1,5 @@
 import { BotGroupResolverService } from '@biz/ops-events/services/bot-group-resolver.service';
-import type { BotService } from '@channels/wecom/bot/bot.service';
+import type { BotService } from '@channels/adapters/wecom-stride/bot/bot.service';
 
 describe('BotGroupResolverService', () => {
   const service = new BotGroupResolverService();

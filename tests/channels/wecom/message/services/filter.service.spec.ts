@@ -1,11 +1,11 @@
 import { ActionPermitService } from '@biz/action-permit/services/action-permit.service';
 import { Test, TestingModule } from '@nestjs/testing';
-import { MessageFilterService, FilterReason } from '@wecom/message/application/filter.service';
+import { MessageFilterService, FilterReason } from '@channels/gateway/session/filter.service';
 import { GroupBlacklistService } from '@biz/hosting-config/services/group-blacklist.service';
 import { CandidateBlacklistService } from '@biz/candidate-blacklist/services/candidate-blacklist.service';
 import { UserHostingService } from '@biz/user/services/user-hosting.service';
 import { AlertNotifierService } from '@notification/services/alert-notifier.service';
-import { EnterpriseMessageCallbackDto } from '@wecom/message/ingress/message-callback.dto';
+import { InboundMessage } from '@channels/gateway/contracts/inbound-message';
 import { MessageSource, MessageType, ContactType } from '@enums/message-callback.enum';
 import {
   CandidateBlacklistFilterRule,
@@ -17,7 +17,7 @@ import {
   SelfMessageFilterRule,
   SourceMessageFilterRule,
   SupportedMessageTypeFilterRule,
-} from '@wecom/message/application/filter-rules/message-filter.rules';
+} from '@channels/gateway/session/filter-rules/message-filter.rules';
 
 describe('MessageFilterService', () => {
   let service: MessageFilterService;
@@ -40,7 +40,7 @@ describe('MessageFilterService', () => {
     sendAlert: jest.fn(),
   };
 
-  const validMessageData: EnterpriseMessageCallbackDto = {
+  const validMessageData: InboundMessage = {
     orgId: 'org-123',
     token: 'token-123',
     botId: 'bot-123',

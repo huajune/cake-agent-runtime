@@ -2,7 +2,7 @@
 
 > 本文列出消息处理时读写的数据。收发架构、恢复时序和按段续投递的版本边界见[企微消息服务架构](../architecture/message-service-architecture.md#主聊收发时序)。
 >
-> 关键实现：[message](../../src/channels/wecom/message)、[agent](../../src/agent)、[memory](../../src/memory)、[monitoring](../../src/biz/monitoring)。
+> 关键实现：[渠道入口](../../src/channels/README.md)、[agent](../../src/agent)、[memory](../../src/memory)、[monitoring](../../src/biz/monitoring)。
 
 ## 1. 数据落点
 
@@ -24,7 +24,7 @@ Redis key 的完整字段、TTL 和所有者见 [Redis 数据模型](../db/redis
 ## 2. 主时序
 
 ```text
-WeCom callback
+Stride callback → StrideWebhookService → ChannelGatewayService
   → intake 过滤、去重、写 user 历史、创建单消息流水
   → pending list + delayed job
   → quiet-window worker 取得 chat 处理锁
@@ -38,6 +38,7 @@ WeCom callback
       → TurnOutcome
   → 未固定输入回合时，符合条件可合入新输入并重放，最多 3 次
   → 按最终 outcome 投递回复、沉默或转人工，执行该结局要求的业务动作
+  → 文本发送经 ChannelRouter 按原连接交给 StrideAdapter，记录各段受理结果
   → 用实际投递结果结算 TurnFinalizer
   → 按本轮接纳的消息 ID 确认输入，等待 turn-end 落盘，释放处理锁
 ```
@@ -104,7 +105,7 @@ replay 定局后，`TurnOutcomeInterventionService` 才提交最终 outcome 声�
 - `delivered=false` 时仍吸收用户事实，但不投影未送达的助手文本；
 - 处理锁释放前 `await whenSettled()`，避免下一个 job 与本轮记忆写入并发。
 
-turn-end 更新短期 facts、工作台与阶段相关投影，并刷新同一 chat 的 delayed consolidation job。闲置达到 3 天后，consolidation 将本段咨询沉淀为长期 profile、job intent 和一条 episodic 摘要。
+回合收尾更新会话事实、岗位工作台和阶段投影，并刷新本会话的延迟沉淀任务。默认闲置 7 天后，任务复核最新消息时间，再按本段咨询的证据更新长期档案和摘要。[沉淀与读写](../architecture/memory-architecture.md)
 
 ## 3. 容易混淆的边界
 
@@ -114,7 +115,7 @@ turn-end 更新短期 facts、工作台与阶段相关投影，并刷新同一 c
 
 ### 两层记忆不是两个 Redis key
 
-“两层”指作用域：short-term 与 long-term。short-term 内含 7 天消息窗口和 3 天会话状态；`turnHints` 是本轮 sidecar，episode 是沉淀计算边界，都不是独立存储层。
+短期记忆包括消息窗口和会话状态，长期记忆按候选人与托管账号的关系保存。消息窗口、会话状态有效期、闲置沉淀间隔分别配置，默认均为 7 天。事实缓存和阶段指针另留 12 小时供沉淀读取。`turnHints` 仅在本轮生效，episode 用于划分咨询段。[配置定义](../../src/memory/memory.config.ts)
 
 ### `currentUserMessage`
 
@@ -129,12 +130,12 @@ turn-end 更新短期 facts、工作台与阶段相关投影，并刷新同一 c
 
 | 职责               | 文件                                                                                                                        |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------- |
-| Intake             | [accept-inbound-message.service.ts](../../src/channels/wecom/message/application/accept-inbound-message.service.ts)         |
-| pending 与静默窗口 | [simple-merge.service.ts](../../src/channels/wecom/message/runtime/simple-merge.service.ts)                                 |
-| Worker             | [message.processor.ts](../../src/channels/wecom/message/runtime/message.processor.ts)                                       |
-| 主编排与 replay    | [reply-workflow.service.ts](../../src/channels/wecom/message/application/reply-workflow.service.ts)                         |
+| Intake             | [accept-inbound-message.service.ts](../../src/channels/gateway/ingress/accept-inbound-message.service.ts)         |
+| pending 与静默窗口 | [simple-merge.service.ts](../../src/channels/gateway/runtime/simple-merge.service.ts)                                 |
+| Worker             | [message.processor.ts](../../src/channels/gateway/runtime/message.processor.ts)                                       |
+| 主编排与 replay    | [reply-workflow.service.ts](../../src/channels/gateway/ingress/reply-workflow.service.ts)                         |
 | Agent outcome      | [agent-runner.service.ts](../../src/agent/runner/agent-runner.service.ts)                                                   |
 | Replay 判定        | [turn-outcome.ts](../../src/agent/runner/turn-outcome.ts)                                                                   |
 | Turn-end 收口      | [turn-finalizer.ts](../../src/agent/runner/turn-finalizer.ts)                                                               |
-| 请求观测           | [wecom-message-observability.service.ts](../../src/channels/wecom/message/telemetry/wecom-message-observability.service.ts) |
+| 请求观测           | [wecom-message-observability.service.ts](../../src/channels/gateway/telemetry/wecom-message-observability.service.ts) |
 | 记忆生命周期       | [lifecycle.service.ts](../../src/memory/lifecycle.service.ts)                                                               |

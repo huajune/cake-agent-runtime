@@ -1,20 +1,22 @@
-import { GroupRouteCredentialsService } from '@wecom/message/credentials/group-route-credentials.service';
+import { ChannelGatewayService } from '@channels/gateway/ingress/channel-gateway.service';
+import { GroupRouteCredentialsService } from '@channels/adapters/wecom-stride/credentials/group-route-credentials.service';
 import { ReplyTurnsRepository } from '@biz/reply-execution/reply-turns.repository';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
-import { MessageService } from '@wecom/message/message.service';
-import { SimpleMergeService } from '@wecom/message/runtime/simple-merge.service';
-import { MessageDeduplicationService } from '@wecom/message/runtime/deduplication.service';
-import { MessagePipelineService } from '@wecom/message/application/pipeline.service';
+import { StrideWebhookService } from '@channels/adapters/wecom-stride/ingress/stride-webhook.service';
+import { SimpleMergeService } from '@channels/gateway/runtime/simple-merge.service';
+import { MessageDeduplicationService } from '@channels/gateway/runtime/deduplication.service';
+import { MessagePipelineService } from '@channels/gateway/ingress/pipeline.service';
 import { MessageTrackingService } from '@biz/monitoring/services/tracking/message-tracking.service';
-import { WecomMessageObservabilityService } from '@wecom/message/telemetry/wecom-message-observability.service';
-import { EnterpriseMessageCallbackDto } from '@wecom/message/ingress/message-callback.dto';
+import { WecomMessageObservabilityService } from '@channels/gateway/telemetry/wecom-message-observability.service';
+import { InboundMessage } from '@channels/gateway/contracts/inbound-message';
 import { MessageType, ContactType, MessageSource } from '@enums/message-callback.enum';
-import { MessageRuntimeConfigService } from '@wecom/message/runtime/message-runtime-config.service';
+import { MessageRuntimeConfigService } from '@channels/gateway/runtime/message-runtime-config.service';
 import { STRIDE_PRIMARY_CONNECTION, VERIFIED_HOSTING_ROUTE } from '@/types/hosting-route';
 
-describe('MessageService', () => {
-  let service: MessageService;
+describe('StrideWebhookService', () => {
+  let service: StrideWebhookService;
+  let gateway: ChannelGatewayService;
   const replyRecords = { appendCallback: jest.fn() };
   const config = { get: jest.fn() };
   const groupCredentials = { verifyCallback: jest.fn() };
@@ -54,7 +56,7 @@ describe('MessageService', () => {
     syncSnapshot: jest.fn().mockResolvedValue(undefined),
   };
 
-  const validMessageData: EnterpriseMessageCallbackDto = {
+  const validMessageData: InboundMessage = {
     orgId: 'org-123',
     token: 'token-123',
     botId: 'bot-123',
@@ -75,7 +77,8 @@ describe('MessageService', () => {
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
-        MessageService,
+        StrideWebhookService,
+        ChannelGatewayService,
         { provide: ReplyTurnsRepository, useValue: replyRecords },
         { provide: ConfigService, useValue: config },
         { provide: GroupRouteCredentialsService, useValue: groupCredentials },
@@ -88,7 +91,8 @@ describe('MessageService', () => {
       ],
     }).compile();
 
-    service = module.get<MessageService>(MessageService);
+    gateway = module.get(ChannelGatewayService);
+    service = module.get<StrideWebhookService>(StrideWebhookService);
     jest.clearAllMocks();
     replyRecords.appendCallback.mockReset().mockResolvedValue(true);
     config.get.mockReset().mockReturnValue('token-123');
@@ -120,7 +124,7 @@ describe('MessageService', () => {
 
   describe('onModuleInit', () => {
     it('should read current toggle states from runtime config', async () => {
-      await service.onModuleInit();
+      await gateway.onModuleInit();
 
       expect(mockRuntimeConfigService.isAiReplyEnabled).toHaveBeenCalled();
       expect(mockRuntimeConfigService.isMessageMergeEnabled).toHaveBeenCalled();
@@ -128,6 +132,25 @@ describe('MessageService', () => {
   });
 
   describe('handleMessage', () => {
+    it('overwrites untrusted connection fields without granting verified source evidence', async () => {
+      const message = {
+        ...validMessageData,
+        token: 'incorrect',
+        connectionId: 'forged',
+        [VERIFIED_HOSTING_ROUTE]: { connectionId: 'forged' },
+      };
+      expect(service.handleMessage(message)).toEqual({
+        success: true,
+        message: 'Message received',
+      });
+      await Promise.resolve();
+      expect(mockPipelineService.execute).toHaveBeenCalledWith(
+        expect.objectContaining({ connectionId: STRIDE_PRIMARY_CONNECTION }),
+      );
+      expect(message[VERIFIED_HOSTING_ROUTE]).toBeUndefined();
+      expect(replyRecords.appendCallback).not.toHaveBeenCalled();
+    });
+
     it.each([{ token: 'token-456' }, { token: '' }, { _apiType: 'group' as const }])(
       'does not treat an unverified callback as terminal evidence: %j',
       async (override) => {
@@ -371,7 +394,7 @@ describe('MessageService', () => {
     });
 
     beforeEach(async () => {
-      await service.onModuleInit();
+      await gateway.onModuleInit();
     });
 
     const flushAsync = () => new Promise((resolve) => setImmediate(resolve));

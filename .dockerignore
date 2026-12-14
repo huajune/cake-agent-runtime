@@ -7,6 +7,11 @@ dashboard/node_modules
 .env.*
 .env.local
 .env.*.local
+.mcp.json
+.agents/mcp_config.json
+.codex/config.toml
+tenant_token_cache.json
+user_token_cache.json
 logs
 *.log
 .DS_Store

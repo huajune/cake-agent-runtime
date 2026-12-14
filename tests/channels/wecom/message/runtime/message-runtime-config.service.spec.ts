@@ -1,5 +1,5 @@
 import { DEFAULT_AGENT_REPLY_CONFIG } from '@biz/hosting-config/types/hosting-config.types';
-import { MessageRuntimeConfigService } from '@channels/wecom/message/runtime/message-runtime-config.service';
+import { MessageRuntimeConfigService } from '@channels/gateway/runtime/message-runtime-config.service';
 
 describe('MessageRuntimeConfigService', () => {
   const configCallbacks: {

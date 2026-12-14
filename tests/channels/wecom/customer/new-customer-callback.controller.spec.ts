@@ -1,5 +1,5 @@
-import { NewCustomerCallbackController } from '@wecom/customer/new-customer-callback.controller';
-import { NewCustomerCallbackService } from '@wecom/customer/new-customer-callback.service';
+import { NewCustomerCallbackController } from '@channels/adapters/wecom-stride/customer/new-customer-callback.controller';
+import { NewCustomerCallbackService } from '@channels/adapters/wecom-stride/customer/new-customer-callback.service';
 
 describe('NewCustomerCallbackController', () => {
   let handleNewCustomer: jest.Mock;

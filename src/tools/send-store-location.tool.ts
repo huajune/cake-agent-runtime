@@ -10,8 +10,8 @@ import { publicAiInterviewRemark } from './booking/booking-reply-format.util';
 import { Logger } from '@nestjs/common';
 import { tool } from 'ai';
 import { z } from 'zod';
-import { MessageSenderService } from '@channels/wecom/message-sender/message-sender.service';
-import { SendMessageType } from '@channels/wecom/message-sender/dto/send-message.dto';
+import { LocationSender } from '@channels/gateway/contracts/location-sender';
+import { SendMessageType } from '@enums/send-message.enum';
 import { GeocodingService } from '@infra/geocoding/geocoding.service';
 import type { GeocodeCandidate } from '@infra/geocoding/geocoding.types';
 import { SpongeService } from '@sponge/sponge.service';
@@ -248,7 +248,7 @@ function extractFloorHint(storeAddress: string | null): string | null {
 
 export function buildSendStoreLocationTool(
   spongeService: SpongeService,
-  messageSenderService: MessageSenderService,
+  messageSenderService: LocationSender,
   geocodingService?: GeocodingService,
   actions?: ToolActionService,
 ): ToolBuilder {

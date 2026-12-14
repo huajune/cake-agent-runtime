@@ -7,7 +7,7 @@ import {
 import type { Job } from 'bull';
 import type { ReengagementSessionState } from '@memory/recall.types';
 import { CandidateProgressService } from '@biz/candidate-progress/services/candidate-progress.service';
-import { DeliveryFailureError } from '@wecom/message/types';
+import { DeliveryFailureError } from '@channels/gateway/contracts';
 import { ReengagementHostingRecoveryService } from '@agent/reengagement/hosting-recovery.service';
 import { ActionPermitService } from '@biz/action-permit/services/action-permit.service';
 

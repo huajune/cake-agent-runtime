@@ -1,6 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { ChatController } from '@wecom/chat/chat.controller';
-import { ChatService } from '@wecom/chat/chat.service';
+import { ChatController } from '@channels/adapters/wecom-stride/chat/chat.controller';
+import { ChatService } from '@channels/adapters/wecom-stride/chat/chat.service';
 
 describe('ChatController', () => {
   let controller: ChatController;

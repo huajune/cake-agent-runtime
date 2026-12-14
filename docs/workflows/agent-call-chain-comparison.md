@@ -27,9 +27,9 @@ PreparationService.prepare
   → Prompt sections + tools
 GeneratorAgent.invoke / stream
   → 模型多步工具循环（默认最多 5 steps）
-AgentRunner.invokeReviewed（非流式审查链）
+仅经过 AgentRunner.invokeReviewed 的入口继续
   → Output Guard
-  → 最多一次 ReplyRepairAgent
+  → 最多一次改写或重新生成，再复审
 ```
 
 Prompt section 终序、`FINAL_CHECK_RULES` 和工具注册规则在所有场景中共用；`callerKind` 只决定历史来源、策略源、图片/外部补料等场景差异。
@@ -38,12 +38,12 @@ Prompt section 终序、`FINAL_CHECK_RULES` 和工具注册规则在所有场景
 
 | 维度          | 企微生产                                                                            | 单条/批量测试                            | 流式测试                                                | 多轮回归                     |
 | ------------- | ----------------------------------------------------------------------------------- | ---------------------------------------- | ------------------------------------------------------- | ---------------------------- |
-| 历史来源      | `MessageWindowService`：滚动 7 天（锚点 = 上次开口）、24,000 字符预算、300 条硬上限 | 请求 history + 可选 memory fixture       | 请求 messages，由前端会话维护                           | 数据集逐轮累积的 history     |
+| 历史来源      | `MessageWindowService` 在当前咨询段内从末条消息回看 7 天、24,000 字符预算、300 条硬上限 | 请求 history + 可选 memory fixture       | 请求 messages，由前端会话维护                           | 数据集逐轮累积的 history     |
 | 策略源        | released                                                                            | 默认 testing，可显式选择                 | testing                                                 | testing                      |
 | 模型 fallback | 按生产角色路由                                                                      | `disableFallbacks: true`，让失败可见     | `disableFallbacks: true`                                | `disableFallbacks: true`     |
-| Output Guard  | `runInboundTurn()` 内完整执行                                                       | `invokeReviewed()` 完整执行              | stream 只走生成流；适合交互调试，不作为出站守卫验收替代 | 当前 `invoke()` 完整执行审查 |
+| Output Guard  | `runInboundTurn()` 内完整执行                                                       | `invokeReviewed()` 完整执行              | `stream()` 仅用于生成和交互调试 | `invoke()` 直接生成，跳过 Runner 出站审查 |
 | Replay        | 有，最多 3 次                                                                       | 无                                       | 无                                                      | 无                           |
-| 投递          | 企微分段与拟人延迟                                                                  | 返回 JSON / 写测试记录                   | SSE / AI SDK UI stream                                  | 写执行记录并评分             |
+| 投递          | 企微分段与拟人延迟                                                                  | 返回 JSON / 写测试记录                   | SSE / AI SDK UI stream                                  | 写执行记录，另行逐轮评审             |
 | turn-end      | `TurnFinalizer` 按真实投递结局结算                                                  | 测试服务显式执行并读取 post-turn fixture | stream 完成时由 generator 自触发                        | 每轮显式执行                 |
 
 ## 4. 生产链路的额外编排
@@ -63,7 +63,7 @@ Prompt section 终序、`FINAL_CHECK_RULES` 和工具注册规则在所有场景
 - memory fixture 会先 reset/seed 指定的 `(corpId, userId, sessionId, botUserId)`，运行后再读回状态；它不是生产记忆的复制品。
 - 单条测试为图片合成 `imageMessageIds`，确保 `save_image_description` 的注册条件与生产一致。
 - 流式测试的首要目标是展示增量文本、工具与 reasoning；需要验证最终守卫 outcome 时应使用非流式单条/批量路径。
-- 多轮回归按数据集显式 history 重放，不依赖生产的 7 天消息窗口。
+- 多轮回归按样本历史重放。`AgentRunnerService.invoke()` 直接调用 `generator.invoke()`。需要验证审查与修复时，将目标轮次和必要上下文转成[独立场景测试](../guides/test-suite-guide.md#场景测试)。
 - 测试默认关闭模型 fallback，避免主模型失败被备用模型掩盖；这与生产可用性策略不同。
 
 ## 6. 身份与隔离
@@ -81,7 +81,7 @@ Prompt section 终序、`FINAL_CHECK_RULES` 和工具注册规则在所有场景
 
 | 职责          | 文件                                                                                                |
 | ------------- | --------------------------------------------------------------------------------------------------- |
-| 生产主编排    | [reply-workflow.service.ts](../../src/channels/wecom/message/application/reply-workflow.service.ts) |
+| 生产主编排    | [reply-workflow.service.ts](../../src/channels/gateway/ingress/reply-workflow.service.ts) |
 | Runner        | [agent-runner.service.ts](../../src/agent/runner/agent-runner.service.ts)                           |
 | Preparation   | [preparation.service.ts](../../src/agent/generator/preparation/preparation.service.ts)              |
 | Generator     | [generator.agent.ts](../../src/agent/generator/generator.agent.ts)                                  |

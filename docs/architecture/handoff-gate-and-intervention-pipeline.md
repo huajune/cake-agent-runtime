@@ -345,7 +345,7 @@ TurnOutcomeInterventionService.commit(outcome, context);
 | 托管暂停                    | `src/biz/user/services/user-hosting.service.ts`                    |
 | 飞书人工介入通知            | `src/notification/services/general-handoff-notifier.service.ts`    |
 | 飞书卡片渲染                | `src/notification/renderers/general-handoff-card.renderer.ts`      |
-| 企微最终提交入口            | `src/channels/wecom/message/application/reply-workflow.service.ts` |
+| 企微最终提交入口            | `src/channels/gateway/ingress/reply-workflow.service.ts` |
 
 主要回归测试：
 

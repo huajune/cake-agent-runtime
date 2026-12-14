@@ -1,6 +1,6 @@
 # 候选人档案域架构
 
-**最后更新**：2026-10-23
+**最后更新** 2026-12-14，核对长期档案的组织隔离。
 **代码居所**：`src/resolution/{candidate,notary,turn-hints,brand,geo}/`、`src/memory/`、
 `src/agent/generator/preparation/`
 
@@ -114,7 +114,7 @@ consolidation 安全余量。
 
 ### 5.2 Long-term profile
 
-长期关系档按 `(corpId, userId, botUserId)` 隔离：
+长期档案先按业务组织隔离，组织内再按 `(corpId, userId, botUserId)` 定位。[唯一键与共享行](../db/database-schema.md#5-agent_long_term_memories---用户长期记忆)
 
 - booking 成功写 high；
 - consolidation 写 medium；
@@ -168,7 +168,7 @@ tools/collection → memory → Redis / Supabase
 2. 工具拿到错线索：查 `ToolBuildContext` 与 `TurnLedger`；
 3. 下一轮记住未说过的话：查 `TurnFinalizer` 与 session facts 准入；
 4. 报名重复或字段错写：查 collection form、字段值提案审计与 recap；
-5. 长期档案串 bot：查稳定 `botUserId` 与三维关系隔离；
+5. 长期档案串账号时，核对业务组织、企微企业、候选人与稳定的 `botUserId`。
 6. booking payload 异常：只查持久表单与本轮 ready 凭据，不从 Prompt 或 profile 反推。
 
 ## 10. 相关文档

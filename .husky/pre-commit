@@ -1,6 +1,5 @@
-# 对暂存区文件运行 lint 和 format
-echo "🔍 Running lint and format on staged files..."
-npm run lint || exit 1
-npm run format || exit 1
+#!/bin/sh
+set -eu
 
-echo "✅ Pre-commit checks passed!"
+# The index can contain only part of a file. Never format or stage the working tree here.
+node scripts/quality/check-staged.cjs

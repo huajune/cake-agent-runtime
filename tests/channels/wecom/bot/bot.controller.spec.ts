@@ -1,6 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { BotController } from '@wecom/bot/bot.controller';
-import { BotService } from '@wecom/bot/bot.service';
+import { BotController } from '@channels/adapters/wecom-stride/bot/bot.controller';
+import { BotService } from '@channels/adapters/wecom-stride/bot/bot.service';
 
 describe('BotController', () => {
   let controller: BotController;

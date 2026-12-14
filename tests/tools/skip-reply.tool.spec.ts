@@ -1,5 +1,5 @@
 import { buildSkipReplyTool, isShortConfirmationMessage } from '@tools/skip-reply.tool';
-import { MessageParser } from '@/channels/wecom/message/utils/message-parser.util';
+import { MessageParser } from '@channels/gateway/utils/message-parser.util';
 import { TOOL_ERROR_TYPES } from '@tools/shared/tool-error-types';
 import { ToolBuildContext } from '@shared-types/tool.types';
 import { createToolContext, mergeToolContext } from '../helpers/tool-context.fixture';

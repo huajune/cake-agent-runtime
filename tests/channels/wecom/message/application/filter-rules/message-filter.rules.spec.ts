@@ -7,8 +7,8 @@ import {
   SelfMessageFilterRule,
   SourceMessageFilterRule,
   SupportedMessageTypeFilterRule,
-} from '@channels/wecom/message/application/filter-rules/message-filter.rules';
-import { EnterpriseMessageCallbackDto } from '@channels/wecom/message/ingress/message-callback.dto';
+} from '@channels/gateway/session/filter-rules/message-filter.rules';
+import { InboundMessage } from '@channels/gateway/contracts/inbound-message';
 import { FilterReason } from '@enums/message-filter.enum';
 import { ContactType, MessageSource, MessageType } from '@enums/message-callback.enum';
 
@@ -153,9 +153,7 @@ describe('MessageFilterRules', () => {
   });
 });
 
-function createMessage(
-  overrides: Partial<EnterpriseMessageCallbackDto> = {},
-): EnterpriseMessageCallbackDto {
+function createMessage(overrides: Partial<InboundMessage> = {}): InboundMessage {
   return {
     orgId: 'corp-1',
     token: 'token-1',
@@ -178,5 +176,5 @@ function createMessage(
     externalUserId: 'external-1',
     _apiType: 'enterprise',
     ...overrides,
-  } as EnterpriseMessageCallbackDto;
+  } as InboundMessage;
 }

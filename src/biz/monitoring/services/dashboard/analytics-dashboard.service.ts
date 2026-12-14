@@ -37,7 +37,7 @@ import { UserHostingService } from '@biz/user/services/user-hosting.service';
 import { DailyStatsAggregatorService } from '../projections/daily-stats-aggregator.service';
 import { HourlyStatsAggregatorService } from '../projections/hourly-stats-aggregator.service';
 import { MessageTrackingService } from '../tracking/message-tracking.service';
-import { MessageProcessor } from '@wecom/message/runtime/message.processor';
+import { MessageProcessor } from '@channels/gateway/runtime/message.processor';
 import {
   calculateDashboardTimeRanges,
   getDashboardTimeRangeCutoff,

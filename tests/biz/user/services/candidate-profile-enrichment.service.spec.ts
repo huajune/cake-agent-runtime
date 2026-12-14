@@ -1,19 +1,19 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { CandidateProfileEnrichmentService } from '@biz/user/services/candidate-profile-enrichment.service';
-import { CustomerService } from '@wecom/customer/customer.service';
+import { CustomerDetailProvider } from '@biz/user/providers/customer-detail.provider';
 
 describe('CandidateProfileEnrichmentService', () => {
   let service: CandidateProfileEnrichmentService;
   const getCustomerDetailV2 = jest.fn();
 
-  const mockCustomerService = { getCustomerDetailV2 } as unknown as CustomerService;
+  const mockCustomerService = { getCustomerDetailV2 } as unknown as CustomerDetailProvider;
 
   beforeEach(async () => {
     getCustomerDetailV2.mockReset();
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         CandidateProfileEnrichmentService,
-        { provide: CustomerService, useValue: mockCustomerService },
+        { provide: CustomerDetailProvider, useValue: mockCustomerService },
       ],
     }).compile();
 

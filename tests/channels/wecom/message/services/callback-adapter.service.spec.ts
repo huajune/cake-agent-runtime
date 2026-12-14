@@ -1,13 +1,13 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { HttpException } from '@nestjs/common';
-import { MessageCallbackAdapterService } from '@wecom/message/ingress/callback-adapter.service';
-import { GroupMessageCallbackDto } from '@wecom/message/ingress/message-callback.dto';
+import { MessageCallbackAdapterService } from '@channels/adapters/wecom-stride/ingress/callback-adapter.service';
+import { GroupMessageCallbackInput } from '@channels/adapters/wecom-stride/ingress/message-callback.schema';
 import { MessageSource, MessageType, ContactType } from '@enums/message-callback.enum';
 
 describe('MessageCallbackAdapterService', () => {
   let service: MessageCallbackAdapterService;
 
-  const validGroupCallback: GroupMessageCallbackDto = {
+  const validGroupCallback: GroupMessageCallbackInput = {
     messageId: 'grp-msg-123',
     chatId: 'chat-123',
     contactName: 'Alice',

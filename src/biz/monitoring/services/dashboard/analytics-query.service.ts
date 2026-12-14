@@ -22,7 +22,7 @@ import { MonitoringErrorLogRepository } from '../../repositories/error-log.repos
 import { UserHostingService } from '@biz/user/services/user-hosting.service';
 import type { UserActivityAggregate } from '@biz/user/types/user.types';
 import { MessageTrackingService } from '../tracking/message-tracking.service';
-import { MessageProcessor } from '@wecom/message/runtime/message.processor';
+import { MessageProcessor } from '@channels/gateway/runtime/message.processor';
 import * as os from 'os';
 import {
   calculateDashboardTimeRanges,

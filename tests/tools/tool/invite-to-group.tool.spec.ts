@@ -12,7 +12,7 @@ import { GroupInviteService } from '@biz/group-task/services/group-invite.servic
 import { BusinessTenantResolver } from '@infra/supabase/business-tenant';
 import { GroupResolverService } from '@biz/group-task/services/group-resolver.service';
 import { GroupMembershipService } from '@biz/group-task/services/group-membership.service';
-import { RoomService } from '@channels/wecom/room/room.service';
+import { GroupInvitationChannel } from '@biz/group-task/providers/group-channel.provider';
 import { MemoryService } from '@memory/memory.service';
 import { OpsEventsRecorderService } from '@biz/ops-events/services/ops-events-recorder.service';
 import { OpsNotifierService } from '@notification/services/ops-notifier.service';
@@ -133,7 +133,7 @@ describe('buildInviteToGroupTool', () => {
           },
         },
         { provide: GroupMembershipService, useValue: groupMembership },
-        { provide: RoomService, useValue: mockRoomService },
+        { provide: GroupInvitationChannel, useValue: mockRoomService },
         { provide: MemoryService, useValue: mockMemoryService },
         { provide: OpsEventsRecorderService, useValue: mockOpsEventsRecorder },
         { provide: OpsNotifierService, useValue: mockOpsNotifier },

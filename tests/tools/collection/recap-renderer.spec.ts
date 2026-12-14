@@ -1,4 +1,4 @@
-import { MessageSplitter } from '@channels/wecom/message/utils/message-splitter.util';
+import { MessageSplitter } from '@channels/gateway/utils/message-splitter.util';
 import { createForm, type ContractFieldDef } from '@resolution/collection/form.types';
 import { applyFieldValueProposal } from '@resolution/collection/form-writes';
 import { renderRecap } from '@tools/collection/recap-renderer';

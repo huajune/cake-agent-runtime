@@ -137,7 +137,7 @@ const AUXILIARY_PROMPTS: readonly PromptSurface[] = [
   { id: 'reengagement-scenarios', source: 'src/agent/reengagement/scenario-registry.ts' },
   {
     id: 'image-description',
-    source: 'src/channels/wecom/message/application/image-description.service.ts',
+    source: 'src/channels/gateway/ingress/image-description.service.ts',
   },
   { id: 'memory-extraction-schema', source: 'src/memory/short-term/short-term.types.ts' },
   { id: 'memory-consolidation', source: 'src/memory/long-term/consolidation.service.ts' },

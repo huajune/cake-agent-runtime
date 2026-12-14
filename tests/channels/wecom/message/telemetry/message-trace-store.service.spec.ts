@@ -1,5 +1,5 @@
-import { MessageTraceStoreService } from '@channels/wecom/message/telemetry/message-trace-store.service';
-import { RedisKeyBuilder } from '@channels/wecom/message/runtime/redis-key.util';
+import { MessageTraceStoreService } from '@channels/gateway/telemetry/message-trace-store.service';
+import { RedisKeyBuilder } from '@channels/gateway/runtime/redis-key.util';
 
 describe('MessageTraceStoreService', () => {
   const redisService = {

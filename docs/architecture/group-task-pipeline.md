@@ -45,7 +45,7 @@
 │                                                                            │
 │ SEND（每群一个，幂等发送）                                                   │
 │   ├─ 日内幂等键 group-task:sent:{type}:{YYYYMMDD}[-场次]:{groupId}          │
-│   │    （48h TTL；仅成功后写入，失败可重试；跨 exec 生效 → 补发不重发成功群）│
+│   │    （有效期 48 小时，成功后写入。已有尝试时核实原任务结果）│
 │   ├─ bot 级串行锁 group-task:bot-dispatch-lock:{imBotId}                    │
 │   │    （TTL 20 分钟，owner token + Lua 原子释放；Bull named processor 的   │
 │   │      concurrency 非 job 名级隔离，同 bot 串行只靠这把锁）+ 锁内复查幂等  │
@@ -64,7 +64,7 @@
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
-**故障恢复**：所有阶段 job 持久化在 Redis，部署重启/进程崩溃后由 Bull stalled recovery 迁回 waiting 续跑，整次推送不会被部署窗口"腰斩"。旧版"进程内一把 Redis 分布式锁（TTL 5 分钟）+ 同步循环发送"的模型已被本队列链路取代。
+**故障恢复**　Bull 将失去锁的任务按预算重新排队。发送处理器先查原任务的发送尝试和当日成功键，已派发但结果不明时停下核对。[中断后的处理](runtime-capabilities.md#群任务与复聊)
 
 ## 四种策略
 
@@ -81,11 +81,13 @@
 
 ### 确定性 jobId 去重
 
-plan 层 cron 触发按"类型+分钟级 UTC+场次"生成 jobId，同分钟重复触发返回已存在 job；prepare/send 按 `{execId}:prepare:{groupKey}` / `{execId}:send:{imRoomId}`，重试与重复入队天然幂等。
+定时任务的 plan 步骤按类型、UTC 分钟和场次生成 `jobId`。prepare 和 send 分别用 `{execId}:prepare:{groupKey}`、`{execId}:send:{imRoomId}` 避免同次执行重复入队。对外发送还要检查发送记录。
 
 ### 日内发送幂等（48h）
 
-send 成功后写 `group-task:sent:{type}:{date}[-场次]:{groupId}`（TTL 48h）：同群当日同场次不重发，跨 exec 生效——手动补发（retry）只会触达失败群。
+成功后写 `group-task:sent:{type}:{date}[-场次]:{groupId}`，保留 48 小时。同群当日同场次的成功标识在不同执行之间生效。
+
+发送前，[发送处理器](../../src/biz/group-task/queue/group-task.processor.ts)在原任务写入 `sendAttempted`。已尝试但未完整确认时保留结果待核对。未找到成功键不能作为重发依据，另起执行也不能用来绕过原任务的保护。
 
 ### bot 级串行 + 人类化间隔
 
@@ -111,7 +113,7 @@ DB 开关控制（`system_config` 表），入队时冻结进 job data；试运�
 
 ```bash
 POST /group-task/trigger/:type   # 入 plan 队列，立即返回 execId
-POST /group-task/retry/:type     # 失败 send job 整体重试（幂等键防重发成功群）
+POST /group-task/retry/:type     # 只重试该类型失败的 send 任务，已有发送尝试的先核对
 GET  /group-task/status/:type    # 队列计数 + 失败 send 明细（排障）
 POST /group-task/test-send       # 单群同步测试（不走 Bull；默认 dryRun，forceSend 真发）
 # type: order_grab | part_time | store_manager | work_tips

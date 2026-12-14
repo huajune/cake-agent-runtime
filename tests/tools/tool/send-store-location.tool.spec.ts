@@ -2,7 +2,7 @@ import { evidenceFor } from '../../helpers/semantic-output.fixture';
 import { buildSendStoreLocationTool } from '@tools/send-store-location.tool';
 import type { RecommendedJobSummary } from '@resolution/job';
 import { ToolBuildContext } from '@shared-types/tool.types';
-import { SendMessageType } from '@channels/wecom/message-sender/dto/send-message.dto';
+import { SendMessageType } from '@channels/adapters/wecom-stride/message-sender/dto/send-message.dto';
 import { TOOL_ERROR_TYPES } from '@tools/shared/tool-error-types';
 import { createToolContext, mergeToolContext } from '../../helpers/tool-context.fixture';
 

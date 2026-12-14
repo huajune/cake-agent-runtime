@@ -38,6 +38,22 @@ describe('durable reply input boundaries', () => {
       expect.objectContaining({ recovery: { ...turn.recovery, tenantId: 'henan' } }),
     );
   });
+  it('persists the connection for restart without copying platform secrets or callback payloads', async () => {
+    const { service, repository } = setup();
+    const route = {
+      orgId: scope.corpId,
+      chatId: scope.chatId,
+      imBotId: scope.accountId,
+      connectionId: 'original-connection',
+    };
+    await service.open(scope, ['a'], now, {
+      primary: { ...route, token: 'fixture', payload: { text: 'private' } },
+    });
+    expect(repository.transition).toHaveBeenCalledWith(
+      'open',
+      expect.objectContaining({ recovery: { primary: route } }),
+    );
+  });
   it('returns the original complete membership when only the second input is retried with new input', async () => {
     const { service } = setup();
     expect(await service.open(scope, ['b', 'new'], now, turn.recovery)).toMatchObject({

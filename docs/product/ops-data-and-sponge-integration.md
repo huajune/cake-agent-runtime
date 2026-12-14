@@ -56,7 +56,7 @@ agent_long_term_memories.active_booking jsonb
 
 - **主信号**：`POST /new-customer` RPA 回调（平台侧配置回调地址 `https://cake.duliday.com/new-customer`；`@Public` + `@RawResponse`，同步 ACK + 异步处理）。真实加好友即触发，**含从不开口的僵尸好友**
 - **兜底**：消息回调路径按候选人首条消息反推 friend.added；两条路径共用幂等键 `${imContactId}:friend_added`，谁先到算谁
-- **破冰排除加好友握手语**：加好友时微信以普通 user 消息推送握手语（`我是{昵称}` / `请求添加你为朋友` / `我通过了你的…验证请求`），由 `isPureFriendAddGreeting`（`src/channels/wecom/message/utils/friend-add-greeting.util.ts`）识别，命中即**不记** `candidate.message_received` → 破冰自然落到下一条真实消息；带求职意图的「我是找工作的 / 我是兼职 / 我是应聘的」仍计入破冰
+- **破冰排除加好友握手语**：加好友时微信以普通 user 消息推送握手语（`我是{昵称}` / `请求添加你为朋友` / `我通过了你的…验证请求`），由 `isPureFriendAddGreeting`（`src/channels/gateway/utils/friend-add-greeting.util.ts`）识别，命中即**不记** `candidate.message_received` → 破冰自然落到下一条真实消息；带求职意图的「我是找工作的 / 我是兼职 / 我是应聘的」仍计入破冰
 - 早期"合成 `[新好友添加]` synthetic 消息"方案未实施；曾随之落库的孤儿列 `message_processing_records.is_synthetic` 已连同 `idx_mpr_synthetic` 索引删除（迁移 `20260706043700`）
 
 ### 6. 转人工工单与触发事件
@@ -303,7 +303,7 @@ INSERT INTO ops_events(...) ON CONFLICT (corp_id, event_name, idempotency_key) D
 
 ①② 加好友 + 开场白
    friend.added（加好友数）——两条路径共用幂等键 `${imContactId}:friend_added`，谁先到算谁：
-     主信号：POST /new-customer RPA 回调（src/channels/wecom/customer/）。
+     主信号：POST /new-customer RPA 回调（src/channels/adapters/wecom-stride/customer/）。
        真实加好友即触发（含从不开口的僵尸好友），异步处理，落 friend.added + 开户长期记忆。
      兜底：accept-inbound 按候选人首条消息反推（含握手语）。
        微信以普通 user 消息（source=MOBILE_PUSH）推送三类握手语：
@@ -861,8 +861,8 @@ web/src/hooks/analytics/useConversion{Kpis,Trends,Funnel,Bots}.ts + useHandoffRe
 - 飞书运营日报 bitable：app_token `TM0hb4fmtaa5jusAnlnc32Nfnpg` / table_id `tblusTgxaBKp9BA7`
 - 海绵工单查询 API：`POST ${SPONGE_API_BASE_URL}/ai/api/workorder/signup/list`
 - huajune Open API：`POST https://huajune.duliday.com/api/v1/recruitment-events`
-- 新增客户回调（friend.added 主信号）：`POST /new-customer`（`src/channels/wecom/customer/`，RPA 回调，@Public + @RawResponse）
-- 加好友握手语识别（消息兜底路径）：`src/channels/wecom/message/utils/friend-add-greeting.util.ts`（`isPureFriendAddGreeting`）
+- 新增客户回调（friend.added 主信号）：`POST /new-customer`（`src/channels/adapters/wecom-stride/customer/`，RPA 回调，@Public + @RawResponse）
+- 加好友握手语识别（消息兜底路径）：`src/channels/gateway/utils/friend-add-greeting.util.ts`（`isPureFriendAddGreeting`）
 - 自助改约/取消工具：`src/tools/duliday-modify-interview-time.tool.ts` / `src/tools/duliday-cancel-work-order.tool.ts`
 - active_booking 类型与纪律：`src/memory/long-term/long-term.types.ts`（ActiveBookingEntry / ActiveBookingState 头注）
 - 事件写入侧类型（引用本文为权威）：`src/biz/ops-events/types/ops-events.types.ts`

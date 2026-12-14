@@ -40,12 +40,12 @@ import { LongTermService } from '@memory/long-term/long-term.service';
 import { SpongeService } from '@sponge/sponge.service';
 import { isLegacyPostBookingActive } from '@biz/candidate-progress/policies/legacy-progress.policies';
 import type { ReengagementSessionState } from '@memory/recall.types';
-import { MessageDeliveryService } from '@wecom/message/delivery/delivery.service';
+import { MessageDeliveryService } from '@channels/gateway/delivery/delivery.service';
 import {
   DeliveryFailureError,
   type DeliveryContext,
   type DeliveryResult,
-} from '@wecom/message/types';
+} from '@channels/gateway/contracts';
 import type { TurnOutcome } from '../runner/agent-runner.types';
 import {
   FollowUpSchedulerService,

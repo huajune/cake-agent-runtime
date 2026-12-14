@@ -1,6 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { WeworkUserController } from '@wecom/user/wework-user.controller';
-import { WeworkUserService } from '@wecom/user/wework-user.service';
+import { WeworkUserController } from '@channels/adapters/wecom-stride/user/wework-user.controller';
+import { WeworkUserService } from '@channels/adapters/wecom-stride/user/wework-user.service';
 
 describe('WeworkUserController', () => {
   let controller: WeworkUserController;

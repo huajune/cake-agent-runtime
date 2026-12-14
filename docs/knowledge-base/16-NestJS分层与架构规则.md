@@ -25,7 +25,7 @@ source: src/
 ```
 providers/ llm/ tools/ memory/ agent/ —— AI 核心链路（各自独立域）
 resolution/ —— 确定性解析、公证与共享原语，受窄依赖约束
-channels/wecom/ —— 渠道接入（ingress → application → runtime → delivery）
+channels/ —— 同进程装配 gateway/（准入、运行、投递）和 adapters/wecom-stride/（托管平台收发）
 biz/ —— 业务域（monitoring / strategy / user / message / intervention…）
 observability/ notification/ analytics/ evaluation/ —— 横切能力
 ```

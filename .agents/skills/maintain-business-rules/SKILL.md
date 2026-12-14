@@ -5,7 +5,7 @@ description: 维护 Cake 招聘业务规则，按七个主题追踪口径、运�
 
 # 维护业务规则
 
-Claude 与 Codex 共用本文件。先读仓库 `AGENTS.md` / `CLAUDE.md`，再从
+先读[共享规范](../../../AGENTS.md)，再从
 [业务规则索引](../../../docs/business-rules/README.md) 找相关主题；跨主题变更沿落点链接追踪，避免只改一个文件就宣布规则已生效。
 
 ## 认清本次变更

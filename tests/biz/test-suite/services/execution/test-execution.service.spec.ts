@@ -9,7 +9,7 @@ import { ExecutionStatus } from '@biz/test-suite/enums/test.enum';
 import { TestChatRequestDto } from '@biz/test-suite/dto/test-chat.dto';
 import { MessageRole } from '@enums/message.enum';
 import { StorageMessageSource, StorageMessageType } from '@enums/storage-message.enum';
-import { MessageSource } from '@wecom/message/ingress/message-callback.dto';
+import { MessageSource } from '@channels/gateway/contracts/inbound-message';
 
 describe('TestExecutionService', () => {
   let service: TestExecutionService;

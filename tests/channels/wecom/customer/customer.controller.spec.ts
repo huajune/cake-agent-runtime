@@ -1,6 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { CustomerController } from '@wecom/customer/customer.controller';
-import { CustomerService } from '@wecom/customer/customer.service';
+import { CustomerController } from '@channels/adapters/wecom-stride/customer/customer.controller';
+import { CustomerService } from '@channels/adapters/wecom-stride/customer/customer.service';
 
 describe('CustomerController', () => {
   let controller: CustomerController;

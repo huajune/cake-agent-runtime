@@ -1,6 +1,10 @@
 import { ScenarioType } from '@enums/agent.enum';
-import { WecomMessageObservabilityService } from '@wecom/message/telemetry/wecom-message-observability.service';
-import { StorageContactType, StorageMessageSource, StorageMessageType } from '@wecom/message/types';
+import { WecomMessageObservabilityService } from '@channels/gateway/telemetry/wecom-message-observability.service';
+import {
+  StorageContactType,
+  StorageMessageSource,
+  StorageMessageType,
+} from '@channels/gateway/contracts';
 
 describe('WecomMessageObservabilityService', () => {
   const mockTrackingService = {

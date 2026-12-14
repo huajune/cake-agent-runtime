@@ -48,7 +48,7 @@ src/resolution/brand/
 一轮回合中品牌信息的流转有**两个时间锚点**：回合准备解析文字类来源，turn-finalizer 解析图片来源并统一写状态。**品牌状态一轮只在收尾写一次。**
 
 ```text
-【接入】channels/wecom
+【接入】channels/adapters/wecom-stride
   文本消息 ──────────────→ 存历史
   图片消息 ─┬ 主模型多模态 → 存历史(带类型标识)，不转写
             └ 不支持vision → 独立Vision预转写，描述落历史

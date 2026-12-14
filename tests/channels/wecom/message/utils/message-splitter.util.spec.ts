@@ -1,4 +1,4 @@
-import { MessageSplitter } from '@wecom/message/utils/message-splitter.util';
+import { MessageSplitter } from '@channels/gateway/utils/message-splitter.util';
 
 describe('MessageSplitter', () => {
   describe('split', () => {

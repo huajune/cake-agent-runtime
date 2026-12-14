@@ -36,7 +36,7 @@ src/biz/group-task/
 │   └── group-task.processor.ts       # Plan / Prepare / Send / Summarize worker
 ├── providers/
 │   └── group-channel.provider.ts     # 企微能力域内抽象（GROUP_ROOM_QUERY / GROUP_MESSAGE_SENDER
-│                                     #   注入令牌，依赖倒置：biz/ 不 import channels/wecom）
+│                                     #   注入令牌，依赖倒置：biz/ 不 import channels/adapters/wecom-stride）
 ├── services/
 │   ├── group-task-scheduler.service.ts   # Cron 触发 + 配置闸门 + plan 入队
 │   ├── group-task-admin.service.ts       # trigger/retry/status/test-send 实现
@@ -74,7 +74,7 @@ src/biz/group-task/
 | 店长群 `STORE_MANAGER` | `店长群` | `30 10 * * 1-5` | 10:30 | 工作日 | 纯模板 |
 | 工作小贴士 `WORK_TIPS` | `兼职群` | `0 15 * * 6` | 15:00 | 每周六 | 纯 AI 生成 |
 
-> 所有 Cron 时区为 `Asia/Shanghai`。非生产环境 Cron 自动禁用，仅支持手动触发。
+> [定时调度器](../../src/biz/group-task/services/group-task-scheduler.service.ts)按北京时间触发。表中的工作日指周一至周五。触发时间表示开始排程，实际发送受群数、生成耗时、账号排队和间隔影响。按执行批次查看发送结果，非生产环境不自动触发。
 
 ---
 
@@ -111,8 +111,8 @@ Cron / API 手动触发（GroupTaskSchedulerService）
         ↓
 【Send】（每群一个，幂等发送）
   ├── 日内幂等键 group-task:sent:{type}:{YYYYMMDD}[-场次]:{groupId}（48h TTL）
-  │     已存在 → skipped。幂等键只在发送成功后写入，失败留白可重试；
-  │     跨 exec 有效 —— 手动补发不会对当日已成功的群二次发送
+  │     已存在 → skipped。发送成功后写入日内标识，派发前在原任务保存 sendAttempted。
+  │     已有发送尝试且结果不完整 → 待核对，不自动重发。
   ├── bot 级串行锁 group-task:bot-dispatch-lock:{imBotId}（TTL 20 分钟，
   │     owner token + Lua 原子释放）。Bull named processor 的 concurrency 不是
   │     job 名级隔离，同 bot 真正串行只由这把 Redis 锁保证；锁内复查幂等键
@@ -256,37 +256,16 @@ Cron / API 手动触发（GroupTaskSchedulerService）
 
 ### 管理端点
 
-（`GroupTaskController`，均需 API token；type 取值 `order_grab | part_time | store_manager | work_tips`）
+[管理接口](../../src/biz/group-task/group-task.controller.ts)需要授权。任务类型取值见[类型定义](../../src/biz/group-task/group-task.types.ts)。
 
-```bash
-# 手动触发：入 plan 队列后立即返回 execId（forceEnabled 绕过 enabled 开关，仍遵守 dryRun）
-curl -X POST http://localhost:8585/group-task/trigger/order_grab
+| 用途 | 接口 | 操作影响 |
+| --- | --- | --- |
+| 查进度 | `GET /group-task/status/:type` | 按类型查看排队、执行、延迟和失败情况。 |
+| 触发计划 | `POST /group-task/trigger/:type` | 入队后返回执行标识。手动触发可以绕过启用开关，仍遵守试运行设置。 |
+| 重试失败任务 | `POST /group-task/retry/:type` | 作用于该类型所有失败的发送任务。先核对目标范围和原任务发送记录。已尝试、结果未知或部分成功的消息不得整组重发。 |
+| 单群测试 | `POST /group-task/test-send` | 默认发送飞书预览。`forceSend: true` 会向目标群真实发送。 |
 
-# 补发：把该类型下 failed 的 send job 整体 retry 一遍
-# 日内幂等键保证已成功的群不会被重发，失败群走新一轮 attempts + backoff
-curl -X POST http://localhost:8585/group-task/retry/part_time
-
-# 队列状态：waiting/active/delayed/failed/completed 计数 + 失败 send 的群名与原因
-# 供 dashboard 判断"今天发到哪一步了 / 还有多少待发"
-curl http://localhost:8585/group-task/status/part_time
-
-# 单群测试：按群名定位目标群，同步跑完整策略流程（fetchData → 生成 → 发送），不走 Bull
-# 默认 dryRun（飞书预览）；forceSend: true 真实发送
-curl -X POST http://localhost:8585/group-task/test-send \
-  -H "Content-Type: application/json" \
-  -d '{"type": "part_time", "groupName": "上海餐饮群", "city": "上海", "industry": "餐饮"}'
-```
-
-### 配置切换
-
-```bash
-# 通过前端面板：配置页面 → 群任务通知 → 切换开关
-
-# 通过 API
-curl -X POST http://localhost:8585/config/group-task-config \
-  -H "Content-Type: application/json" \
-  -d '{"enabled": true, "dryRun": false}'
-```
+配置与发送应分开核对。调整开关前确认账号、目标群、任务类型和预览内容。重试依据见[群任务独立执行边界](../architecture/runtime-capabilities.md#群任务与复聊)。
 
 ### 试运行 → 生产切换
 
