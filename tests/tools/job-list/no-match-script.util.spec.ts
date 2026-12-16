@@ -52,13 +52,13 @@ describe('buildNoMatchScript', () => {
         storeLabels: ['人广店'],
         regionLabels: ['徐汇'],
       });
-      expect(s.candidateMessage).toContain('人广店这家');
+      expect(s.candidateMessage).toBe('人广店暂时没查到合适的岗位。');
       expect(s.candidateMessage).not.toContain('汉堡王在');
     });
 
     it('点名门店即使带默认半径也只说明该店空缺', () => {
       const result = buildNoMatchScript({ storeLabels: ['徐家汇店'], maxKm: 10 });
-      expect(result.candidateMessage).toBe('徐家汇店这家暂时没查到合适的岗位。');
+      expect(result.candidateMessage).toBe('徐家汇店暂时没查到合适的岗位。');
       expect(result.querySummary).toContain('10km');
     });
 
@@ -95,7 +95,7 @@ describe('buildNoMatchScript', () => {
         regionLabels: ['徐汇'],
         maxKm: 5,
       });
-      expect(s.candidateMessage).toContain('徐汇一带附近 5 公里内');
+      expect(s.candidateMessage).toContain('徐汇附近 5 公里内');
       expect(s.candidateMessage).not.toContain('徐汇这片');
     });
 

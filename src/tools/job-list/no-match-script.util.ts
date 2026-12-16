@@ -84,13 +84,13 @@ export function buildNoMatchScript(ctx: NoMatchQueryContext): NoMatchScript {
   // 锚点就查出 8.7km 的门店，候选人当场质疑。半径必须进候选人可见文案。
   const placePhrase =
     ctx.maxKm != null
-      ? `${region ? `${region}一带` : '你'}附近 ${ctx.maxKm} 公里内`
+      ? `${region || '你'}附近 ${ctx.maxKm} 公里内`
       : region
         ? `${region}这片`
         : city
           ? `${city}这边`
           : '附近';
-  const scope = store ? `${store}这家` : brand ? `${brand}在${placePhrase}` : placePhrase;
+  const scope = store || (brand ? `${brand}在${placePhrase}` : placePhrase);
   const scheduleExcluded = ctx.scheduleExcludedCount ?? 0;
   const intro =
     scheduleExcluded > 0 && ctx.scheduleConstraintLabel
