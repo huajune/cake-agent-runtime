@@ -55,6 +55,22 @@ describe('StageStrategySection', () => {
     expect(block).toContain('跳过自我介绍');
   });
 
+  it('开场尚未切换阶段时不重复首问，首轮和其它阶段保留原策略', () => {
+    const current = makeCtx('trust_building');
+    const afterOpening = { ...promptModelOf().memory!, isOpening: false };
+    const followUp = build(section, { ...current, memory: afterOpening });
+    expect(followUp).toContain('首问引导不再适用');
+    expect(followUp).toContain('不追问位置');
+    expect(followUp).toContain('用轻量提问引导');
+    expect(followUp).toContain('跳过自我介绍');
+    expect(
+      build(section, { ...current, memory: { ...afterOpening, isOpening: true } }),
+    ).not.toContain('首问引导不再适用');
+    expect(build(section, { ...makeCtx('job_consultation'), memory: afterOpening })).not.toContain(
+      '首问引导不再适用',
+    );
+  });
+
   it('keeps the all-stage overview byte-stable across current stages', () => {
     const trustBlock = build(overviewSection, makeCtx('trust_building'));
     const consultationBlock = build(overviewSection, makeCtx('job_consultation'));

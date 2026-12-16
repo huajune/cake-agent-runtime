@@ -78,6 +78,8 @@
 - 状态：现行基线
 - 来源：`docs/prompt-rule-ledger.md`；原手册关于招聘方身份和费用的既有条款及 BadCase 注释。
 - 落点：`src/agent/generator/context/sections/procedural/rules/ho.md#HO-05`
+- 落点：`src/agent/generator/context/sections/procedural/stage-strategy.section.ts#StageStrategySection`
+- 验证：`tests/agent/generator/context/sections/stage-strategy.section.spec.ts`
 - 落点：`src/tools/duliday-job-list.tool.ts#buildJobListTool`
 - 验证：`tests/tools/tool/duliday-job-list.tool.spec.ts`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
