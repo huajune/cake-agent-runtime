@@ -81,6 +81,8 @@ export interface ToolTurnInputContext {
    * 的确定性准入条件；缺省视为 false。
    */
   humanTakeoverActive?: boolean;
+  /** 本批纯文本到达后，上一个主聊回合已有真实回复入库。 */
+  deliveredReplyCount?: number;
   /** 事实相关消费方优先用此结构化旁路；messages 仅保留给对话语义判定与模型 transport。 */
   corpusBlocks?: CorpusBlock[];
   currentUserMessage?: string;

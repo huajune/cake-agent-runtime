@@ -202,6 +202,7 @@ describe('buildJobListTool', () => {
     const builtTool = builder(mockContext);
 
     expect(builtTool.description).toContain('purpose=inspect');
+    expect(builtTool.description).toContain('仅当本轮需要查岗才收集位置');
     expect(builtTool.description).not.toContain('早开晚结全天时段/05:00-23:00');
     // 2026-08-21 P3-2 首批：展示要求围绕四行卡片铁律收敛，"推荐 2 个及以上岗位时"
     // 旧措辞并入"卡片正文是展示的唯一底盘"条目，多岗分隔约束保留
@@ -3988,7 +3989,20 @@ describe('buildJobListTool', () => {
       } as typeof defaultInput);
       expect(result.errorType).toBe(TOOL_ERROR_TYPES.JOB_LIST_QUERY_INCOMPLETE);
       expect(result.noMatchScript).toBeUndefined();
-      expect(result.queryMeta).toMatchObject({ invalidWorkTimeSkipped: { count: 1 } });
+      expect(result._replyInstruction).toContain('班次信息异常');
+      expect(result._replyInstruction).toContain('按剔除的编号补查');
+      const built = buildJobListTool(
+        mockSpongeService as never,
+        { recordEvent: jest.fn() } as never,
+        { geocode: jest.fn() } as never,
+      )(mockContext) as unknown as {
+        toModelOutput: (options: { output: unknown }) => {
+          value: { queryMeta: { invalidWorkTimeSkipped: unknown } };
+        };
+      };
+      const model = built.toModelOutput({ output: result });
+      expect(model.value.queryMeta.invalidWorkTimeSkipped).toEqual({ count: 1 });
+      expect(result.queryMeta).toMatchObject({ invalidWorkTimeSkipped: { count: 1, jobIds: [2] } });
     });
     it('名称查询只返回班次异常岗位时不按 0 条做简名重试，也不断言无岗', async () => {
       mockSpongeService.fetchJobs.mockResolvedValue({

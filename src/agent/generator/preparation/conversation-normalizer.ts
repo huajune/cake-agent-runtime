@@ -159,6 +159,38 @@ export function normalizeConversationWithCorpus(input: NormalizeConversationInpu
   };
 }
 
+/** 只向生成模型还原实际收发次序，入站语料、工具引文和记忆仍以当前 user 块结尾。 */
+export function projectDeliveryOrder(
+  messages: ModelMessage[],
+  deliveredReplyCount = 0,
+): { messages: ModelMessage[]; allowSystemInMessages?: true } {
+  if (!deliveredReplyCount || messages.some((m) => m.role !== 'user' && m.role !== 'assistant'))
+    return { messages };
+  let userStart = messages.length;
+  while (userStart > 0 && messages[userStart - 1].role === 'user') userStart--;
+  const replyStart = userStart - deliveredReplyCount;
+  if (
+    userStart === messages.length ||
+    replyStart < 0 ||
+    messages.slice(replyStart, userStart).some((m) => m.role !== 'assistant')
+  )
+    return { messages };
+  // 只允许这一条由服务生成的固定系统消息，不接收外部系统角色，也不插入候选人原文。
+  return {
+    allowSystemInMessages: true,
+    messages: [
+      ...messages.slice(0, replyStart),
+      ...messages.slice(userStart),
+      ...messages.slice(replyStart, userStart),
+      {
+        role: 'system',
+        content:
+          '内部投递记录：以上是实际消息顺序。最后一条招聘经理回复刚刚已经发送，对方尚未回应。仅检查它是否漏答了在它发送前收到的用户消息。已覆盖就只调用 skip_reply(scene=already_answered)，不用再查岗。若有未处理的新地点、班次、资料、问题或情绪，照常处理新增部分。不要把早于回复的消息当成对它的确认。',
+      },
+    ],
+  };
+}
+
 /** 把消息内容扁平化成纯文本。 */
 export function extractTextFromContent(content: unknown): string {
   if (typeof content === 'string') return content;

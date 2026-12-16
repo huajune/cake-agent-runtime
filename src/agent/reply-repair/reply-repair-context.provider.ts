@@ -76,6 +76,7 @@ export class ReplyRepairContextProvider {
     botUserId?: string;
     currentUserMessage?: string;
     shortTermEndTimeInclusive?: number;
+    currentInputIds?: readonly string[];
     turnGeo?: Pick<TurnGeoSnapshot, 'cityAttestation'>;
   }): Promise<ReplyRepairContext> {
     const memory = await this.memory.onTurnStart(
@@ -86,6 +87,7 @@ export class ReplyRepairContextProvider {
       {
         includeShortTerm: true,
         shortTermEndTimeInclusive: input.shortTermEndTimeInclusive,
+        currentInputIds: input.currentInputIds,
         botUserId: input.botUserId,
       },
     );

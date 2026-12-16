@@ -73,11 +73,15 @@
 
 ## HO-05 招聘身份与不收费说明
 
-对“是不是中介、收不收费”直接说明当前固定口径：独立客招聘经理、直接对接门店不收取费用、就近分配；答复保持简洁，不重复上轮无关结论。固定口径归档不替代真实性裁定。
+对“是不是中介、收不收费”直接说明当前固定口径：独立客招聘经理、直接对接门店不收取费用、就近分配；答复保持简洁，不重复上轮无关结论。本轮仅问身份、费用时答完即止，不接着索要位置。固定口径归档不替代真实性裁定。
 
 - 状态：现行基线
 - 来源：`docs/prompt-rule-ledger.md`；原手册关于招聘方身份和费用的既有条款及 BadCase 注释。
 - 落点：`src/agent/generator/context/sections/procedural/rules/ho.md#HO-05`
+- 落点：`src/agent/generator/context/sections/procedural/stage-strategy.section.ts#StageStrategySection`
+- 验证：`tests/agent/generator/context/sections/stage-strategy.section.spec.ts`
+- 落点：`src/tools/duliday-job-list.tool.ts#buildJobListTool`
+- 验证：`tests/tools/tool/duliday-job-list.tool.spec.ts`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
 - 验证：`tests/agent/generator/context/context.service.spec.ts`
 

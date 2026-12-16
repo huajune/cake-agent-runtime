@@ -248,6 +248,7 @@ describe('ReplyWorkflowService', () => {
         modelId: req.modelId,
         thinking: req.context?.thinking,
         shortTermEndTimeInclusive: req.context?.shortTermEndTimeInclusive,
+        currentInputIds: req.context?.currentInputIds,
         hasNewerUserInput: req.context?.hasNewerUserInput,
         onPreparedRequest: req.context?.onPreparedRequest,
       };
@@ -2074,10 +2075,10 @@ describe('ReplyWorkflowService', () => {
       // 已无 pending，因此该结果被采纳，由 workflow 启动并在方法返回（处理锁释放）前
       // await，保证记忆写入相对锁串行。
       expect(runner.invoke.mock.calls[0][0]).toEqual(
-        expect.objectContaining({ shortTermEndTimeInclusive: 1713168000000 }),
+        expect.objectContaining({ shortTermEndTimeInclusive: 1713168000000, currentInputIds: [primary.messageId] }),
       );
       expect(runner.invoke.mock.calls[1][0]).toEqual(
-        expect.objectContaining({ shortTermEndTimeInclusive: 1713168002000 }),
+        expect.objectContaining({ shortTermEndTimeInclusive: 1713168002000, currentInputIds: [primary.messageId, late1.messageId, late2.messageId] }),
       );
       // 首次的 runTurnEnd 必须被丢弃——它承载了「未发出的首次回复」对 session 记忆的污染
       expect(firstRunTurnEnd).not.toHaveBeenCalled();

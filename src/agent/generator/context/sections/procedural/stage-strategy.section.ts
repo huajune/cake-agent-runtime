@@ -16,7 +16,14 @@ export class StageStrategySection implements PromptSection {
   build(model: PromptModel) {
     const stageConfig = model.strategy.currentStage;
     if (!stageConfig) return [];
-    return buildTextPromptBlock(this, this.buildCurrentStage(stageConfig).join('\n'));
+    const lines = this.buildCurrentStage(stageConfig);
+    // 阶段切换可晚于首轮。保留已配置的目标与禁行项，明确首问引导的适用边界。
+    if (stageConfig.stage === 'trust_building' && model.memory?.isOpening === false) {
+      lines.push(
+        '当前是后续对话，前面的首问引导不再适用。只问身份或费用时，按独立客招聘经理、直接对接门店不收费、就近分配的口径一句答完。即使补充了个人资料也不追问位置。另有查岗诉求时继续处理，确实缺位置才问，已问过的地点不重复确认。',
+      );
+    }
+    return buildTextPromptBlock(this, lines.join('\n'));
   }
 
   private buildCurrentStage(config: StageGoalConfig): string[] {

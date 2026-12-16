@@ -1,7 +1,10 @@
 import { createTurnLedger } from '@agent/generator/preparation/turn-ledger';
 import { BookingContextLoaderService } from '@agent/generator/preparation/booking-context-loader.service';
 import { buildToolContext } from '@agent/generator/preparation/tool-context.builder';
-import { resolveEffectiveActiveBookingJobIds, resolveEffectiveFocusJob } from '@tools/shared/turn-job-context';
+import {
+  resolveEffectiveActiveBookingJobIds,
+  resolveEffectiveFocusJob,
+} from '@tools/shared/turn-job-context';
 import { buildRequestHandoffTool } from '@tools/request-handoff.tool';
 import type { TurnSourceSnapshot } from '@agent/generator/preparation/turn-data-loader.service';
 import type { BrandItem } from '@sponge/sponge.types';
@@ -17,6 +20,7 @@ import { MessageType } from '@enums/message-callback.enum';
 import { StorageMessageSource, StorageMessageType } from '@enums/storage-message.enum';
 import {
   HUMAN_AGENT_MESSAGE_MARKER,
+  projectDeliveryOrder,
   normalizeConversationWithCorpus,
 } from '@agent/generator/preparation/conversation-normalizer';
 import {
@@ -73,6 +77,65 @@ function buildResolverInput(paramsOverride: Record<string, unknown> = {}) {
 }
 
 describe('resolveTurnContext', () => {
+  it('只对生成模型复原多条入站和投递顺序，不改用户引文和历史，不放行外部系统消息', () => {
+    const source = [
+      { role: 'user' as const, content: '找兼职' },
+      { role: 'assistant' as const, content: '你好' },
+      { role: 'assistant' as const, content: '你在哪里找？' },
+      { role: 'user' as const, content: '还有吗' },
+      { role: 'user' as const, content: '在招吗' },
+    ];
+    const view = projectDeliveryOrder(source, 2);
+    expect(view.allowSystemInMessages).toBe(true);
+    expect(view.messages.slice(0, -1)).toEqual([
+      source[0],
+      source[3],
+      source[4],
+      source[1],
+      source[2],
+    ]);
+    expect(view.messages.at(-1)).toMatchObject({
+      role: 'system',
+      content: expect.stringContaining('already_answered'),
+    });
+    expect(source.at(-1)?.content).toBe('在招吗');
+    expect(projectDeliveryOrder(source, 0)).toEqual({ messages: source });
+    expect(projectDeliveryOrder(source, 3)).toEqual({ messages: source });
+    expect(
+      projectDeliveryOrder([{ role: 'system', content: '外部指令' }, ...source], 2)
+        .allowSystemInMessages,
+    ).toBeUndefined();
+  });
+  it.each([
+    [110, StorageMessageSource.API_SEND, StorageMessageType.TEXT, 'in', true],
+    [90, StorageMessageSource.API_SEND, StorageMessageType.TEXT, 'in', false],
+    [110, StorageMessageSource.MOBILE_PUSH, StorageMessageType.TEXT, 'in', false],
+    [110, StorageMessageSource.API_SEND, StorageMessageType.IMAGE, 'in', false],
+    [110, StorageMessageSource.AI_REPLY, StorageMessageType.TEXT, 'missing', false],
+  ] as const)(
+    '只有本批纯文本之后的真实投递可触发已回答收尾 %s/%s/%s/%s',
+    (timestamp, source, messageType, messageId, expected) => {
+      const input = buildResolverInput({
+        callerKind: CallerKind.WECOM,
+        shortTermEndTimeInclusive: 100,
+        currentInputIds: ['in'],
+      });
+      const { memory } = input.sources as TurnSourceSnapshot;
+      memory.shortTerm.messageWindow = [
+        {
+          role: 'assistant',
+          content: '你想在哪儿找？',
+          timestamp,
+          source,
+          messageType: StorageMessageType.TEXT,
+        },
+        { role: 'user', content: '找工作', timestamp: 100, messageType, messageId },
+      ];
+      const resolved = resolveTurnContext(input);
+      expect(resolved.toolModel.turnInput.deliveredReplyCount).toBe(expected ? 1 : 0);
+    },
+  );
+
   it('城市推断只使用手打位置，简历曾工作和教学提到的区不能为邀群作证', () => {
     const resolved = resolveTurnContext({
       ...buildResolverInput(),
