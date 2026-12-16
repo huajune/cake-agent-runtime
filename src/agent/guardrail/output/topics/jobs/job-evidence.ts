@@ -124,6 +124,10 @@ export function projectJobCall(call: AgentToolCall, clean: (text: string) => str
     toolName: call.toolName,
     status: call.status,
     ...fields(call.args, ['jobId'], clean),
+    // 查询半径仅证明本轮查找范围，不能挂到任何一家门店上。
+    ...(call.toolName === 'duliday_job_list'
+      ? fields(result?.noMatchScript, ['queriedRadiusKm'], clean)
+      : {}),
     ...fields(result, ['success', 'errorType', 'resultCount'], clean),
     ...(brand
       ? {

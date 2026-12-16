@@ -213,6 +213,30 @@ describe('出站 Jev 的真实调度和规则处置', () => {
     expect(score.mock.calls.some(([q]) => key in q.questions)).toBe(false);
   });
 
+  it('空结果只传实际查岗半径，不给守卫附带话术或虚构岗位距离', async () => {
+    await semantic.assess({
+      ...base,
+      replyText: '附近 30 公里内没有合适岗位',
+      toolCalls: [
+        {
+          toolName: 'duliday_job_list',
+          status: 'ok',
+          args: {},
+          result: {
+            success: false,
+            noMatchScript: { queriedRadiusKm: 30, candidateMessage: '对外话术' },
+          },
+        },
+      ],
+    });
+    const state = score.mock.calls
+      .map(([q]) => q)
+      .find((q) => 'job_fact_without_provenance__distance' in q.questions)!.state;
+    expect(asRecord(state)?.toolCalls).toEqual([
+      { toolName: 'duliday_job_list', status: 'ok', success: false, queriedRadiusKm: 30 },
+    ]);
+  });
+
   it('岗位详情核对保留指定岗位的薪资和班次，按字段过滤工具原文', async () => {
     await semantic.assess({
       ...base,

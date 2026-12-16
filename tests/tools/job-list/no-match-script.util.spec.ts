@@ -40,7 +40,7 @@ describe('buildNoMatchScript', () => {
     it('brand-anchored intro uses brand name', () => {
       const s = buildNoMatchScript({ brandLabels: ['汉堡王'], regionLabels: ['徐汇'] });
       expect(s.candidateMessage).toContain('汉堡王在徐汇这片');
-      expect(s.candidateMessage).toContain('目前暂无合适空缺');
+      expect(s.candidateMessage).toContain('暂时没查到合适的岗位');
       expect(s.candidateMessage).not.toContain('第一时间联系你');
       expect(s.candidateMessage).not.toContain('放宽');
       expect(s.candidateMessage).not.toContain('兼职群');
@@ -58,13 +58,13 @@ describe('buildNoMatchScript', () => {
 
     it('点名门店即使带默认半径也只说明该店空缺', () => {
       const result = buildNoMatchScript({ storeLabels: ['徐家汇店'], maxKm: 10 });
-      expect(result.candidateMessage).toBe('徐家汇店这家目前暂无合适空缺。');
+      expect(result.candidateMessage).toBe('徐家汇店这家暂时没查到合适的岗位。');
       expect(result.querySummary).toContain('10km');
     });
 
     it('states the queried place without a redundant subject when no brand/store', () => {
       const s = buildNoMatchScript({ cityLabels: ['上海'] });
-      expect(s.candidateMessage).toBe('上海这边目前暂无合适空缺。');
+      expect(s.candidateMessage).toBe('上海这边暂时没查到合适的岗位。');
     });
 
     // badcase 4c94j4f7：10km 圆内 0 结果被口播成"必胜客在北京这边没岗"，
@@ -77,8 +77,16 @@ describe('buildNoMatchScript', () => {
       });
       expect(s.candidateMessage).toContain('必胜客在你附近 10 公里内');
       expect(s.candidateMessage).not.toContain('北京这边');
-      expect(s.candidateMessage).toContain('你愿意把距离稍微放宽一点吗');
+      expect(s.candidateMessage).not.toContain('放宽');
+      expect(s.queriedRadiusKm).toBe(10);
       expect(s.candidateMessage).not.toContain('招满');
+    });
+
+    it('扩大到 30 公里后给出范围事实，不再追问距离', () => {
+      const s = buildNoMatchScript({ maxKm: 30 });
+      expect(s.candidateMessage).toBe('你附近 30 公里内暂时没查到合适的岗位。');
+      expect(s.queriedRadiusKm).toBe(30);
+      expect(s.forbiddenActions.join('')).toContain('已扩大');
     });
 
     it('keeps the region when combined with a radius', () => {
@@ -98,7 +106,7 @@ describe('buildNoMatchScript', () => {
 
     it('true no-match waits for inventory instead of offering a group', () => {
       const s = buildNoMatchScript({});
-      expect(s.candidateMessage).toContain('目前暂无合适空缺');
+      expect(s.candidateMessage).toContain('暂时没查到合适的岗位');
       expect(s.candidateMessage).not.toContain('兼职群');
       expect(s.nextAction).toBe('wait_for_inventory');
     });
@@ -147,13 +155,13 @@ describe('班次过滤致空的如实披露（badcase 1rl3z9ai）', () => {
     });
     expect(script.candidateMessage).toContain('有 8 家在招');
     expect(script.candidateMessage).toContain('只晚班');
-    expect(script.candidateMessage).not.toContain('目前暂无合适空缺');
+    expect(script.candidateMessage).not.toContain('暂时没查到合适的岗位');
     expect(script.forbiddenActions.join('\n')).toContain('不得说成"附近没有岗位');
   });
 
   it('真无岗（零剔除）保持原话术', () => {
     const script = buildNoMatchScript({ cityLabels: ['上海'], maxKm: 10 });
-    expect(script.candidateMessage).toContain('目前暂无合适空缺');
+    expect(script.candidateMessage).toContain('暂时没查到合适的岗位');
   });
 });
 
@@ -166,7 +174,7 @@ describe('buildBrandNotPartneredScript（运营 2026-09-24 裁定：不合作直
     expect(script.candidateMessage).toContain('星巴克');
     expect(script.candidateMessage).toContain('没有合作');
     expect(script.candidateMessage).toContain('接受其他品牌吗');
-    expect(script.candidateMessage).not.toContain('目前暂无合适空缺');
+    expect(script.candidateMessage).not.toContain('暂时没查到合适的岗位');
     expect(script.candidateMessage).not.toContain('第一时间联系你');
     expect(script.nextAction).toBe('brand_not_partnered');
   });
@@ -202,13 +210,13 @@ describe('纯数字品牌标签不得进候选人话术（badcase 2026-10-16：�
   it('buildNoMatchScript：数字 ID 从 candidateMessage 剔除，只说明查询范围；querySummary 仍保留原始入参', () => {
     const script = buildNoMatchScript({ brandLabels: ['100006'], regionLabels: ['武进区'] });
     expect(script.candidateMessage).not.toContain('100006');
-    expect(script.candidateMessage).toContain('武进区这片目前暂无合适空缺');
+    expect(script.candidateMessage).toContain('武进区这片暂时没查到合适的岗位');
     expect(script.querySummary).toContain('100006');
   });
 
   it('buildNoMatchScript：品牌名与数字混传时只念品牌名', () => {
     const script = buildNoMatchScript({ brandLabels: ['必胜客', '100006'], cityLabels: ['常州'] });
-    expect(script.candidateMessage).toContain('必胜客在常州这边目前暂无合适空缺');
+    expect(script.candidateMessage).toContain('必胜客在常州这边暂时没查到合适的岗位');
     expect(script.candidateMessage).not.toContain('100006');
   });
 

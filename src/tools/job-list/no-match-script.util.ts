@@ -1,19 +1,4 @@
-/**
- * 无岗动作链的候选人可见文案模板。
- *
- * 历史 badcase 簇 ④ 中"无岗时的处理"3 条待修：
- *  - ohvvn4yw：候选人指定汉堡王无岗 → Agent 直接拉群，漏掉"X 品牌暂时没有"的承接
- *  - vic2p8ok：岗位不合适没有拉群（软收尾失败）
- *  - l2ftjgka：指定门店无岗时跨品牌推（违反"无岗 → 拉群"动作链）
- *
- * 当前路径：buildToolError 的 replyInstruction 是 prose 指令，LLM 解析时
- * 漏几个动作或自己造一句"看看其他城市/品牌吗"。
- *
- * 本层路径：直接给 LLM 一个 ready-to-send 的 candidateMessage 字符串模板，
- * 用候选人本轮查询的品牌/区域参数化（"X 在 Y 这附近暂时没找到岗位"），让
- * LLM 照念，不需要自己组装"承接 + 婉拒 + 拉群"三件套。
- */
-
+/** 无岗回执只提供本次核实的范围、事实和动作边界。是否询问扩面由会话意图决定。 */
 export interface NoMatchQueryContext {
   cityGroupAvailable?: boolean;
   brandLabels?: string[];
@@ -43,8 +28,10 @@ export interface NoMatchScript {
   cityGroupAvailable?: boolean;
   /** 一句话总结候选人本轮查询的范围，用于飞书告警/log 观测，不直接给候选人 */
   querySummary: string;
-  /** 直接照念给候选人的话术（承接 + 婉拒 + 下一步） */
+  /** 已核实的事实参考，保留事实范围，按当前对话自然表达 */
   candidateMessage: string;
+  /** 实际搜索范围，不能作为某家门店的距离。 */
+  queriedRadiusKm?: number;
   /** 机器可读的封闭动作：真无岗等待库存；已拉群后收口。 */
   nextAction: NoMatchNextAction;
   /** 显式列出被禁动作，避免 prose 指令漏几条 */
@@ -82,14 +69,7 @@ function buildQuerySummary(ctx: NoMatchQueryContext): string {
   return `${subject}${placeText}${distanceText}${scheduleText}${identityText}`;
 }
 
-/**
- * 工具明确未查到岗位时返回的文案模板。
- *
- * 设计：把"承接候选人意向 + 婉拒 + 拉群兜底"压成一句口语化文案，
- * 用候选人本轮查询的品牌/门店/区域参数化。
- *
- * 例：brand=汉堡王, region=徐汇 → "汉堡王在徐汇这边目前暂无合适空缺。"
- */
+/** 真实空结果。品牌未合作、查询不完整、已邀群收尾分别处理。 */
 export function buildNoMatchScript(ctx: NoMatchQueryContext): NoMatchScript {
   const querySummary = buildQuerySummary(ctx);
 
@@ -116,14 +96,12 @@ export function buildNoMatchScript(ctx: NoMatchQueryContext): NoMatchScript {
     scheduleExcluded > 0 && ctx.scheduleConstraintLabel
       ? `${scope}有 ${scheduleExcluded} 家在招，` +
         `但排班要求和你「${ctx.scheduleConstraintLabel}」的时段对不上，暂时没有能直接匹配的`
-      : `${scope}目前暂无合适空缺`;
-
-  // 真无岗只做库存等待，不用拉群替代岗位供给。
-  const closing = !store && ctx.maxKm != null ? '。你愿意把距离稍微放宽一点吗？' : '。';
+      : `${scope}暂时没查到合适的岗位`;
 
   return {
     querySummary,
-    candidateMessage: `${intro}${closing}`,
+    ...(!store && ctx.maxKm != null ? { queriedRadiusKm: ctx.maxKm } : {}),
+    candidateMessage: `${intro}。`,
     nextAction: 'wait_for_inventory',
     ...(ctx.cityGroupAvailable === undefined ? {} : { cityGroupAvailable: ctx.cityGroupAvailable }),
     forbiddenActions: [
@@ -135,7 +113,7 @@ export function buildNoMatchScript(ctx: NoMatchQueryContext): NoMatchScript {
             `如果这是候选人明确的距离限制，须先征得同意再扩大半径。本轮只查了候选人坐标附近 ${ctx.maxKm} 公里内，不得把它说成"整个城市/这个区都没有岗位"——范围外可能仍有该品牌门店`,
           ]
         : []),
-      '没有安排通知时，不承诺以后有岗位会主动联系；只在按半径找附近岗位时询问是否愿意放宽距离。点名门店只答该店。',
+      '没有安排通知时，不承诺以后有岗位会主动联系；仅候选人明确限定距离且尚未询问时可征求一次同意；默认范围、已问过、已扩大或点名门店均不追问距离。点名门店只答该店。',
       '不得反问"换品牌 / 换城市 / 别的区域看看吗"',
       '不得跨品牌推荐（候选人提了 X 品牌，不能默默推 Y 品牌）',
       '不得说"这家可能关了 / 应该是搬了 / 估计招满了"等门店运营状态推测',

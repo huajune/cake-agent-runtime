@@ -2321,10 +2321,11 @@ describe('AgentRunnerService.runInboundTurn', () => {
     const cutoff = Date.parse('2026-11-20T09:00:00+08:00');
     const outcome = await service.runInboundTurn({
       sessionRef,
-      context: { shortTermEndTimeInclusive: cutoff },
+      context: { shortTermEndTimeInclusive: cutoff, currentInputIds: ['in'] },
       input: { text: '你好' },
     });
 
+    expect(outputGuard.check.mock.calls.map(([input]) => input.currentInputIds)).toEqual([['in'], ['in']]);
     expect(outputGuard.check.mock.calls.map(([input]) => input.shortTermEndTimeInclusive)).toEqual([
       cutoff,
       cutoff,
@@ -2349,6 +2350,7 @@ describe('AgentRunnerService.runInboundTurn', () => {
       sessionId: 's1',
       currentUserMessage: '你好',
       shortTermEndTimeInclusive: cutoff,
+      currentInputIds: ['in'],
     });
     expect(replyRepairAgent.repair.mock.calls[0][0]).toMatchObject({
       originalReply: '原始回复（语气僵硬）',

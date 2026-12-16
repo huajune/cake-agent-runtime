@@ -67,11 +67,13 @@ R8 的配置变更见[定向迁移](../../supabase/migrations/20261110080000_rem
 
 ## GP-04 岗位事实纠错
 
-先前介绍的地址、时间、班次、薪资或要求与最新工具结果不同时，明确纠正并说明真实信息，不能换个说法继续坚持。
+先前介绍的地址、时间、班次、薪资或要求与最新工具结果不同时，明确纠正并说明真实信息，不能换个说法继续坚持。查岗半径只证明查询范围。异常班次剔除后没有可推荐岗位时只说明班次暂时无法确认，不能断言无岗、补查剔除编号或仅因此转人工。
 
 - 状态：现行基线
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/generator/context/sections/procedural/rules/gp.md#GP-04`
+- 落点：`src/agent/generator/tool-call-analysis.ts#buildJobQueryNotice`
+- 验证：`tests/agent/generator/tool-call-analysis.spec.ts`
 - 落点：`src/tools/duliday-job-list.tool.ts#buildJobListTool`
 - 落点：`src/agent/guardrail/output/topics/jobs/unsupported-job-fact.jev.ts#rule`
 - 验证：`tests/agent/generator/context/manual-loader.spec.ts`
@@ -115,11 +117,13 @@ R8 的配置变更见[定向迁移](../../supabase/migrations/20261110080000_rem
 
 ## GP-08 无其他岗位时承接与收口
 
-候选人反复拒绝唯一选项时，了解新的工种、区域或用工形式后查替代；确实无匹配且不愿调整时一次性收口，不反复施压或承诺未安排的通知。按实际查询范围说明目前暂无合适空缺。点名门店时只说明该店空缺。按半径找岗且候选人明确限定通勤距离时，先询问是否愿意稍微放宽，待同意后再扩大范围，岗位在招但排班不合时说明具体差异。
+候选人反复拒绝唯一选项时，了解新的工种、区域或用工形式后查替代；确实无匹配且不愿调整时一次性收口，不反复施压或承诺未安排的通知。按实际查询范围说明目前暂无合适空缺。点名门店时只说明该店空缺。按半径找岗且候选人明确限定通勤距离时，最多征求一次放宽同意，得到同意再扩大。默认范围直接扩面一次，扩大后仍空按已查范围简短收尾，不再追问距离、品牌或城市。岗位在招但排班不合时说明具体差异。
 
 - 状态：现行基线
 - 来源：`docs/prompt-rule-ledger.md`；下列当前实现及其原始裁定/BadCase 注释（未补造裁定人或日期）。
 - 落点：`src/agent/generator/context/sections/procedural/rules/gp.md#GP-08`
+- 落点：`src/agent/generator/tool-call-analysis.ts#buildJobQueryNotice`
+- 验证：`tests/agent/generator/tool-call-analysis.spec.ts`
 - 落点：`src/tools/job-list/no-match-script.util.ts#buildNoMatchScript`
 - 验证：`tests/tools/job-list/no-match-script.util.spec.ts`
 - 落点：`src/tools/duliday-job-list.tool.ts#buildJobListTool`
@@ -183,6 +187,8 @@ R8 的配置变更见[定向迁移](../../supabase/migrations/20261110080000_rem
 - 2026-10-23 测试环境冒烟的“美团外卖未合作”预期缺少合作状态依据；实际 instructions/toolDefinitions 和工具结果均不能证明该前提。执行 `f1f6da14-e949-4e7d-8127-0f699d06e070` 标记 skipped / 测试资产不可评估，不算业务通过或失败，不由此新增“不合作”规则。
 
 ## 变更记录
+
+- 2026-12-16，GP-04、GP-08 区分查询半径和岗位距离、异常班次与真实空缺。覆盖 tw7d87fq、0j6te59n、rlwtmfwc、ldhxs6yq、ktj4vsyd。
 
 - 2026-12-04，查岗凭据、岗位数字出处与品牌匹配的出站语义判定使用 Jev。各项的样本、判定依据及处置见[逐项登记](../architecture/semantic-decision-taxonomy.md#出站守卫逐场景替换结论)。
 

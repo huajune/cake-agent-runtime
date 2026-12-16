@@ -1,4 +1,4 @@
-// business-rules: IB-04, GP-10
+// business-rules: IB-04, GP-04, GP-08, GP-10
 import { actionReceiptStatuses, actionReplayStatus } from '@infra/utils/action-receipt.util';
 import { RECEIPT_ACTION_STATUS, TOOL_REPLAY_STATUS } from '@shared-types/tool-replay.types';
 import type { ToolReplayEvidence, ToolReplayStatus } from '@shared-types/tool-replay.types';
@@ -376,6 +376,7 @@ export function hasRejectedSkipReply(steps: StepLike[]): boolean {
  * 用通用说明（不编造拒绝原因）。
  */
 const SKIP_REPLY_REJECTION_REASONS: Partial<Record<ToolErrorType, string>> = {
+  [TOOL_ERROR_TYPES.SKIP_REPLY_NOT_ANSWERED]: '没有本批输入之后已投递的主聊回复',
   [TOOL_ERROR_TYPES.SKIP_REPLY_HUMAN_TAKEOVER_NOT_ACTIVE]:
     '候选人当前消息之前最近一条经理侧消息是你自己发的，不存在真人正在沟通',
   [TOOL_ERROR_TYPES.SKIP_REPLY_CONFIRMATION_NO_PRIOR_TURN]:
@@ -550,6 +551,25 @@ function buildGroupDeliveryNotice(name: string, outputs: unknown[]): string {
       ? '请带实际群名，说明点击邀请卡片入群。'
       : '请按原回执告知邀请结果，不猜测投递方式。')
   );
+}
+
+/** 只处理刚完成的查岗回执，不让旧的空结果覆盖后来查到的岗位。 */
+export function buildJobQueryNotice(steps: StepLike[]): string {
+  const last = steps.at(-1)?.toolResults;
+  if (last?.length !== 1 || last[0].toolName !== 'duliday_job_list') return '';
+  const result = asRecord(last[0].output);
+  if (
+    result?.errorType === TOOL_ERROR_TYPES.JOB_LIST_QUERY_INCOMPLETE &&
+    asRecord(result.queryMeta)?.skippedInvalidWorkTime
+  ) {
+    return '班次信息异常。仅询问岗位匹配时直接回复「查到的岗位班次信息不完整，暂时没法确认是否符合你的时间。」说完结束。不得追加“帮你留意、以后通知”等承诺，不追问、不按异常编号重查、不断言无岗、不因此转人工。';
+  }
+  if (
+    result?.errorType !== TOOL_ERROR_TYPES.JOB_LIST_NO_RESULTS ||
+    asRecord(result.noMatchScript)?.nextAction !== 'wait_for_inventory'
+  )
+    return '';
+  return '按查岗回执完成必要的复查。默认附近范围首次为空时直接扩大一次，候选人明确限制距离时须先获得同意，最多只问一次。已扩大仍空只用一句话说明查询范围和结果，到此结束。不要附加问题、拉群或承诺留意、通知、再联系。';
 }
 
 /**

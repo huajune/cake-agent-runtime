@@ -14,7 +14,7 @@ const META_NARRATION_WRAPPED_PATTERN = /^[（(][^（()）]*[）)]$/;
  * 口径：封闭自指词形 + 整条无「你/您」；不做括号要求。先落档量化精确率，累计判例再议升档。
  */
 const UNWRAPPED_META_NARRATION_PATTERN =
-  /候选人(?:回复|回应|回答|表示|提出|本轮|的消息|已经?确认|是纯确认)|本轮(?:无|没有)新(?:诉求|问题|线索|信息)|应(?:保持|该)?(?:沉默|静默)|(?:沉默|静默)收尾|符合[^。！？\n]{0,12}场景|confirmation_closure|human_takeover|无需(?:再)?回复|不需要(?:再)?回复/u;
+  /候选人(?:回复|回应|回答|表示|提出|本轮|的消息|已经?确认|是纯确认)|本轮(?:无|没有)新(?:诉求|问题|线索|信息)|应(?:保持|该)?(?:沉默|静默)|(?:沉默|静默)收尾|符合[^。！？\n]{0,12}场景|confirmation_closure|human_takeover|already_answered|无需(?:再)?回复|不需要(?:再)?回复/u;
 const SECOND_PERSON_PATTERN = /你|您/u;
 
 export function detectUnwrappedMetaNarration(

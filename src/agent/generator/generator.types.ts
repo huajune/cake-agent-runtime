@@ -82,6 +82,7 @@ export interface GeneratorInvokeParams {
    * `timestamp <= cutoff` 的历史，避免上一批提前吃到下一批 pending 消息。
    */
   shortTermEndTimeInclusive?: number;
+  currentInputIds?: readonly string[];
   /** 不可逆工具提交前检查当前回合启动后是否又收到候选人消息。 */
   hasNewerUserInput?: () => Promise<boolean>;
   /** 场景标识，默认 candidate-consultation */

@@ -43,6 +43,8 @@ export interface WorkingMemory {
   memorySnapshot?: AgentMemorySnapshot;
   /** 与 skip_reply 使用同一份真实工具上下文；缺失时不得推断可静默。 */
   confirmationClosureEligible?: boolean;
+  /** 仅用于给模型标识实际投递次序，不改变事实语料。 */
+  deliveredReplyCount?: number;
   /** SDK 调用 ID 对应的实测结果与实际分支。 */
   toolObservations: ToolExecutionObservations;
 }
@@ -173,6 +175,7 @@ export class PreparationService {
         ledger: runtime.ledger,
         contactName: params.contactName,
         memorySnapshot: resolved.memorySnapshot,
+        deliveredReplyCount: resolved.toolModel.turnInput.deliveredReplyCount,
         confirmationClosureEligible:
           getConfirmationClosureRejection(resolved.toolModel.turnInput) === null,
         toolObservations: runtime.toolObservations,

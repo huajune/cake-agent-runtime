@@ -118,6 +118,7 @@ export class MemoryLifecycleService {
        * pending 入站消息因已写入 Redis/DB 历史而提前进入 Agent 上下文。
        */
       shortTermEndTimeInclusive?: number;
+      currentInputIds?: readonly string[];
       /** prep 已运行的本轮规则轨；memory 只装配，不重复判定。 */
       turnHints?: TurnHints | null;
       /** 当前托管账号的稳定企微身份（wecomUserId）；缺失时长期记忆 fail-closed。 */
@@ -133,6 +134,7 @@ export class MemoryLifecycleService {
             sessionId,
             options?.shortTermEndTimeInclusive,
             currentUserMessage,
+            options?.currentInputIds,
           )
         : undefined,
       this.session.getSessionState(corpId, userId, sessionId),
@@ -170,11 +172,13 @@ export class MemoryLifecycleService {
     sessionId: string,
     endTimeInclusive?: number,
     currentUserMessage?: string,
+    currentInputIds?: readonly string[],
   ): Promise<{ messages: ShortTermMessage[]; warning?: string }> {
     try {
       const messages = await this.shortTerm.readMessages(sessionId, {
         endTimeInclusive,
         currentUserMessage,
+        currentInputIds,
       });
       return { messages };
     } catch (error) {

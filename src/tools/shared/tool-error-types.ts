@@ -231,6 +231,8 @@ export const TOOL_ERROR_TYPES = {
   // ============================================================
   // skip_reply
   // ============================================================
+  /** 本批输入后没有可验证的已投递 Agent 回复。 */
+  SKIP_REPLY_NOT_ANSWERED: 'skip_reply.not_answered',
   /**
    * scene=human_takeover 但候选人当前消息之前最近一条经理侧消息是 Agent 自己发的：
    * 不存在真人正在沟通，候选人这条是发给 Agent 的，沉默被拒，本轮必须正常回复。

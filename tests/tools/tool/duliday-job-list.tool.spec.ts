@@ -3988,7 +3988,20 @@ describe('buildJobListTool', () => {
       } as typeof defaultInput);
       expect(result.errorType).toBe(TOOL_ERROR_TYPES.JOB_LIST_QUERY_INCOMPLETE);
       expect(result.noMatchScript).toBeUndefined();
-      expect(result.queryMeta).toMatchObject({ invalidWorkTimeSkipped: { count: 1 } });
+      expect(result._replyInstruction).toContain('班次信息异常');
+      expect(result._replyInstruction).toContain('按剔除的编号补查');
+      const built = buildJobListTool(
+        mockSpongeService as never,
+        { recordEvent: jest.fn() } as never,
+        { geocode: jest.fn() } as never,
+      )(mockContext) as unknown as {
+        toModelOutput: (options: { output: unknown }) => {
+          value: { queryMeta: { invalidWorkTimeSkipped: unknown } };
+        };
+      };
+      const model = built.toModelOutput({ output: result });
+      expect(model.value.queryMeta.invalidWorkTimeSkipped).toEqual({ count: 1 });
+      expect(result.queryMeta).toMatchObject({ invalidWorkTimeSkipped: { count: 1, jobIds: [2] } });
     });
     it('名称查询只返回班次异常岗位时不按 0 条做简名重试，也不断言无岗', async () => {
       mockSpongeService.fetchJobs.mockResolvedValue({

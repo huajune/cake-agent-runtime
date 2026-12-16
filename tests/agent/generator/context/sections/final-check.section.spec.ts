@@ -83,9 +83,11 @@ describe('FinalCheckSection', () => {
     );
     const alwaysCount = FINAL_CHECK_RULES.filter((rule) => rule.trigger === 'always').length;
     expect(content.match(/^- /gmu)).toHaveLength(alwaysCount);
-    expect(Buffer.byteLength(content)).toBe(5326);
+    expect(content).toContain('搜索半径只能说明本轮查询范围');
+    expect(content).toContain('对候选人刚给的资料的复述、评价');
+    expect(Buffer.byteLength(content)).toBe(5413);
     expect(createHash('sha256').update(content).digest('hex')).toBe(
-      '0457fa30420cdaeea8addbfb807a45ca7e58c51e1363d948e33bed6dd50f7aaf',
+      '1e80b819a530d2684d7feb0483aefb4ee294b7d5a3362944472587290886cb46',
     );
   });
 

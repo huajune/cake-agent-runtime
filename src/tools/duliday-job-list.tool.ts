@@ -25,7 +25,7 @@ import {
 
 import { toErrorMessage } from '@infra/utils/error.util';
 import { Logger } from '@nestjs/common';
-import { tool } from 'ai';
+import { tool, type JSONValue } from 'ai';
 import { z } from 'zod';
 import { SpongeService } from '@sponge/sponge.service';
 import type { InvalidWorkTimeJob, JobBasicInfo, JobDetail } from '@sponge/sponge.types';
@@ -344,7 +344,7 @@ function buildBrandRejectedResult(params: {
     replyInstruction =
       `品牌入参 ${JSON.stringify(rejectedInputs)} 经品牌库校验全部未命中（见 queryMeta.brand.rejected：` +
       'unmatched=库中无此品牌，ambiguous=别名对应多个品牌需澄清）。未按该品牌执行查询。' +
-      '若这是候选人点名的品牌，**严格按 noMatchScript.candidateMessage 原文照念并结束本轮**，' +
+      '若这是候选人点名的品牌，按 noMatchScript 的事实简短收尾，' +
       '真实无岗不得调用 invite_to_group；' +
       '不得跨品牌推荐；若怀疑是你自己拼错了品牌名，换标准品牌名或 brandIdList 重查一次。';
   }
@@ -864,7 +864,7 @@ const DESCRIPTION = `查询在招岗位列表。支持渐进式数据返回，�
 | 候选人要求查看其他品牌 | **不带 brandIdList 重查**当前区域，对比之前已展示的 brand 集合，告诉用户除了已推过的还有什么 |
 
 ## 结果数处理（必须遵守）
-候选人明确只接受某个距离时，查询和推荐都须保留这个上限。范围内没有合适岗位，就询问是否愿意放宽，获得同意后才扩大半径。下文的自动扩面只适用于平台默认范围。
+候选人明确只接受某个距离时，查询和推荐都须保留这个上限。仅候选人明确限定距离且尚未问过时，可询问一次是否愿意放宽，获得同意后才扩大半径。平台默认范围无需征求同意。已问过不再问，已同意放宽就直接查，扩面仍空简短收尾。
 - **0 条**：本次查询失败。检查是否用了 storeNameList / brandAliasList 等低稳定字段；若是，立即换成 regionNameList / brandIdList 重试一次；若已经是稳定字段且仍为 0，**如实告知候选人"暂时没找到"**，不要再换条件硬试
 - **1 条** 且候选人要求其他选择：反常信号，**必须再放宽 1 个维度重查**（去掉 location / 扩大半径 / 去掉某个 brand/category filter），不得用 1 条结果直接答"暂时没空缺"
 - **≥ 2 条**：可以基于结果回复，无需扩面
@@ -910,7 +910,7 @@ const DESCRIPTION = `查询在招岗位列表。支持渐进式数据返回，�
 - **候选人明确要包住/住宿 → 传 requireAccommodation=true**：通勤距离对包住岗位不成立，工具会自动解除距离上限改全城召回、只留提供住宿或有房补的岗位，距离照常显示由候选人决定；**不得**按附近范围的空结果判断全城没有住宿岗位。全城仍为空才如实说没有包住岗，并问是否接受不包住再走常规召回
 - **点名品牌豁免距离上限——0 条先放宽复查再下结论**：候选人点名的品牌不受 max_recommend_distance_km（约 10km）约束（阈值只管 Agent 主动推荐）。平台默认距离内查得 0 条时必须放宽再查一次：location.range 放大到 30000 并保留品牌 + 城市/坐标（**不要只去掉 range**——保留坐标缺省 range 会被阈值兜底拉回；全城查则去掉整个 location）。放宽后查到较远门店 → 如实告知距离让候选人决定，**严禁**把"超距离"说成"没有/暂无在招"；整城仍 0 条才说"该品牌你所在城市暂无在招"，再按无岗动作链收口
 - **缺位置不要直接当无岗**：调用前须有 cityNameList 或 location 坐标；没有位置上下文时先中性问一句城市/区域，**禁止**把"还没给位置的 0 条"当"无岗"收口拉群
-- **跨城市无岗禁反问扩张**：候选人所在城市 0 条时按 noMatchScript 原文照念，**严禁**反问"看看其他城市吗"等扩张式追问；候选人主动提其他城市才重查，否则收口等待新库存，不拉群
+- **跨城市无岗禁反问扩张**：候选人所在城市 0 条时按 noMatchScript 的实际查询范围如实说明，**严禁**反问"看看其他城市吗"等扩张式追问；候选人主动提其他城市才重查，否则收口等待新库存，不拉群
 - **禁止推断品牌地理分布**：本工具只确认查询范围内有无在招，不掌握品牌全国门店分布；0 条只能说明查询范围内暂未查到该品牌在招岗位，**严禁**据此推断品牌主要在哪些区域开店
 - **Agent 自推岗位不适用品牌锁死**：如果候选人并未主动指定品牌，而是你上一轮先推荐了某品牌/门店，候选人只是接受推荐或补收资资料，则该品牌不是硬性 brand intent。后续发现该岗位年龄/性别/班次/学历等条件不匹配时，必须先去掉 jobIdList / brandIdList / brandAliasList，保留候选人的位置、年龄、身份、时间窗等硬约束重查，并基于新结果推荐可匹配岗位；不要直接 request_handoff，也不要用"明确品牌意向"规则阻止换岗自救
 - **工时长度反查**：候选人表达偏好较长工时时，必须基于返回的工作时间字段重新筛选；若结果集仍以短班为主，先如实说明附近岗位以短班为主，再询问是否扩大区域，不得将短班描述为满足长工时偏好
@@ -918,8 +918,8 @@ const DESCRIPTION = `查询在招岗位列表。支持渐进式数据返回，�
 - **推荐文案只输出工具结果顶部的实际岗位卡正文，严禁自行添加“模板/示例/内部说明”等元标题**：每个岗位四行（标题 = 品牌（门店）- 岗位，距离；班次行；薪资行；要求行），**不得删除或合并任一行**。薪资行已由卡片按岗位类型给全关键项（兼职阶梯岗：基础时薪 + 各档门槛 + 计算口径 + 结算；兼职无阶梯岗：时薪 + 法定节假日/加班 + 结算；全职岗：综合薪资 + 法定节假日/加班 + 奖金项 + 结算），推荐时照卡片说，不要再把详情块里的其他薪资字段塞进薪资行；候选人追问薪资细节时再按详情块展开。班次行照卡片说（卡片已写清几点上班、几个小时、怎么选、每周几天），不要把详情块里的排班类型名、班次标签或班次跨度加进班次行，候选人追问时再按详情块展开；要求行的取值结合该岗位下方详情和备注组织完整。漏掉班次行、薪资行或门店行都属于不合格推荐
 - **班次行必须列全工具返回的所有档位，不得只报候选人偏好的那一档**：含多档时连同卡片上的选择方式（如“三选一”“轮班，都要能上”“两个都要能上”）原样转述，排班方式以工具为准、不自行假定；只挑一档会让候选人误以为是纯某班岗，报名后被排到没告知的班次
 - **无岗与推荐不满意分流**（互斥顺序收口）：
-   1. 首次 0 条 → 本轮直接放宽一次（同城邻区 / 同品牌邻店 / 放宽距离），不向候选人多问一句
-   2. 放宽仍 0 条 = **真实无岗** → 直接告知"暂时没有合适岗位"结束本轮，不拉群替代岗位供给
+   1. 默认范围首次 0 条 → 本轮直接放宽一次（同城邻区 / 同品牌邻店 / 放宽距离），不向候选人多问一句
+   2. 放宽仍 0 条 = **真实无岗** → 按 noMatchScript 保留范围和限制，用自己的话简短答复。已经答过的结论不复读，不再追问距离、城市或品牌，不拉群替代岗位供给
    3. 你根据完整对话确认候选人连续否定两轮具体推荐 → 停止第三轮，只征询进群意愿；下轮明确同意后才实调 invite_to_group（工具不做文本轮次计数）
    4. 已成功拉群 → 停止 Agent 主动查岗、推荐及"看其他区域"类追问，只提示留意既有群消息；**但候选人当前消息明确点名岗位/门店并询问详情时，必须按原文传入 searchJobName/storeNameList 重新调用本工具实时回答，不得用群承接状态回避问题**
    5. **历史轨迹打破**：即使自己上轮提议过"换品牌/换城市"，本轮工具证实无岗就直接收口，不顺承旧反问思路
@@ -937,6 +937,21 @@ const DESCRIPTION = `查询在招岗位列表。支持渐进式数据返回，�
 - **学生安排只服从岗位数据，且资格通过≠预约已通过**：工具明确写不接受学生就不得推荐；写接受/学生优先则继续；岗位社会身份要求字段为空时**不得按"不限身份"放行**：该字段在岗位后台是必填项，为空属于数据缺失，不得对候选人说"这个岗不限身份/学生也可以"。候选人身份未知时可继续校验其余条件；候选人已明确是在校学生、且本轮只剩这类字段为空的岗位可推时，按 request_handoff（reasonCode="identity_age_exception"）转人工，reason 必须写明"岗位社会身份要求字段为空（疑似岗位数据缺失），无法确认是否接受在校学生"，并如实告诉候选人需要跟门店确认、稍后答复。除此之外不得凭空说"需要跟店里确认"、不得因此 request_handoff 或声称已联系门店，年龄/学历/常识不能替代岗位数据。资格通过只代表可以继续：约面阶段候选人身份经 duliday_interview_precheck 收资表「社会身份」栏按候选人原话提交，只有 booking 返回 success=true 才能说已提交/已预约，严禁只调本工具就声称正在或即将提交预约。
 - **门店运营状态禁编造**：本工具只确认是否有在招岗位，**不掌握**营业/装修/关店/搬迁/招满等状态；结果为空只能说明当前查不到在招岗位，**严禁**推测关店或搬迁；候选人坚持要实际状态时按 request_handoff 转人工。
 - **同字段多次查询不一致时以最新一次为准**：前后返回不同时按最新结果自洽回复，简短说明信息已经重新核对并更新，不得同时保留相互矛盾的结论`;
+
+/** 异常岗位编号仅供排障，不能让模型将其当作已展示岗位再次精查。 */
+function projectJobListModelOutput(output: unknown): JSONValue {
+  if (
+    !isRecord(output) ||
+    !isRecord(output.queryMeta) ||
+    !isRecord(output.queryMeta.invalidWorkTimeSkipped)
+  )
+    return output as JSONValue;
+  const { jobIds: _omitted, ...summary } = output.queryMeta.invalidWorkTimeSkipped;
+  return {
+    ...output,
+    queryMeta: { ...output.queryMeta, invalidWorkTimeSkipped: summary },
+  } as JSONValue;
+}
 
 export function buildJobListTool(
   spongeService: SpongeService,
@@ -991,6 +1006,7 @@ export function buildJobListTool(
     const jobListTool = tool<z.output<typeof inputSchema>, unknown, Record<string, unknown>>({
       description: DESCRIPTION,
       inputSchema,
+      toModelOutput: ({ output }) => ({ type: 'json', value: projectJobListModelOutput(output) }),
       execute: async ({
         cityNameList = [],
         regionNameList = [],
@@ -2087,11 +2103,11 @@ export function buildJobListTool(
                   errorType: TOOL_ERROR_TYPES.JOB_LIST_NO_RESULTS,
                   outcome: `附近 ${maxKm}km 内无符合岗位`,
                   replyInstruction:
-                    '附近半径内已过滤为空。若是候选人明确的距离上限，直接按 noMatchScript 在原范围询问；其余情况先尝试一次合理范围内的扩面（同城邻区 / 放宽距离 / 同品牌邻店），' +
+                    '候选人明确限定距离时，未经同意不得扩大，尚未问过才可征求一次同意。默认范围首次为空或已获同意时扩面一次，' +
                     '本轮直接执行，不要向候选人多问。' +
-                    '若扩面后仍无结果，**严格按 noMatchScript.candidateMessage 原文照念给候选人并结束本轮**——' +
+                    '扩面后仍空，按 noMatchScript 保留查询范围简短作答，不再追问距离、品牌或城市。' +
                     '真实无岗不得调用 invite_to_group；' +
-                    '不要自己改写承接句，不要跨品牌推荐。',
+                    '不要跨品牌推荐。',
                   details: {
                     maxKm,
                     noMatchScript: buildNoMatchScript({
@@ -2260,9 +2276,9 @@ export function buildJobListTool(
                 '本次查询无匹配岗位。先核对是否用了 storeNameList 等低稳定字段；' +
                 '是则换 regionNameList / brandIdList 重试一次；需要放宽品牌条件重查时显式传 ' +
                 "brandFilterMode='clear'（只省略品牌参数会被会话品牌兜底拉回）。" +
-                '若已是高稳定字段仍为 0，**严格按 noMatchScript.candidateMessage 原文照念给候选人并结束本轮**——' +
+                '稳定字段按上述范围规则查完仍空，按 noMatchScript 的范围和事实简短作答。' +
                 '真实无岗不得调用 invite_to_group；' +
-                '不得自行改写承接句、不得跨品牌推荐、不得反问"换品牌 / 换城市 / 别的区域"；' +
+                '不得跨品牌推荐、不得重复追问距离或反问"换品牌 / 换城市 / 别的区域"；' +
                 '候选人主动追问扩张时同样按此动作链处理。';
             }
 
@@ -2323,7 +2339,7 @@ export function buildJobListTool(
               outcome: '班次约束过滤后无匹配岗位',
               replyInstruction:
                 '本轮工具结果经候选人班次硬约束过滤后为空。' +
-                '**严格按 noMatchScript.candidateMessage 原文照念给候选人并结束本轮**，不得调用 invite_to_group。' +
+                '按 noMatchScript 如实说清在招数量和班次冲突，简短收尾，不得调用 invite_to_group。' +
                 '候选人的可上班时段是刚性需求：**禁止劝候选人放宽时段/调整自己的时间迁就班次**' +
                 '，不得主动要求候选人放宽时间限制；只有候选人后续主动改口放宽，才按新时段重新查岗。' +
                 '禁止把被剔除的岗位再以"差不多"包装回去。',

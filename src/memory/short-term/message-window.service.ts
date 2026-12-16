@@ -20,6 +20,7 @@ import {
 interface MessageWindowOptions {
   endTimeInclusive?: number;
   currentUserMessage?: string;
+  currentInputIds?: readonly string[];
 }
 
 /**
@@ -64,6 +65,7 @@ export class MessageWindowService {
       cached,
       options?.endTimeInclusive,
       options?.currentUserMessage,
+      options?.currentInputIds,
     );
     if (cachedHistory.length > 0) {
       return this.trimByChars(this.injectTimeContext(cachedHistory));
@@ -83,7 +85,12 @@ export class MessageWindowService {
 
     return this.trimByChars(
       this.injectTimeContext(
-        this.selectWindow(rawHistory, options?.endTimeInclusive, options?.currentUserMessage),
+        this.selectWindow(
+          rawHistory,
+          options?.endTimeInclusive,
+          options?.currentUserMessage,
+          options?.currentInputIds,
+        ),
       ),
     );
   }
@@ -106,10 +113,26 @@ export class MessageWindowService {
     messages: MemoryChatHistoryMessage[],
     cutoff?: number,
     currentUserMessage?: string,
+    currentInputIds?: readonly string[],
   ): MemoryChatHistoryMessage[] {
     if (cutoff == null || !Number.isFinite(cutoff)) return this.latestWindow(messages);
 
-    const throughCutoff = messages.filter((message) => message.timestamp <= cutoff);
+    const inputIds = new Set(currentInputIds);
+    const belongsToBatch = (m: MemoryChatHistoryMessage) =>
+      m.role === 'user' && inputIds.has(m.messageId ?? '');
+    // 同一毫秒也可能排入下一批，时间边界相等时用本批 ID 区分入站。
+    const throughCutoff = messages.filter(
+      (m) =>
+        m.timestamp < cutoff ||
+        (m.timestamp === cutoff && (m.role !== 'user' || !inputIds.size || belongsToBatch(m))),
+    );
+    // 缓存只含上一批时回查存储；仍缺本批就让生命周期使用真实回调。
+    if (inputIds.size && currentUserMessage) {
+      const visible = new Set(
+        throughCutoff.filter((m) => m.role === 'user').map((m) => m.messageId),
+      );
+      if (currentInputIds?.some((id) => !visible.has(id))) return [];
+    }
     const latest = throughCutoff.at(-1);
     if (!latest) return [];
     // 已知本批有回调，但缓存里只剩上段消息。返回空使读路径回查 DB，
@@ -124,10 +147,17 @@ export class MessageWindowService {
       (message) => message.timestamp > cutoff && message.role === 'assistant',
     );
     const window = this.latestWindow([...throughCutoff, ...lateReplies]);
-    if (lateReplies.length === 0) return window;
     const current = window.filter((message) => message.timestamp <= cutoff);
     // 重放旧批次时，之后的新咨询或超出回看预算的回复不能取代触发批次。
     if (current.length === 0) return this.latestWindow(throughCutoff);
+    if (inputIds.size) {
+      // 已投递的分段可能夹在本批多条入站中间，仅把本批移动到它们之后。
+      const batch = window.filter(belongsToBatch);
+      if (batch.length !== inputIds.size) return [];
+      return [...window.filter((message) => !belongsToBatch(message)), ...batch];
+    }
+    if (lateReplies.length === 0) return window;
+    // 较早调用方没有入站 ID，仍按末尾连续用户消息划分。
     let tail = current.length;
     while (tail > 0 && current[tail - 1].role === 'user') tail--;
     return [

@@ -128,20 +128,24 @@ const DESCRIPTION = `主动跳过本轮回复（什么都不发）。调用后 r
 ## 硬规则
 - 本轮调用 skip_reply 后，**不得再输出任何文本回复**，也不得再调用其它工具
 - skip_reply 与 raise_risk_alert / request_handoff 互斥：有风险应走告警而非沉默
-- scene 必填，只能是上述两个场景之一；reason 必填，简短说明为什么沉默（便于复盘）
+- scene 必填，只能是本轮可用的场景之一；reason 必填，简短说明为什么沉默（便于复盘）
 
 ## 执行效果
 - 本轮不给候选人发任何消息
 - 流水仍写入 message_processing_records（deliveryState=skipped_intentional）
 - 监控可统计"主动沉默率"`;
 
-export const SKIP_REPLY_SCENES = ['confirmation_closure', 'human_takeover'] as const;
+export const SKIP_REPLY_SCENES = [
+  'confirmation_closure',
+  'human_takeover',
+  'already_answered',
+] as const;
 
 const inputSchema = z.object({
   scene: z
     .enum(SKIP_REPLY_SCENES)
     .describe(
-      '沉默场景：confirmation_closure=候选人纯确认词收尾；human_takeover=真人招募经理正在沟通（runtime 按消息来源校验）',
+      'confirmation_closure=纯确认词收尾；human_takeover=真人正在沟通；already_answered=本批到达后你已经完整答复（仅场景三开放时可用）',
     ),
   reason: z.string().min(1).describe('为何沉默：用简短中文描述本轮实际触发条件'),
 });
@@ -170,11 +174,22 @@ const inputSchema = z.object({
 export function buildSkipReplyTool(): ToolBuilder {
   return (context) => {
     return tool({
-      description: DESCRIPTION,
+      description: context.turnInput.deliveredReplyCount
+        ? DESCRIPTION +
+          '\n场景三已开放：本批到达后已有回复发出，已完整回答且没有新信息时调用 skip_reply(scene=already_answered)。'
+        : DESCRIPTION,
       inputSchema,
       execute: async ({ scene, reason }) => {
         const chatId = context.session.chatId ?? context.session.sessionId;
         const trimmedReason = reason.trim();
+
+        if (scene === 'already_answered' && !context.turnInput.deliveredReplyCount) {
+          return buildToolError({
+            errorType: TOOL_ERROR_TYPES.SKIP_REPLY_NOT_ANSWERED,
+            replyInstruction: '没有本批到达后已发出的主聊回复，继续处理当前诉求。',
+            details: { skipped: false, scene, reason: trimmedReason },
+          });
+        }
 
         if (scene === 'human_takeover' && context.turnInput.humanTakeoverActive !== true) {
           logger.warn(

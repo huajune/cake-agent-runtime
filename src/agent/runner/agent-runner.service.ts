@@ -131,6 +131,7 @@ export interface ReviewContext {
   botImId?: string;
   botUserName?: string;
   shortTermEndTimeInclusive?: number;
+  currentInputIds?: readonly string[];
 }
 
 /**
@@ -971,6 +972,7 @@ export class AgentRunnerService {
       redLines: ctx.redLines ?? [],
       userMessage: ctx.userMessage,
       shortTermEndTimeInclusive: ctx.shortTermEndTimeInclusive,
+      currentInputIds: ctx.currentInputIds,
       chatId: ctx.chatId,
       userId: ctx.userId,
       corpId: ctx.sessionRef?.corpId,
@@ -996,6 +998,7 @@ export class AgentRunnerService {
         botUserId: ctx.botUserName,
         currentUserMessage: ctx.userMessage,
         shortTermEndTimeInclusive: ctx.shortTermEndTimeInclusive,
+        currentInputIds: ctx.currentInputIds,
       });
     } catch (error) {
       this.logger.warn(
@@ -1203,6 +1206,7 @@ export class AgentRunnerService {
       modelId: req.modelId,
       thinking: context?.thinking,
       shortTermEndTimeInclusive: context?.shortTermEndTimeInclusive,
+      currentInputIds: context?.currentInputIds,
       hasNewerUserInput: context?.hasNewerUserInput,
       toolCallCounts: context?.toolCallCounts,
       replyModelRoute: context?.replyModelRoute,
@@ -1219,6 +1223,7 @@ export class AgentRunnerService {
       botImId: context?.botImId,
       botUserName: context?.botUserId,
       shortTermEndTimeInclusive: context?.shortTermEndTimeInclusive,
+      currentInputIds: context?.currentInputIds,
     });
 
     // 终态分类与渠道共享同一处纯函数（classifyReviewedOutcome）：无法安全放行→handoff/outbound、

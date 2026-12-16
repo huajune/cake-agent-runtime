@@ -120,6 +120,7 @@ interface AgentCallParams {
   modelId?: string;
   thinking?: GeneratorThinkingConfig;
   shortTermEndTimeInclusive?: number;
+  currentInputIds?: readonly string[];
   /** 报名等不可逆工具提交前检查 pending，避免用运行中已过期的候选人资料下单。 */
   hasNewerUserInput?: () => Promise<boolean>;
 }
@@ -482,6 +483,7 @@ export class ReplyWorkflowService {
           visualMessageTypes:
             Object.keys(visualMessageTypes).length > 0 ? visualMessageTypes : undefined,
           shortTermEndTimeInclusive,
+          currentInputIds: allMessages.map((message) => message.messageId),
         },
         toolCallCounts,
       );
@@ -585,6 +587,7 @@ export class ReplyWorkflowService {
           visualMessageTypes:
             Object.keys(visualMessageTypes).length > 0 ? visualMessageTypes : undefined,
           shortTermEndTimeInclusive,
+          currentInputIds: allMessages.map((message) => message.messageId),
         });
 
         this.logger.log(
@@ -1634,6 +1637,7 @@ export class ReplyWorkflowService {
             visualMessageTypes: params.visualMessageTypes,
             thinking: params.thinking,
             shortTermEndTimeInclusive: params.shortTermEndTimeInclusive,
+            currentInputIds: params.currentInputIds,
             hasNewerUserInput: params.hasNewerUserInput,
             onPreparedRequest:
               recordMonitoring && messageId

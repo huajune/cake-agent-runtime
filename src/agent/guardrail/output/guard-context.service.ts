@@ -12,7 +12,10 @@ import {
   type ShortTermMessage,
   unwrapSessionFacts,
 } from '@memory/short-term/short-term.types';
-import { isHumanAgentTextMessage } from '@biz/message/utils/message-provenance.util';
+import {
+  isAgentReplyTextMessage,
+  isHumanAgentTextMessage,
+} from '@biz/message/utils/message-provenance.util';
 import type { RecommendedJobSummary } from '@resolution/job/types';
 import type { TurnFactsSnapshot, TurnLedger } from '@shared-types/turn.types';
 import { resolveActiveLaborFormValue, selectVisibleSessionJobs } from '@resolution/labor-form';
@@ -58,7 +61,19 @@ export class GuardContextService {
         this.readAdditionalCandidateBooking(input),
       ]);
     const sessionJobs = sessionJobEvidence.jobs;
-    const pruned = pruneRepeatedSegments(reply, recent.assistantTexts, input.userMessage);
+    const lastReplyParts: string[] = [];
+    for (let i = recent.messages.length - 1; i >= 0; i--) {
+      const message = recent.messages[i];
+      if (message.role === 'user' && !lastReplyParts.length) continue;
+      if (!isAgentReplyTextMessage(message)) break;
+      lastReplyParts.unshift(message.content);
+    }
+    const pruned = pruneRepeatedSegments(
+      reply,
+      recent.assistantTexts,
+      input.userMessage,
+      lastReplyParts,
+    );
     return {
       replyText: pruned.text,
       toolCalls: input.toolCalls,
@@ -100,10 +115,11 @@ export class GuardContextService {
   private async readRecentTexts({
     chatId,
     shortTermEndTimeInclusive,
+    currentInputIds,
     userMessage,
   }: Pick<
     OutputGuardInput,
-    'chatId' | 'shortTermEndTimeInclusive' | 'userMessage'
+    'chatId' | 'shortTermEndTimeInclusive' | 'userMessage' | 'currentInputIds'
   >): Promise<RecentTexts> {
     const empty: RecentTexts = {
       historyAvailable: false,
@@ -117,6 +133,7 @@ export class GuardContextService {
     try {
       const messages = await this.shortTerm.readMessages(chatId, {
         endTimeInclusive: shortTermEndTimeInclusive,
+        currentInputIds,
         currentUserMessage: userMessage,
       });
       const assistantMessages = messages.filter(
@@ -310,5 +327,5 @@ interface RecentTexts {
   /** 真人招聘经理手动消息（isHumanAgentTextMessage）。 */
   humanRecruiterTexts: string[];
   userTexts: string[];
-  messages: unknown[];
+  messages: ShortTermMessage[];
 }

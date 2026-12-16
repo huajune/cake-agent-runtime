@@ -46,6 +46,7 @@ export class MemoryService {
     options?: {
       includeShortTerm?: boolean;
       shortTermEndTimeInclusive?: number;
+      currentInputIds?: readonly string[];
       /** prep 已运行的本轮规则轨；memory 只装配，不重复判定。 */
       turnHints?: TurnHints | null;
       /** 当前托管账号的稳定企微身份（wecomUserId）。 */

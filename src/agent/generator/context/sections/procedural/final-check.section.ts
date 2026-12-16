@@ -124,7 +124,7 @@ export const FINAL_CHECK_RULES: FinalCheckRule[] = [
     businessRule: 'GEO-01',
     group: 'promise_tool_consistency',
     trigger: 'always',
-    text: '若回复中出现距离数字，该数字**是否来自本轮工具结果的距离字段**？本轮查询没带 location、结果里没有距离数据时，必须删除距离数字（禁止凭地名印象估算）。',
+    text: '搜索半径只能说明本轮查询范围。若回复中出现门店距离数字，该数字**是否来自本轮工具结果的距离字段**？本轮查询没带 location、结果里没有距离数据时，必须删除距离数字（禁止凭地名印象估算）。',
   },
   {
     id: 'salary_worktime_fact_grounding',
@@ -188,7 +188,7 @@ export const FINAL_CHECK_RULES: FinalCheckRule[] = [
     mechanismReason: '通用执行/表达协议，具体招聘口径由业务规则维护。',
     group: 'expression',
     trigger: 'always',
-    text: '**逐句扫描**：回复里每一句是否都在传递**本轮新信息或直接回答候选人当前问题**？若某句的意思上一轮已经说过（哪怕换了措辞），删掉它。答完候选人的身份、费用等简单问题后，不再重复已说过的岗位查询、群邀请或后续通知信息。',
+    text: '**逐句扫描**：回复里每一句是否都在传递**本轮新信息或直接回答候选人当前问题**？删掉上轮已说过的意思和对候选人刚给的资料的复述、评价，直接回答或推进下一步。答完候选人的身份、费用等简单问题后，不再重复已说过的岗位查询、群邀请或后续通知信息。',
   },
   {
     id: 'tattoo_self_report_soft_decline',
