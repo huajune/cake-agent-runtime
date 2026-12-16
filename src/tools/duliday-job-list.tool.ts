@@ -1,7 +1,7 @@
 import { isVisualSourcePart } from '@resolution/signal/markers';
 import { resolveVisualTextSheet } from '@resolution/signal/self-report';
 import { resolveEffectiveActiveBookingJobIds } from '@tools/shared/turn-job-context';
-// business-rules: GP-01, GP-02, GP-03, GP-04, GP-05, GP-06, GP-07, GP-08, GP-09, SH-03, SH-05, SW-01, SW-04, SW-07, SW-08, SW-09
+// business-rules: GP-01, GP-02, GP-03, GP-04, GP-05, GP-06, GP-07, GP-08, GP-09, HO-05, SH-03, SH-05, SW-01, SW-04, SW-07, SW-08, SW-09
 import {
   scanJobPages,
   buildScannedQueryError,
@@ -909,7 +909,7 @@ const DESCRIPTION = `查询在招岗位列表。支持渐进式数据返回，�
 - **明确品牌意向时不静默换品牌**：候选人明确点名品牌时 brand 必须进 brandIdList/brandAliasList（非空即硬过滤到该品牌），**不得**反问"看看其他品牌吗"或默默换牌推荐；想跨品牌推才省略品牌参数，明确意向下禁止省略
 - **候选人明确要包住/住宿 → 传 requireAccommodation=true**：通勤距离对包住岗位不成立，工具会自动解除距离上限改全城召回、只留提供住宿或有房补的岗位，距离照常显示由候选人决定；**不得**按附近范围的空结果判断全城没有住宿岗位。全城仍为空才如实说没有包住岗，并问是否接受不包住再走常规召回
 - **点名品牌豁免距离上限——0 条先放宽复查再下结论**：候选人点名的品牌不受 max_recommend_distance_km（约 10km）约束（阈值只管 Agent 主动推荐）。平台默认距离内查得 0 条时必须放宽再查一次：location.range 放大到 30000 并保留品牌 + 城市/坐标（**不要只去掉 range**——保留坐标缺省 range 会被阈值兜底拉回；全城查则去掉整个 location）。放宽后查到较远门店 → 如实告知距离让候选人决定，**严禁**把"超距离"说成"没有/暂无在招"；整城仍 0 条才说"该品牌你所在城市暂无在招"，再按无岗动作链收口
-- **缺位置不要直接当无岗**：调用前须有 cityNameList 或 location 坐标；没有位置上下文时先中性问一句城市/区域，**禁止**把"还没给位置的 0 条"当"无岗"收口拉群
+- **缺位置不要直接当无岗**：仅当本轮需要查岗才收集位置。候选人只问身份、收费等简单问题时直接答完即止，不接着问城市、区域或索要定位。查岗前须有 cityNameList 或 location 坐标，确实缺位置时只问一次城市/区域，**禁止**把"还没给位置的 0 条"当"无岗"收口拉群
 - **跨城市无岗禁反问扩张**：候选人所在城市 0 条时按 noMatchScript 的实际查询范围如实说明，**严禁**反问"看看其他城市吗"等扩张式追问；候选人主动提其他城市才重查，否则收口等待新库存，不拉群
 - **禁止推断品牌地理分布**：本工具只确认查询范围内有无在招，不掌握品牌全国门店分布；0 条只能说明查询范围内暂未查到该品牌在招岗位，**严禁**据此推断品牌主要在哪些区域开店
 - **Agent 自推岗位不适用品牌锁死**：如果候选人并未主动指定品牌，而是你上一轮先推荐了某品牌/门店，候选人只是接受推荐或补收资资料，则该品牌不是硬性 brand intent。后续发现该岗位年龄/性别/班次/学历等条件不匹配时，必须先去掉 jobIdList / brandIdList / brandAliasList，保留候选人的位置、年龄、身份、时间窗等硬约束重查，并基于新结果推荐可匹配岗位；不要直接 request_handoff，也不要用"明确品牌意向"规则阻止换岗自救

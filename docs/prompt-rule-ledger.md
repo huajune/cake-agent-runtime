@@ -35,7 +35,7 @@
 
 ## 居所索引（终态）
 
-2026-12-16，长期有效。GP-08 由 `duliday_job_list` 与 `buildNoMatchScript` 说明实际范围，取消固定扩面问句。`buildJobQueryNotice` 仅在最后一步只有一次查岗、明确空结果或异常班次时提醒不追加追问和通知承诺。候选人明确限定距离时只征求一次同意，扩面后仍空直接收尾。GP-04 由工具隔离异常班次编号，Jev 区分查询范围与门店距离。GEO-01 保留短地名消歧，`geocode` 避免重复确认。仅本批纯文字之后有已投递的 Agent 回复时，生成模型按实际收发顺序读取消息，并由固定投递记录提示只补未答内容，`skip_reply` 才开放已回答场景，是否完整覆盖由模型判断，有新信息时继续处理。终检删去对刚提供资料的复述和评价。来源见[岗位规则](business-rules/gp.md)、[地点规则](business-rules/geo.md)及连发样本 drn1x0ww、vkazkuu2、77vwfmyz。
+2026-12-16，长期有效。GP-08 由 `duliday_job_list` 与 `buildNoMatchScript` 说明实际范围，取消固定扩面问句。`buildJobQueryNotice` 仅在最后一步只有一次查岗、明确空结果或异常班次时提醒不追加追问和通知承诺。候选人明确限定距离时只征求一次同意，扩面后仍空直接收尾。GP-04 由工具隔离异常班次编号，Jev 区分查询范围与门店距离。GEO-01 保留短地名消歧，`geocode` 避免重复确认。仅本批纯文字之后有已投递的 Agent 回复时，生成模型按实际收发顺序读取消息，并由固定投递记录提示只补未答内容，`skip_reply` 才开放已回答场景，是否完整覆盖由模型判断，有新信息时继续处理。终检删去对刚提供资料的复述和评价。HO-05 限定查岗前置条件的适用场景，仅问身份或费用时不索要位置。来源见[岗位规则](business-rules/gp.md)、[地点规则](business-rules/geo.md)及连发样本 drn1x0ww、vkazkuu2、77vwfmyz。
 
 2026-12-01，HO-02 的开场身份由 `identity.section.ts` 消费（6cdc3kse 等）。SW-01 按岗位原文区分公司发放的培训包补贴与候选人承担的费用，卡片与详情共用 `formatTrainingPackageMemo`（rr23sudd、byfc4uay）。GP-08 的 `buildNoMatchScript` 按查询范围说明暂无合适空缺，点名门店仅答该店，按半径查岗时可询问是否放宽距离（d2s5uscp、3tpvxd4t）。
 
