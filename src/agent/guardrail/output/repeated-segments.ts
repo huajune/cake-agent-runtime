@@ -1,3 +1,5 @@
+import { stripTimeContext } from '@resolution/signal/markers';
+
 const REPEAT_WINDOW = 8;
 const MIN_REPEAT_LENGTH = 16;
 const RESEND_MARKERS = ['再发一遍', '重新发一遍', '再发一次', '重新发我', '重发'] as const;
@@ -10,6 +12,7 @@ export function pruneRepeatedSegments(
   text: string,
   recentAssistantTexts: readonly string[] | undefined,
   userMessage: string | undefined,
+  lastReplyParts: readonly string[] = [],
 ): { text: string; droppedSegments: string[] } {
   if (
     !recentAssistantTexts?.length ||
@@ -23,6 +26,12 @@ export function pruneRepeatedSegments(
     .flatMap((item) => splitExactRepeatSegments(item))
     .map((item) => normalizeForExactRepeat(item))
     .filter((item) => item.length >= MIN_REPEAT_LENGTH);
+  // 通道可能把一句结论和下一句追问拆成两条。只组合上一段连续的真实回复，
+  // 只在整段相等时删除，不拼出跨用户回合的“已发”内容。
+  const prior = lastReplyParts.slice(-REPEAT_WINDOW).map(normalizeForExactRepeat);
+  for (let start = 0; start < prior.length - 1; start++) {
+    delivered.push(prior.slice(start).join(''));
+  }
   const droppedSegments: string[] = [];
   const kept = splitExactRepeatSegments(text).filter((segment) => {
     const normalized = normalizeForExactRepeat(segment);
@@ -38,7 +47,9 @@ export function pruneRepeatedSegments(
 }
 
 function normalizeForExactRepeat(text: string): string {
-  return text.replace(/[\s，。！？!?、；;：:~～…\-—"'“”‘’（）()【】\[\]]/g, '').toLowerCase();
+  return stripTimeContext(text)
+    .replace(/[\s，。！？!?、；;：:~～…\-—"'“”‘’（）()【】\[\]]/g, '')
+    .toLowerCase();
 }
 
 /** 按出站正文显式段落切分，但保留原字词与标点，避免去重顺带改写未重复内容。 */

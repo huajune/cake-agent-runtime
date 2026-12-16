@@ -1,6 +1,7 @@
 import {
   buildSideEffectBlockNotice,
   buildPrecheckProgressNotice,
+  buildJobQueryNotice,
   buildToolCallLimitNotice,
   blocksReplay,
   collectCalledToolNames,
@@ -30,6 +31,29 @@ import {
 import { buildToolError, TOOL_ERROR_TYPES } from '@tools/shared/tool-error-types';
 
 describe('tool-call-analysis', () => {
+  it('只在最近一步单一查岗结果明确时提醒收尾', () => {
+    const job = (output: unknown) => ({ toolResults: [{ toolName: 'duliday_job_list', output }] });
+    const empty = job({
+      errorType: 'job_list.no_results',
+      noMatchScript: { nextAction: 'wait_for_inventory' },
+    });
+    const incomplete = job({
+      errorType: 'job_list.query_incomplete',
+      queryMeta: { skippedInvalidWorkTime: 1 },
+    });
+    expect(buildJobQueryNotice([empty])).toContain('不要附加问题');
+    expect(buildJobQueryNotice([empty, incomplete])).toContain('班次信息异常');
+    expect(buildJobQueryNotice([empty, job({ success: true })])).toBe('');
+    expect(buildJobQueryNotice([job({ errorType: 'job_list.query_incomplete' })])).toBe('');
+    expect(
+      buildJobQueryNotice([
+        job({
+          errorType: 'job_list.no_results',
+          noMatchScript: { nextAction: 'brand_not_partnered' },
+        }),
+      ]),
+    ).toBe('');
+  });
   describe('computeResultCount', () => {
     it('returns undefined for null/undefined/non-object primitives', () => {
       expect(computeResultCount(undefined)).toBeUndefined();

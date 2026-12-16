@@ -25,6 +25,7 @@ describe('MessageTrackingService', () => {
 
   const mockMessageProcessingService = {
     saveRecord: jest.fn().mockResolvedValue(true),
+    deleteByMessageIds: jest.fn().mockResolvedValue(1),
     getMessageProcessingRecordById: jest.fn().mockResolvedValue(null),
     markSupersededProcessingRecords: jest.fn().mockResolvedValue(0),
   };
@@ -134,6 +135,49 @@ describe('MessageTrackingService', () => {
         messageCount: 1,
         totalTokens: 0,
       }),
+    );
+  });
+
+  it('waits for all overlapping intake writes before recycling only the merged sources', async () => {
+    let release!: () => void;
+    const slow = new Promise<boolean>((resolve) => {
+      release = () => resolve(true);
+    });
+    mockMessageProcessingService.saveRecord.mockReturnValueOnce(slow);
+    service.recordMessageReceived('source', 'chat');
+    service.recordMessageReceived('source', 'chat');
+    const recycling = service.dropMergedSourceRecords(['source'], 'batch');
+    await flushPromises();
+    expect(messageProcessingService.deleteByMessageIds).not.toHaveBeenCalled();
+    await service.dropMergedSourceRecords(['other'], 'other-batch');
+    expect(messageProcessingService.deleteByMessageIds).toHaveBeenCalledWith(['other']);
+    release();
+    await recycling;
+    expect(messageProcessingService.deleteByMessageIds).toHaveBeenLastCalledWith(['source']);
+  });
+
+  it('reads the intake row for terminal accounting only after its write completes', async () => {
+    let release!: () => void;
+    mockMessageProcessingService.saveRecord.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          release = () => resolve(true);
+        }),
+    );
+    mockMessageProcessingService.getMessageProcessingRecordById.mockResolvedValueOnce({
+      messageId: 'fast',
+      chatId: 'chat',
+      receivedAt: Date.now(),
+      status: 'processing',
+    });
+    service.recordMessageReceived('fast', 'chat');
+    service.recordSuccess('fast');
+    await flushPromises();
+    expect(messageProcessingService.getMessageProcessingRecordById).not.toHaveBeenCalled();
+    release();
+    await flushPromises();
+    expect(messageProcessingService.saveRecord).toHaveBeenLastCalledWith(
+      expect.objectContaining({ messageId: 'fast', status: 'success' }),
     );
   });
 

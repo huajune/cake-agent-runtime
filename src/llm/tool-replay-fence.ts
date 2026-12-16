@@ -21,7 +21,29 @@ export class ToolReplayFence {
 
   constructor(private readonly policy?: ToolReplayPolicy) {}
 
-  wrap(tools: ToolSet | undefined): ToolSet | undefined {
+  wrap(tools: ToolSet | undefined, signal?: AbortSignal): ToolSet | undefined {
+    const fenced = this.wrapActions(tools);
+    if (!fenced || !signal) return fenced;
+    // Check before reserving an action. An SDK may attempt another tool after cancellation.
+    return Object.fromEntries(
+      Object.entries(fenced).map(([name, tool]) => {
+        const execute = tool.execute;
+        if (!execute) return [name, tool];
+        return [
+          name,
+          {
+            ...tool,
+            execute: (...args: Parameters<typeof execute>) => {
+              signal.throwIfAborted();
+              return execute(...args);
+            },
+          },
+        ];
+      }),
+    );
+  }
+
+  private wrapActions(tools: ToolSet | undefined): ToolSet | undefined {
     if (!tools || !this.policy) return tools;
     const names = new Set(this.policy.toolNames);
     return Object.fromEntries(

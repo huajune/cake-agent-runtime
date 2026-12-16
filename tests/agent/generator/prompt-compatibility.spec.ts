@@ -117,7 +117,7 @@ describe('Prompt compiler compatibility contract', () => {
       '候选人要取消或改约时同理：工单号是系统内部编号，严禁向候选人索要工单号；这里查不到工单就调用 request_handoff(reasonCode="modify_appointment") 交人工处理，不要自行调取消/改约工具。',
     );
     expect(createHash('sha256').update(result.systemPrompt).digest('hex')).toBe(
-      'e0e9184dc6f26105367a7fd2ec9a9604437a12530f5da5ae062ed782f0756763',
+      '7e2573aaeef4824d97243c9d7b6b32069dd68c0d4ba6fe9614a552c9619a7773',
     );
     expect(result.orderHash).toMatch(/^[a-f0-9]{64}$/);
     // dynamic 的口径是「随回合变化」：身份/红线/阈值/全阶段一览/通道规范只随配置变，

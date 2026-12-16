@@ -1,3 +1,6 @@
+import { CallerKind } from '@/enums/agent.enum';
+import { isAgentReplyTextMessage } from '@biz/message/utils/message-provenance.util';
+import { StorageMessageType } from '@enums/storage-message.enum';
 import { resolveEffectiveActiveBookingJobIds } from '@tools/shared/turn-job-context';
 import { selectTrailingUserMessages } from '@resolution/signal/corpus';
 import {
@@ -211,6 +214,26 @@ export function resolveToolContextModel(input: {
     recentPostInterviewEntries,
   } = input;
   const recentBrandPool = collectRecentBrandPool(memory.shortTerm.sessionState);
+  const window = memory.shortTerm.messageWindow ?? [];
+  const cutoff = params.shortTermEndTimeInclusive;
+  const lateReplies =
+    cutoff == null ? [] : window.filter((message) => (message.timestamp ?? 0) > cutoff);
+  const canCheckCoverage = Boolean(
+    params.callerKind === CallerKind.WECOM &&
+      params.currentInputIds?.length &&
+      !params.imageUrls?.length &&
+      !params.imageMessageIds?.length &&
+      lateReplies.length > 0 &&
+      lateReplies.every(isAgentReplyTextMessage) &&
+      params.currentInputIds.every((id) =>
+        window.some(
+          (message) =>
+            message.role === 'user' &&
+            message.messageId === id &&
+            message.messageType === StorageMessageType.TEXT,
+        ),
+      ),
+  );
   // jobId provenance 闸门数据源：turn-start 已召回岗位集 + 进行中预约工单 jobId（改约路径）
   // + 本轮 job_list 抓取的候选池（由工具实时写入 ledger），
   // 供 precheck/booking 判定 jobId 是否有出处。
@@ -277,6 +300,7 @@ export function resolveToolContextModel(input: {
     turnInput: {
       messages: normalizedMessages,
       humanTakeoverActive: input.humanTakeoverActive ?? false,
+      deliveredReplyCount: canCheckCoverage ? lateReplies.length : 0,
       corpusBlocks: conversationCorpusBlocks,
       currentUserMessage,
       currentLaborFormIntent,

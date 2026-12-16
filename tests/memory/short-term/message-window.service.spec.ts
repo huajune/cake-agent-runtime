@@ -229,6 +229,44 @@ describe('MessageWindowService', () => {
     expect(result.some((m) => m.content.includes('下一批 pending'))).toBe(false);
   });
 
+  it('按回调 ID 分开已经处理的提问、本批连发及下一轮输入', async () => {
+    mockRedis.lrange.mockResolvedValue([]);
+    mockRepo.getChatHistory.mockResolvedValue([
+      { messageId: 'old', role: 'user', content: '品牌', timestamp: BASE },
+      { messageId: 'a', role: 'user', content: '品牌', timestamp: BASE + 1000 },
+      { messageId: 'part', role: 'assistant', content: '刚查过', timestamp: BASE + 1500 },
+      { messageId: 'b', role: 'user', content: '不招了吗', timestamp: BASE + 2000 },
+      { messageId: 'pending', role: 'user', content: '再看看', timestamp: BASE + 2000 },
+      { messageId: 'later', role: 'user', content: '还有呢', timestamp: BASE + 3000 },
+      { messageId: 'sent', role: 'assistant', content: '刚查过，暂无空缺', timestamp: BASE + 4000 },
+    ]);
+    const customService = new MessageWindowService(
+      mockRepo as never,
+      { ...mockConfig, sessionWindowMaxChars: 1000 } as never,
+      mockRedis as never,
+    );
+    const result = await customService.getMessages('x', {
+      endTimeInclusive: BASE + 2000,
+      currentUserMessage: '品牌\n不招了吗',
+      currentInputIds: ['a', 'b'],
+    });
+    expect(result.map((m) => m.messageId)).toEqual(['old', 'part', 'sent', 'a', 'b']);
+  });
+
+  it('本批未完整入库时不把旧问题当作新消息', async () => {
+    mockRedis.lrange.mockResolvedValue([]);
+    mockRepo.getChatHistory.mockResolvedValue([
+      { messageId: 'old', role: 'user', content: '品牌', timestamp: BASE },
+    ]);
+    expect(
+      await service.getMessages('x', {
+        endTimeInclusive: BASE + 1000,
+        currentUserMessage: '不招了吗',
+        currentInputIds: ['new'],
+      }),
+    ).toEqual([]);
+  });
+
   it('should read the latest N rows from DB without a time predicate', async () => {
     // 滚动窗口锚在末条可见消息，按 now 过滤会让主动复聊丢失上次咨询，
     // 所以 DB 侧只留条数硬上限，窗口在内存里套。

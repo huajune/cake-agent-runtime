@@ -1,5 +1,6 @@
 import { StrideAdapter } from '@channels/adapters/wecom-stride/stride.adapter';
 import { ChannelRouter } from '@channels/gateway/routing/channel-router';
+import { withExecutionSignal } from '@infra/utils/execution-signal';
 import {
   captureProviderFetch,
   takeModelInvocations,
@@ -247,6 +248,7 @@ describe('ReplyWorkflowService', () => {
         modelId: req.modelId,
         thinking: req.context?.thinking,
         shortTermEndTimeInclusive: req.context?.shortTermEndTimeInclusive,
+        currentInputIds: req.context?.currentInputIds,
         hasNewerUserInput: req.context?.hasNewerUserInput,
         onPreparedRequest: req.context?.onPreparedRequest,
       };
@@ -620,6 +622,37 @@ describe('ReplyWorkflowService', () => {
     );
     expect(wecomObservability.startRequestTrace).not.toHaveBeenCalled();
   });
+  it.each(['late result', 'vision error'])(
+    'defers on lease loss without a new generation, send, fallback or ACK (%s)',
+    async (outcome) => {
+      const owner = new AbortController();
+      replyTurns.open.mockResolvedValueOnce(persistedTurn());
+      replyTurns.withGenerationLease.mockImplementationOnce((_turn, _owned, work) =>
+        withExecutionSignal(owner.signal, work),
+      );
+      const run = runner.runInboundTurn.getMockImplementation()!;
+      runner.runInboundTurn.mockImplementationOnce(async (...args) => {
+        owner.abort(new ReplyDeferredError('renew_not_confirmed'));
+        if (outcome === 'vision error') throw new Error('vision provider failed');
+        return run(...args);
+      });
+      const message = createMessage({
+        token: 'current-enterprise-token',
+        messageType: MessageType.IMAGE,
+        payload: { imageUrl: 'https://example.com/job-card.jpg' },
+      });
+      await expect(service.processMergedMessages([message], 'lease-lost')).resolves.toBe(
+        'deferred',
+      );
+      expect(runner.runInboundTurn).toHaveBeenCalledTimes(1);
+      expect(imageDescription.describeAndUpdateAsync).not.toHaveBeenCalled();
+      expect(deliveryService.deliverReply).not.toHaveBeenCalled();
+      expect(processingFailureService.handleProcessingError).not.toHaveBeenCalled();
+      expect(simpleMergeService.ackPendingMessageIds).not.toHaveBeenCalled();
+      expect(replyTurns.acked).not.toHaveBeenCalled();
+    },
+  );
+
   it('stops ACK repair when its lease is lost after pending removal', async () => {
     const turn = persistedTurn('settled');
     const owned = jest.fn().mockResolvedValue(undefined);
@@ -2042,10 +2075,10 @@ describe('ReplyWorkflowService', () => {
       // 已无 pending，因此该结果被采纳，由 workflow 启动并在方法返回（处理锁释放）前
       // await，保证记忆写入相对锁串行。
       expect(runner.invoke.mock.calls[0][0]).toEqual(
-        expect.objectContaining({ shortTermEndTimeInclusive: 1713168000000 }),
+        expect.objectContaining({ shortTermEndTimeInclusive: 1713168000000, currentInputIds: [primary.messageId] }),
       );
       expect(runner.invoke.mock.calls[1][0]).toEqual(
-        expect.objectContaining({ shortTermEndTimeInclusive: 1713168002000 }),
+        expect.objectContaining({ shortTermEndTimeInclusive: 1713168002000, currentInputIds: [primary.messageId, late1.messageId, late2.messageId] }),
       );
       // 首次的 runTurnEnd 必须被丢弃——它承载了「未发出的首次回复」对 session 记忆的污染
       expect(firstRunTurnEnd).not.toHaveBeenCalled();

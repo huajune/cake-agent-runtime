@@ -55,6 +55,9 @@ interface BotIdentity {
 @Injectable()
 export class MessageTrackingService {
   private readonly logger = new Logger(MessageTrackingService.name);
+  // The snapshot RPC preserves existing terminal rows, but a late INSERT can recreate a
+  // deleted source row. Keep only the local write barrier for each message_id.
+  private readonly initialWrites = new Map<string, Promise<void>>();
 
   constructor(
     private readonly messageProcessingService: MessageProcessingService,
@@ -117,8 +120,14 @@ export class MessageTrackingService {
     });
 
     // 立即保存 processing 状态到数据库（用户可见处理中的消息）
-    this.saveRecordToDatabase(record).catch((err) => {
+    const initial = this.saveRecordToDatabase(record).catch((err) => {
       this.logger.warn(`保存 processing 状态到数据库失败 (messageId: ${messageId}):`, err);
+    });
+    const previous = this.initialWrites.get(messageId);
+    const pending = previous ? Promise.all([previous, initial]).then(() => undefined) : initial;
+    this.initialWrites.set(messageId, pending);
+    void pending.finally(() => {
+      if (this.initialWrites.get(messageId) === pending) this.initialWrites.delete(messageId);
     });
 
     // 更新 Redis 缓存
@@ -208,6 +217,7 @@ export class MessageTrackingService {
   async dropMergedSourceRecords(sourceMessageIds: string[], batchId: string): Promise<void> {
     if (sourceMessageIds.length === 0) return;
     try {
+      await Promise.all(sourceMessageIds.map((id) => this.initialWrites.get(id)));
       await this.messageProcessingService.deleteByMessageIds(sourceMessageIds);
     } catch (err) {
       this.logger.warn(
@@ -258,6 +268,8 @@ export class MessageTrackingService {
     // Detach the bytes before the first await. The channel is free to release its turn context.
     const modelInvocations = takeModelInvocations(params.messageId);
     try {
+      const pending = this.initialWrites.get(params.messageId);
+      if (pending) await pending;
       const existingRecord = await this.messageProcessingService.getMessageProcessingRecordById(
         params.messageId,
       );

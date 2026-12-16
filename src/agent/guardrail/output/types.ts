@@ -169,6 +169,7 @@ export interface OutputGuardInput {
   chatId?: string;
   /** 与生成和修复共享的企微入站批次上界。 */
   shortTermEndTimeInclusive?: number;
+  currentInputIds?: readonly string[];
   userId?: string;
   /** 与 userId 一起定位长期记忆（在途工单对账）；缺省时不查。 */
   corpId?: string;

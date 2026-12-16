@@ -165,6 +165,7 @@ export class TurnDataLoaderService {
               {
                 includeShortTerm: params.callerKind === CallerKind.WECOM,
                 shortTermEndTimeInclusive: params.shortTermEndTimeInclusive,
+                currentInputIds: params.currentInputIds,
                 turnHints,
                 botUserId: params.botUserId,
               },

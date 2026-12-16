@@ -1,6 +1,7 @@
 import { generateText, Output, streamText } from 'ai';
 import { z } from 'zod';
 import { LlmExecutorService } from '@/llm/llm-executor.service';
+import { currentExecutionSignal, withExecutionSignal } from '@infra/utils/execution-signal';
 import { AgentTracerService } from '@observability/agent-tracer.service';
 import type { AgentEvent } from '@observability/observer.interface';
 import { RegistryService } from '@providers/registry.service';
@@ -144,6 +145,129 @@ describe('LlmExecutorService', () => {
       ([options]) => (options as { model: { modelId: string } }).model.modelId,
     );
   }
+
+  describe('live turn cancellation', () => {
+    it('combines caller and turn cancellation and rejects late text before validation', async () => {
+      const owner = new AbortController();
+      const caller = new AbortController();
+      const validateResult = jest.fn();
+      const lost = new Error('lease lost');
+      mockGenerateText.mockImplementationOnce(async () => {
+        owner.abort(lost);
+        return makeGenerateResult();
+      });
+      await expect(
+        withExecutionSignal(owner.signal, () =>
+          service.generate({ prompt: 'input', abortSignal: caller.signal, validateResult }),
+        ),
+      ).rejects.toBe(lost);
+      expect(validateResult).not.toHaveBeenCalled();
+      expect(mockGenerateText).toHaveBeenCalledTimes(1);
+      expect(mockGenerateText.mock.calls[0][0].abortSignal?.reason).toBe(lost);
+      expect(caller.signal.aborted).toBe(false);
+      expect(currentExecutionSignal()).toBeUndefined();
+    });
+
+    it('blocks late SDK tool calls even without a replay policy', async () => {
+      const owner = new AbortController();
+      const execute = jest.fn().mockResolvedValue('done');
+      const lost = new Error('lease lost');
+      mockGenerateText.mockImplementationOnce(async (options) => {
+        owner.abort(lost);
+        await options.tools!.send.execute!({}, { toolCallId: 'late', messages: [], context: {} });
+        return makeGenerateResult();
+      });
+      await expect(
+        withExecutionSignal(owner.signal, () =>
+          service.generate({
+            prompt: 'input',
+            tools: { send: { inputSchema: z.object({}), execute } },
+          }),
+        ),
+      ).rejects.toBe(lost);
+      expect(execute).not.toHaveBeenCalled();
+      expect(mockGenerateText).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps receipts for a completed action when the provider finishes after cancellation', async () => {
+      const owner = new AbortController();
+      const execute = jest.fn().mockResolvedValue({ actionStatus: 'succeeded' });
+      mockGenerateText.mockImplementationOnce(async (options) => {
+        await options.tools!.send.execute!({}, { toolCallId: 'sent', messages: [], context: {} });
+        owner.abort(new Error('lease lost'));
+        return makeGenerateResult();
+      });
+      await expect(
+        withExecutionSignal(owner.signal, () =>
+          service.generate({
+            prompt: 'input',
+            tools: { send: { inputSchema: z.object({}), execute } },
+            toolReplayPolicy: { toolNames: ['send'], classify: () => 'succeeded' },
+          }),
+        ),
+      ).rejects.toMatchObject({
+        agentMeta: {
+          replayBlockedBy: [{ toolName: 'send', toolCallId: 'sent', status: 'succeeded' }],
+        },
+      });
+      expect(execute).toHaveBeenCalledTimes(1);
+      expect(mockGenerateText).toHaveBeenCalledTimes(1);
+    });
+
+    it('stops a retry during backoff without switching provider or leaking into another turn', async () => {
+      const owner = new AbortController();
+      const lost = new Error('lease lost');
+      let waiting!: () => void;
+      const backoff = new Promise<void>((resolve) => {
+        waiting = resolve;
+      });
+      mockReliable.getBackoffMs.mockImplementationOnce(() => {
+        waiting();
+        return 60_000;
+      });
+      mockGenerateText
+        .mockRejectedValueOnce(new Error('retryable'))
+        .mockResolvedValueOnce(makeGenerateResult());
+      const pending = withExecutionSignal(owner.signal, () =>
+        service.generate({ prompt: 'first' }),
+      );
+      await backoff;
+      owner.abort(lost);
+      await expect(pending).rejects.toBe(lost);
+      await expect(service.generate({ prompt: 'second' })).resolves.toMatchObject({
+        text: 'mock response',
+      });
+      expect(getGenerateModelIds()).toEqual([primaryModelId, primaryModelId]);
+    });
+
+    it('refuses an already cancelled scope before provider dispatch', async () => {
+      const cancelled = AbortSignal.abort(new Error('cancelled'));
+      await withExecutionSignal(cancelled, async () => {
+        await expect(service.generate({ prompt: 'input' })).rejects.toThrow('cancelled');
+        await expect(service.stream({ prompt: 'input' })).rejects.toThrow('cancelled');
+      });
+      expect(mockGenerateText).not.toHaveBeenCalled();
+      expect(mockStreamText).not.toHaveBeenCalled();
+    });
+
+    it('does not expose a late stream or start a fallback after caller cancellation', async () => {
+      const owner = new AbortController();
+      const caller = new AbortController();
+      mockStreamText.mockImplementationOnce(() => {
+        caller.abort(new Error('cancelled'));
+        return {
+          fullStream: testStream([{ type: 'text-delta', text: 'late' }]),
+        } as unknown as ReturnType<typeof streamText>;
+      });
+      await expect(
+        withExecutionSignal(owner.signal, () =>
+          service.stream({ prompt: 'input', abortSignal: caller.signal }),
+        ),
+      ).rejects.toThrow('cancelled');
+      expect(mockStreamText).toHaveBeenCalledTimes(1);
+      expect(owner.signal.aborted).toBe(false);
+    });
+  });
 
   describe('generate', () => {
     it('includes serializable tool definitions in the prepared request without changing execution tools', async () => {

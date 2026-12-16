@@ -100,7 +100,7 @@ Runner 保留渠道中立的调用接口。`AgentModule` 通过 `ChannelsModule`
 
 | 能力               | 负责模块                                                                                                        | 状态与记录落点                                                                                    | 收口程度 |
 | ------------------ | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | -------- |
-| 触发与入口         | 被动入站 `channels/gateway`；主动复聊 `agent/reengagement`；测试/调试 `biz/test-suite`、`AgentController` | Bull `message-merge`、复聊队列、Cron；被动入站只走 `runInboundTurn()`，复聊为独立协议（ADR-0001） | 已收口   |
+| 触发与入口         | 被动入站 `channels/gateway`；主动复聊 `agent/reengagement`；测试/调试 `biz/test-suite`、`AgentController` | Bull `message-merge`、复聊队列、Cron。主聊走 `runInboundTurn()`，复聊走 `ReengagementAgent.compose()` | 已收口   |
 | 身份与会话         | 渠道解析稳定 `botUserId`；维度口径见 [记忆与状态全局视图](./memory-and-state.md#2-维度口径)                     | `corpId / userId / sessionId(=chatId) / botUserId`                                                | 已收口   |
 | 回合执行循环       | `agent/runner` → `agent/generator` → `llm/`                                                                     | 进程内 `TurnLedger`；无持久检查点，异常时由 pending 重放整轮                                      | 已收口   |
 | 上下文与记忆       | `agent/generator/preparation`、`memory/`                                                                        | 第 5、7 节                                                                                        | 已收口   |
@@ -131,8 +131,12 @@ Runner 保留渠道中立的调用接口。`AgentModule` 通过 `ChannelsModule`
 
 ### 3.1 InboundTurnRequest
 
-`AgentRunnerService.runInboundTurn(req)` 只表达 WeCom 被动入站消息。主动复聊使用
-独立 `ReengagementAgent`（见第 10 节），不再伪装成 user message：
+`AgentRunnerService.runInboundTurn(req)` 只接收候选人发来的文本和图片。
+主动复聊由调度器触发，没有新的候选人输入。伪造用户消息会让系统把主动触达当作候选人发言，
+误触发入站检查和记忆提取。因此[主动复聊](#10-主动复聊)使用独立的 `ReengagementAgent`。
+
+新增系统触发的任务时，应单独定义准入条件、工具权限和结算方式。需要复用的能力抽成共享组件，
+不要给 `InboundTurnRequest` 增加主动触发分支。
 
 ```typescript
 interface InboundTurnRequest {
@@ -155,6 +159,8 @@ interface InboundTurnRequest {
 | `WECOM`      | 当前轮 user 输入  | 从 Memory 读取，并受本批时间上界约束 |
 | `TEST_SUITE` | 完整测试对话      | 不从生产聊天历史加载                 |
 | `DEBUG`      | 完整调试对话      | 不从生产聊天历史加载                 |
+
+企微首轮和合并重跑都传本批时间上界与 `currentInputIds`。生成、出站检查和改写共用同一窗口。保留已送达的回复，只将本批入站放在它们后面，隔离下一批。本批所有纯文本均可核验且晚于本批的都是已投递主聊文本时，生成模型单独按实际投递顺序读取，并附固定系统提示，原始引文和记忆不变。仅此时模型可对已完整回答的内容调用 `skip_reply(scene=already_answered)`。无 ID 的调用继续沿用时间边界。
 
 ### 3.2 TurnOutcome
 
@@ -820,7 +826,6 @@ DuLiDay token；所选 provider 还必须有对应 API key。Supabase、飞书�
 
 ## 相关文档
 
-- [ADR-0001：被动入站与主动复聊使用不同运行协议](./adr/0001-separate-inbound-and-reengagement-turn-protocols.md)
 - [最终 Prompt 示例](../../src/agent/generator/context/final-prompt-example.md)
 - [Prompt 规则台账](../prompt-rule-ledger.md)
 - [记忆系统架构与数据流](./memory-architecture.md)

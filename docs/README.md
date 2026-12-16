@@ -30,8 +30,8 @@
 | 记忆 | [设计图解](architecture/memory-candidate-state-design.md) · [模块接口](../src/memory/README.md) · [候选人进度](../src/biz/candidate-progress/README.md) |
 | 风险与质量 | [防护与权限](architecture/security-guardrails.md) · [评估口径](architecture/agent-quality-evaluation.md) · [质量指标台账](quality-metrics-ledger.md) · [测试套件架构](architecture/test-suite-architecture.md) · [BadCase 治理](workflows/badcase-governance-progress.md) |
 | 调度与恢复 | [执行与恢复边界](architecture/runtime-capabilities.md) · [分段续发](../src/biz/reply-execution/README.md) · [Bull 队列](infrastructure/bull-queue-guide.md) · [分布式一致性](knowledge-base/18-分布式系统设计与一致性边界.md) |
-| 独立任务 | [复聊流水线](architecture/reengagement-pipeline.md) · [群任务流水线](architecture/group-task-pipeline.md) · [调度与恢复](architecture/runtime-capabilities.md#群任务与复聊) · [主聊与复聊分离的决策](architecture/adr/0001-separate-inbound-and-reengagement-turn-protocols.md) |
-| 设计与维护 | [业务分层](architecture/biz-layer-boundaries.md) · [知识库专题](knowledge-base/00-MOC-架构知识库总览.md) · [生产实践原则](principles/README.md) · [架构图源文件](architecture/diagrams/README.md) |
+| 独立任务 | [主聊与复聊为何分开](architecture/agent-runtime-architecture.md#31-inboundturnrequest) · [复聊流水线](architecture/reengagement-pipeline.md) · [群任务流水线](architecture/group-task-pipeline.md) · [调度与恢复](architecture/runtime-capabilities.md#群任务与复聊) |
+| 设计与维护 | [业务分层](architecture/biz-layer-boundaries.md) · [知识库专题](knowledge-base/00-MOC-架构知识库总览.md) · [生产实践原则](principles/README.md) |
 
 ## 评测数据与历史记录
 
@@ -40,6 +40,7 @@
 - **Jev**　[入站与出站评测、原始数据和复验命令](architecture/semantic-decision-taxonomy.md#评测数据与复验)
 - **存储与恢复**　[迁移与回滚](db/database-schema.md#验收与回滚) · [隔离库复验](db/database-schema.md#隔离库验证) · [普通回复压测](architecture/message-service-architecture.md#普通回复峰值压测) · [动作验收样本](architecture/runtime-capabilities.md#历史验收样本) · [记忆存储快照](data/memory-storage-2026-10-23/README.md)
 - **版本**　[更新日志](../CHANGELOG.md) · [发版底账及模板](releases/README.md) · [按年份查记录](releases/2026/)
+- **阶段复盘**　[2026 年 5 至 11 月的招聘能力、设计返工与投入证据](product/half-year-work-retrospective-2026-11-16.md)
 
 ## 维护约定
 

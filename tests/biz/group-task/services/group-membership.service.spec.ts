@@ -268,6 +268,27 @@ describe('GroupMembershipService', () => {
       expect(roomService.getEnterpriseGroupChatList).toHaveBeenCalledTimes(1);
     });
 
+    it('共享后台预热时每个调用者都只能等自己的预算', async () => {
+      let finish!: () => void;
+      roomService.getEnterpriseGroupChatList.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve({ data: [] });
+          }),
+      );
+      const bounded = buildService('50');
+      const first = bounded.lookupUserRooms('first', ['room-1']);
+      await jest.advanceTimersByTimeAsync(20);
+      const second = bounded.lookupUserRooms('second', ['room-1']);
+      await jest.advanceTimersByTimeAsync(50);
+      const timeout = { rooms: [], verified: false, reason: 'hydrate_timeout' };
+      await expect(first).resolves.toEqual(timeout);
+      await expect(second).resolves.toEqual(timeout);
+      expect(roomService.getEnterpriseGroupChatList).toHaveBeenCalledTimes(1);
+      finish();
+      await jest.advanceTimersByTimeAsync(0);
+    });
+
     it('should fail open in isUserInRoom when hydrate exceeds the wait bound', async () => {
       roomService.getEnterpriseGroupChatList.mockImplementation(() => new Promise(() => undefined));
       const bounded = buildService('50');

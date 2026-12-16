@@ -46,6 +46,16 @@ describe('buildSkipReplyTool', () => {
     expect(result.instruction).toMatch(/不得|结束/);
   });
 
+  it('跨轮交叠只在已投递证据存在时允许模型认定本批已回答', async () => {
+    const args = { scene: 'already_answered', reason: '上轮已问过位置' };
+    expect(await execute(buildTool(), args)).toMatchObject({ skipped: false });
+    const ctx = mergeToolContext(mockContext, { turnInput: { deliveredReplyCount: 1 } });
+    expect(await execute(buildTool(ctx), args)).toMatchObject({
+      skipped: true,
+      shortCircuited: true,
+    });
+  });
+
   it('human_takeover is accepted only when the latest manager-side message is human-sent', async () => {
     const ctx = mergeToolContext(mockContext, { turnInput: { humanTakeoverActive: true } });
     const result = await execute(buildTool(ctx), {

@@ -20,6 +20,7 @@ import { RUNTIME_RETRY_LIMITS } from '@infra/config/constants/runtime-retry.cons
 import { hasReplayEvidence, attachReplayEvidence } from '@infra/utils/action-receipt.util';
 import type { ToolReplayEvidence } from '@shared-types/tool-replay.types';
 import { toErrorMessage } from '@infra/utils/error.util';
+import { currentExecutionSignal } from '@infra/utils/execution-signal';
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ChannelRouter } from '../routing/channel-router';
 import { CallerKind, ScenarioType } from '@enums/agent.enum';
@@ -119,6 +120,7 @@ interface AgentCallParams {
   modelId?: string;
   thinking?: GeneratorThinkingConfig;
   shortTermEndTimeInclusive?: number;
+  currentInputIds?: readonly string[];
   /** 报名等不可逆工具提交前检查 pending，避免用运行中已过期的候选人资料下单。 */
   hasNewerUserInput?: () => Promise<boolean>;
 }
@@ -369,10 +371,10 @@ export class ReplyWorkflowService {
       parsed.token = route.token;
       parsed.groupId = route.groupId;
     }
-    const work = async () => {
+    const work = async (assertOwned = params.assertOwned) => {
       await params.startTrace();
       try {
-        await this.generateAndDeliver(params, durableTurn);
+        await this.generateAndDeliver({ ...params, assertOwned }, durableTurn);
       } catch (error) {
         if (
           durableTurn &&
@@ -481,6 +483,7 @@ export class ReplyWorkflowService {
           visualMessageTypes:
             Object.keys(visualMessageTypes).length > 0 ? visualMessageTypes : undefined,
           shortTermEndTimeInclusive,
+          currentInputIds: allMessages.map((message) => message.messageId),
         },
         toolCallCounts,
       );
@@ -521,6 +524,7 @@ export class ReplyWorkflowService {
     // finalizer 内部保证「锁释放前 await 落盘 / replay 丢弃未投递版本 / delivered→includeAssistantText」
     // 这些记忆领域不变式，渠道只负责上报投递结局（见末尾 finally 的 whenSettled）。
     try {
+      currentExecutionSignal()?.throwIfAborted();
       // 投递前重跑：每次 Agent 生成结束都检查运行期间到达的新消息，并在有界次数内继续
       // 合并重跑。只检查首次生成不够：候选人在第一次 replay 期间继续补充时会被拆成
       // follow-up，导致两批高度相似的回复紧挨着投递。
@@ -583,6 +587,7 @@ export class ReplyWorkflowService {
           visualMessageTypes:
             Object.keys(visualMessageTypes).length > 0 ? visualMessageTypes : undefined,
           shortTermEndTimeInclusive,
+          currentInputIds: allMessages.map((message) => message.messageId),
         });
 
         this.logger.log(
@@ -984,6 +989,8 @@ export class ReplyWorkflowService {
           if (durableTurn.recovery.replySegments)
             throw new ReplyDeferredError('reply_delivery_pending', error);
         }
+        // Leave the original input for recovery if this worker lost ownership mid-flight.
+        currentExecutionSignal()?.throwIfAborted();
         // Finish the original input even when text is incomplete. Never re-run its model/tools.
         // A failed terminal write is ack-only work after the lease expires, not a new send.
         await this.processingFailureService.handleProcessingError(
@@ -1447,9 +1454,12 @@ export class ReplyWorkflowService {
     params: AgentCallParams,
     toolCallCounts = new Map<string, number>(),
   ): Promise<AgentInvokeResult> {
+    const signal = currentExecutionSignal();
+    signal?.throwIfAborted();
     try {
       return await this.callAgent(params, toolCallCounts);
     } catch (error) {
+      signal?.throwIfAborted();
       if (hasReplayEvidence(error) || RUNTIME_RETRY_LIMITS.imageCompatibilityRetries < 1) {
         this.logger.warn(
           `[${params.contactName ?? params.sessionId}] 图片兼容重跑已阻断：本轮存在禁止重做的动作证据`,
@@ -1482,6 +1492,7 @@ export class ReplyWorkflowService {
           contactName: params.contactName ?? params.sessionId,
         }),
       );
+      signal?.throwIfAborted();
       if (!prepared) {
         throw error;
       }
@@ -1626,6 +1637,7 @@ export class ReplyWorkflowService {
             visualMessageTypes: params.visualMessageTypes,
             thinking: params.thinking,
             shortTermEndTimeInclusive: params.shortTermEndTimeInclusive,
+            currentInputIds: params.currentInputIds,
             hasNewerUserInput: params.hasNewerUserInput,
             onPreparedRequest:
               recordMonitoring && messageId

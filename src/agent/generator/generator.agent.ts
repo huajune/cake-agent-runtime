@@ -21,12 +21,14 @@ import { isCollectionAuthorized, verdictOf } from '@resolution/collection';
 import { hasDeliveredCurrentRecapSnapshot } from '@resolution/notary/recap-confirmation';
 import { isAffirmativeAnswer, normalizeShortAnswer } from '@resolution/signal/dialogue';
 import { CollectionFormService } from '@tools/collection/collection-form.service';
+import { projectDeliveryOrder } from './preparation/conversation-normalizer';
 import { PreparationService, type WorkingMemory } from './preparation/preparation.service';
 import type { AgentError } from '@shared-types/agent-error.types';
 import type { TurnLedger } from '@shared-types/turn.types';
 import {
   buildSideEffectBlockNotice,
   buildPrecheckProgressNotice,
+  buildJobQueryNotice,
   buildToolCallLimitNotice,
   collectCalledToolNames,
   collectToolReplayEvidence,
@@ -305,7 +307,7 @@ export class GeneratorAgent {
       disableFallbacks: params.disableFallbacks,
       thinking: this.resolveThinkingConfig(params.thinking),
       instructions: ctx.finalPrompt,
-      messages: ctx.normalizedMessages,
+      ...projectDeliveryOrder(ctx.normalizedMessages, ctx.deliveredReplyCount),
       tools: ctx.tools,
       toolReplayPolicy: {
         toolNames: [...SIDE_EFFECT_TOOLS],
@@ -366,7 +368,8 @@ export class GeneratorAgent {
       );
       const blocked = Array.from(new Set([...overused, ...skipReplyBlocked, ...sideEffectBlocked]));
       const precheckNotice = buildPrecheckProgressNotice(steps);
-      if (blocked.length === 0 && !precheckNotice) return {};
+      const jobQueryNotice = buildJobQueryNotice(steps);
+      if (blocked.length === 0 && !precheckNotice && !jobQueryNotice) return {};
 
       const activeTools = baseTools.filter((name) => !blocked.includes(name));
       const noticeParts: string[] = [];
@@ -382,6 +385,7 @@ export class GeneratorAgent {
       }
       const sideEffectNotice = buildSideEffectBlockNotice(sideEffectBlocked, steps);
       if (sideEffectNotice) noticeParts.push(sideEffectNotice);
+      if (jobQueryNotice) noticeParts.push(jobQueryNotice);
       if (precheckNotice) noticeParts.push(precheckNotice);
       const instructions =
         noticeParts.length > 0

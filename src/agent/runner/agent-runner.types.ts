@@ -38,6 +38,7 @@ export interface TurnContext
     | 'groupId'
     | 'thinking'
     | 'shortTermEndTimeInclusive'
+    | 'currentInputIds'
     | 'hasNewerUserInput'
     | 'onPreparedRequest'
   > {

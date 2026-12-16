@@ -228,7 +228,7 @@ export class GroupMembershipService {
       return;
     }
 
-    if (this.hydratePromise) return this.hydratePromise;
+    if (this.hydratePromise) return this.awaitHydrateBounded(this.hydratePromise);
 
     // 最近刚 hydrate 过时，仅在目标 key 仍存在的情况下跳过，避免 Redis 提前过期造成误判。
     if (Date.now() - this.lastHydratedAt < GroupMembershipService.CACHE_TTL_SECONDS * 1000) {
