@@ -85,9 +85,10 @@ describe('FinalCheckSection', () => {
     expect(content.match(/^- /gmu)).toHaveLength(alwaysCount);
     expect(content).toContain('搜索半径只能说明本轮查询范围');
     expect(content).toContain('对候选人刚给的资料的复述、评价');
-    expect(Buffer.byteLength(content)).toBe(5413);
+    expect(content).toContain('即使同时补充了个人资料也不要顺势推进');
+    expect(Buffer.byteLength(content)).toBe(5548);
     expect(createHash('sha256').update(content).digest('hex')).toBe(
-      '1e80b819a530d2684d7feb0483aefb4ee294b7d5a3362944472587290886cb46',
+      '60921043c902341a266296f8dda09d24a4aa731b5e5d62df2fafdcb540a2bf6c',
     );
   });
 
