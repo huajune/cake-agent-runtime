@@ -48,7 +48,7 @@ import {
  * 跳过本轮回复的沉默工具名。
  *
  * 约束：
- * - 只能在本轮尚未发生任何其它工具调用时使用（prepareStep 互斥）
+ * - 仅允许无其他工具调用或只保存了本批确认表情（prepareStep 互斥）
  * - 一旦被调用，stopWhen 立即结束本轮 loop，不再进入下一步
  */
 const SKIP_REPLY_TOOL_NAME = 'skip_reply';
@@ -331,8 +331,7 @@ export class GeneratorAgent {
    * 三类屏蔽规则：
    * 1. **同名工具调用超限**：单轮同一工具 ≥ MAX_SAME_TOOL_CALLS_PER_TURN 次时屏蔽
    *    （典型如 duliday_job_list 用不稳定字段反复扩面）。
-   * 2. **skip_reply 互斥**：本轮只要已经调用过任何其它工具，禁止再调 skip_reply——
-   *    沉默只能发生在完全没有业务动作的轮次，已有动作后的沉默属于误用。
+   * 2. **skip_reply 互斥**：有其他工具调用即屏蔽，仅豁免已完成的纯表情描述保存。
    * 3. **外部动作屏蔽**：已成功、在途/未知、未获授权的动作禁止重复调用；
    *    明确无副作用的失败仍保留原有调用上限内的参数自纠机会。
    *
@@ -352,7 +351,11 @@ export class GeneratorAgent {
 
       // 本轮已调用过业务工具（非 skip_reply 自身）→ 屏蔽 skip_reply
       const called = collectCalledToolNames(steps);
-      const hasBusinessAction = [...called].some((name) => name !== SKIP_REPLY_TOOL_NAME);
+      const hasBusinessAction = [...called].some(
+        (name) =>
+          name !== SKIP_REPLY_TOOL_NAME &&
+          !(name === 'save_image_description' && ctx.confirmationClosureEligible === true),
+      );
       // skip_reply 已被 runtime 拒绝（真人并未在沟通 / 首句 / 非短确认词）→ 同样屏蔽，
       // 防止换 scene 再申请沉默；拦截说明按工具错误码分支
       const skipReplyRejectedErrorType = findRejectedSkipReplyErrorType(steps);
@@ -380,7 +383,7 @@ export class GeneratorAgent {
         noticeParts.push(
           skipReplyRejectedErrorType !== null
             ? buildSkipReplyRejectedNotice(skipReplyRejectedErrorType)
-            : `⚠️ 系统拦截：本轮已发生业务工具调用，不可再调用 \`${SKIP_REPLY_TOOL_NAME}\`。沉默仅适用于本轮完全无业务动作且候选人仅发确认词的场景。`,
+            : `⚠️ 系统拦截：本轮已发生业务工具调用，不可再调用 \`${SKIP_REPLY_TOOL_NAME}\`。沉默仅适用于本轮完全无业务动作且候选人仅发确认词或确认表情的场景。`,
         );
       }
       const sideEffectNotice = buildSideEffectBlockNotice(sideEffectBlocked, steps);

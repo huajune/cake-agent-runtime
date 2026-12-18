@@ -67,7 +67,7 @@ export interface GeocodeLocationAnchor {
 export interface TurnVisualSnapshot {
   /** 所有可见消息的当前视觉事实，同 ID 重写覆盖。 */
   readonly byMessageId: ReadonlyMap<string, VisualFactEntry>;
-  /** 当前回合发生过写入的消息，仅供轮末和 Repair 取增量。 */
+  /** 当前回合成功写入的消息，供确认收尾、轮末和 Repair 取增量。 */
   readonly factSheets: readonly VisualFactEntry[];
   readonly sheetsByContent: VisualSheetIndex;
   readonly allSheets: readonly FinalizedVisualFactSheet[];

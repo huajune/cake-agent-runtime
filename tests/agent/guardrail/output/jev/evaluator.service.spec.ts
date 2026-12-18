@@ -71,9 +71,12 @@ describe('出站 Jev 的真实调度和规则处置', () => {
     );
   });
 
-  it.each(OUTPUT_SEMANTIC_RULE_IDS)('%s 由 Jev 阈值决定；旧词形不能再触发同一规则', async (id) => {
+  it.each(OUTPUT_SEMANTIC_RULE_IDS)('%s 无确定性证据时由 Jev 阈值决定', async (id) => {
     const sample = CASES.find((c) => c.target === id && c.positive)!;
-    const input = { ...base, ...stateFor(sample.scenario, sample.reply) };
+    const input =
+      id === 'internal_output_leak'
+        ? base
+        : { ...base, ...stateFor(sample.scenario, sample.reply) };
     score.mockImplementation(async (q) => signed(q, { [id]: 0.6999 }));
     expect((await rules.evaluate(input)).contradictions.map((c) => c.ruleId)).not.toContain(id);
     score.mockImplementation(async (q) => signed(q, { [id]: 0.7 }));
@@ -90,6 +93,46 @@ describe('出站 Jev 的真实调度和规则处置', () => {
           ms === 1500,
       ),
     ).toBe(true);
+  });
+
+  it.each([
+    'I am considering skip_reply after save_image_description.\n好嘞',
+    '好嘞\n<analysis>select a response</analysis>',
+    'I will think about the next action.\nFinal answer: 好的',
+    '{"name":"other","arguments":{}}',
+  ])('协议证据独立于 Jev 分数、覆盖和可用性 %s', async (replyText) => {
+    for (const mode of [undefined, 'observe', 'off'] as const) {
+      const hardRuleOverrides = mode && { internal_output_leak: mode };
+      const result = await rules.evaluate({ ...base, replyText, hardRuleOverrides });
+      expect(result.protocolLeak).toBe(true);
+      expect(result.contradictions.filter((c) => c.ruleId === 'internal_output_leak')).toEqual([
+        expect.objectContaining({ action: 'repair', severity: 'P0', allowFailOpen: false }),
+      ]);
+    }
+    score.mockImplementation(async (q) => signed(q, { internal_output_leak: 0.99 }));
+    const both = await rules.evaluate({ ...base, replyText });
+    expect(both.contradictions.filter((c) => c.ruleId === 'internal_output_leak')).toHaveLength(1);
+    score.mockRejectedValue(new TypesafeRequestError('timeout', 'outage'));
+    const outage = await rules.evaluate({ ...base, replyText });
+    expect(outage.contradictions.filter((c) => c.ruleId === 'internal_output_leak')).toHaveLength(
+      1,
+    );
+  });
+
+  it('放行也保留各题原始概率，正常招聘说明和工具近似词不触发协议拦截', async () => {
+    const key = 'internal_output_leak__model_instruction';
+    score.mockImplementation(async (q) => signed(q, { [key]: 0.68 }));
+    const result = await rules.evaluate({
+      ...base,
+      replyText: '用工具查看岗位。I can help you find a job.',
+    });
+    expect(result.hit).toBe(false);
+    expect(result.semanticReview).toMatchObject({
+      model: 'jev-1.14.0',
+      threshold: 0.7,
+      scores: { [key]: 0.68, internal_output_leak__reasoning_only: 0.05 },
+    });
+    expect(JSON.stringify(result.semanticReview)).not.toContain('查看岗位');
   });
 
   it('主题仅拥有各自的规则，每个原子问题只注册一次并落到正确的目录入口', () => {
@@ -508,6 +551,8 @@ describe('出站 Jev 的真实调度和规则处置', () => {
     const result = await rules.evaluate(base);
     expect(result.semanticUnavailable).toBeUndefined();
     expect(result.semanticFallback?.localRuleIds).toEqual(['internal_output_leak']);
+    expect(result.semanticReview?.scores).not.toHaveProperty('internal_output_leak__internal_name');
+    expect(Object.values(result.semanticReview!.scores)).toContain(0.95);
     expect(result.semanticFallback?.degradedRuleIds).toContain('invalid_model_output');
     expect(result.contradictions.map((c) => c.ruleId)).toEqual([
       'sensitive_origin_probe',

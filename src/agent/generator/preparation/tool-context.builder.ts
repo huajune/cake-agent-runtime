@@ -304,6 +304,7 @@ export function resolveToolContextModel(input: {
       corpusBlocks: conversationCorpusBlocks,
       currentUserMessage,
       currentLaborFormIntent,
+      currentInputIds: params.currentInputIds,
       imageMessageIds: params.imageMessageIds,
       imageUrls: params.imageUrls,
       visualMessageTypes: params.visualMessageTypes,

@@ -123,9 +123,10 @@ describe('buildReadResumeAttachmentTool', () => {
       brandCatalog: [{ id: 1, name: '肯德基', aliases: ['KFC'] }],
     });
     if (options?.priorPoster) {
-      const save = buildSaveImageDescriptionTool({ updateMessageContent: jest.fn() } as never, [
-        'message-1',
-      ])(context);
+      const save = buildSaveImageDescriptionTool(
+        { updateMessageContent: jest.fn().mockResolvedValue(true) } as never,
+        ['message-1'],
+      )(context);
       await save.execute!(
         {
           messageId: 'message-1',

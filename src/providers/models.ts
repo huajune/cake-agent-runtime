@@ -52,6 +52,13 @@ export const MODEL_DICTIONARY: Record<string, ModelEntry> = {
     releasedAt: '2026-06-02',
     capabilities: ['thinking', 'tool-use', 'multimodal', 'long-context'],
   },
+  'qwen/qwen3.6-plus': {
+    provider: ModelProvider.Qwen,
+    name: 'Qwen3.6 Plus',
+    description: 'Qwen3.6 Plus (增强推理 / 原生思考模式 / 工具调用 / 多模态 / 长上下文)',
+    releasedAt: '2026-04-02',
+    capabilities: ['thinking', 'tool-use', 'multimodal', 'long-context'],
+  },
   'qwen/qwen4-max': {
     provider: ModelProvider.Qwen,
     name: 'Qwen4 Max',

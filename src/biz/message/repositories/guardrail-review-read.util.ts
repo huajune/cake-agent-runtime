@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import type {
   GuardrailTurnTrace,
   GuardViolation,
@@ -52,8 +53,22 @@ function strings(value: unknown): string[] {
     : [];
 }
 
+const probability = z.number().min(0).max(1);
+const semanticReviewSchema = z.object({
+  model: z.string().min(1).max(100),
+  threshold: probability,
+  scores: z.record(z.string().regex(/^[a-z0-9_]+$/), probability),
+});
+const fallbackSchema = z.object({
+  errorKinds: z.array(z.string()),
+  localRuleIds: z.array(z.string()),
+  degradedRuleIds: z.array(z.string()),
+  failedLocalRuleIds: z.array(z.string()),
+});
+
 export function readGuardrailTrace(
   value: unknown,
+  snapshotScores?: unknown,
 ): (GuardrailTurnTrace & { legacyFinalDecision?: 'block' }) | undefined {
   const trace = record(value);
   if (!trace || !Array.isArray(trace.steps)) return undefined;
@@ -64,9 +79,16 @@ export function readGuardrailTrace(
     steps: trace.steps.flatMap((value) => {
       const step = record(value);
       if (!step || (step.stage !== 'first' && step.stage !== 'revised')) return [];
+      const review = semanticReviewSchema.safeParse(
+        record(snapshotScores)?.[step.stage] ?? step.semanticReview,
+      );
+      const fallback = fallbackSchema.safeParse(step.semanticFallback);
       return [
         {
           stage: step.stage,
+          ...(step.protocolLeak === true && { protocolLeak: true as const }),
+          ...(review.success && { semanticReview: review.data }),
+          ...(fallback.success && { semanticFallback: fallback.data }),
           decision: readOutputDecision(step.decision),
           riskLevel:
             step.riskLevel === 'high' || step.riskLevel === 'medium' ? step.riskLevel : 'low',

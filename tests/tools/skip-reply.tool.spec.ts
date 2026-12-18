@@ -1,4 +1,6 @@
 import { buildSkipReplyTool, isShortConfirmationMessage } from '@tools/skip-reply.tool';
+import { MessageType } from '@enums/message-callback.enum';
+import { buildSaveImageDescriptionTool } from '@tools/save-image-description.tool';
 import { MessageParser } from '@channels/gateway/utils/message-parser.util';
 import { TOOL_ERROR_TYPES } from '@tools/shared/tool-error-types';
 import { ToolBuildContext } from '@shared-types/tool.types';
@@ -29,6 +31,47 @@ describe('buildSkipReplyTool', () => {
   const buildTool = (ctx: ToolBuildContext = mockContext) => buildSkipReplyTool()(ctx);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const execute = (tool: unknown, input: unknown) => (tool as any).execute(input);
+
+  it('纯确认表情必须本批全部保存成功，失败、首句、图片、图文混发均不能收尾', async () => {
+    const ids = ['e1', 'e2'];
+    const context = createToolContext({
+      turnInput: {
+        messages: mockContext.turnInput.messages,
+        currentInputIds: ids,
+        currentUserMessage: '[表情消息]',
+        imageMessageIds: ids,
+        imageUrls: ['url1', 'url2'],
+        visualMessageTypes: { e1: MessageType.EMOTION, e2: MessageType.EMOTION },
+      },
+    });
+    const chat = {
+      updateMessageContent: jest.fn().mockResolvedValueOnce(false).mockResolvedValue(true),
+    };
+    const save = buildSaveImageDescriptionTool(
+      chat as never,
+      ids,
+      context.turnInput.visualMessageTypes,
+    )(context);
+    const close = () =>
+      execute(buildTool(context), { scene: 'confirmation_closure', reason: '点头确认' });
+    const write = (messageId: string) => execute(save, { messageId, description: '点头' });
+    expect((await close()).skipped).toBe(false);
+    expect(await write('e1')).toMatchObject({ success: false });
+    await write('e2');
+    expect((await close()).skipped).toBe(false);
+    await write('e1');
+    expect((await close()).skipped).toBe(true);
+    context.turnInput.currentInputIds = ['e1', 'e2', 'text'];
+    expect((await close()).skipped).toBe(false);
+    context.turnInput.currentInputIds = undefined;
+    expect((await close()).skipped).toBe(false);
+    context.turnInput.currentInputIds = ids;
+    context.turnInput.visualMessageTypes!.e2 = MessageType.IMAGE;
+    expect((await close()).skipped).toBe(false);
+    context.turnInput.visualMessageTypes!.e2 = MessageType.EMOTION;
+    context.turnInput.messages = [{ role: 'user', content: '[表情消息]' }];
+    expect((await close()).skipped).toBe(false);
+  });
 
   it('confirmation_closure returns skipped=true + shortCircuited=true with trimmed reason', async () => {
     const result = await execute(buildTool(), {

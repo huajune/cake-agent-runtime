@@ -688,6 +688,26 @@ describe('resolveTurnContext', () => {
       });
     });
 
+    it.each(['[表情消息]', '好的', '需要办健康证吗'])(
+      '报名模板里的第二职业与健康证不触发专业澄清 %s',
+      (currentUserMessage) => {
+        const guards = resolveCriticalTurnInstructions({
+          currentUserMessage,
+          normalizedMessages: [{ role: 'assistant', content: '报名表\n第二职业：\n有无健康证：' }],
+        });
+        expect(guards.join('\n')).not.toContain('本轮涉及健康证和专业筛选');
+      },
+    );
+
+    it('已经转到确认表情时不延续之前的专业话题', () => {
+      expect(
+        resolveCriticalTurnInstructions({
+          currentUserMessage: '[表情消息]',
+          normalizedMessages: [{ role: 'user', content: '我有健康证，专业是新媒体' }],
+        }).join('\n'),
+      ).not.toContain('本轮涉及健康证和专业筛选');
+    });
+
     it('keeps health_cert_is_not_major for a real major-screening context', () => {
       const guards = resolveCriticalTurnInstructions({
         currentUserMessage: '我有食品健康证的呀',

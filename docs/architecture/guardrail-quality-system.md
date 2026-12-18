@@ -1,6 +1,6 @@
 # Guardrail 质量体系
 
-**最后更新**：2026-12-04（22 项出站判定接入 Jev）
+**最后更新**：2026-12-18（出站协议检查与逐题分留存）
 
 > 本文描述当前 Output 守卫的实时裁决和修复边界。Input / Prompt / Tool / Output 全景见
 > [安全护栏说明](./security-guardrails.md)。
@@ -28,6 +28,10 @@ Prompt 生成首版
   → 投递 / TurnOutcomeInterventionService.commit 提交人工介入
   → TurnFinalizer 按投递结局收尾记忆
 ```
+
+每轮首审和二审都执行本地协议检查。命中时在流水摘要标记 `protocolLeak`，沿用 P0 `internal_output_leak` 处置。混写稿必须经过修复和复审，重写异常、无可用稿或复审仍要求修复时转人工。剥离后只剩已发送内容时仍可去重静默。
+
+Jev 已返回的逐题概率、模型和阈值随回合快照写入 `message_processing_turn_snapshots.response.guardrailScores`，按 `first` 和 `revised` 分开。放行也保存，故障题不补零。流水详情把快照并回相应步骤的 `semanticReview`，列表只读摘要。题分不含原文或请求体，历史记录不回填。
 
 出站检查按主题组合 Jev 判定和本地核验。岗位、预约和薪资判断按场景提供结构化证据。有效评分、缺失结果与故障处置见[语义判定与 Jev](semantic-decision-taxonomy.md#出站守卫逐场景替换结论)及[判定服务](../../src/agent/guardrail/output/jev/evaluator.service.ts)。
 重生成若由真实工具明确短路为 `handoff/skipped`，优先保留工具终态，不伪造二审；纯无工具空产物仍按修复失败处理。
