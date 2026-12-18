@@ -43,7 +43,7 @@ import {
   isEmptyReplySlotEnvelope,
   isSkipIntentEnvelope,
   isToolCallArtifactOnly,
-  stripReasoningMarkup,
+  stripPairedReasoning,
   stripMarkdownCodeFences,
   tryUnwrapEnvelopeReply,
 } from './model-output-artifacts';
@@ -412,24 +412,31 @@ export class AgentRunnerService {
         ? withReviewedReplyText(first, deterministicRepairText)
         : withReviewedReplyText(
             first,
-            await this.replyRepairAgent.repair({
-              replyModelRoute: params.replyModelRoute,
-              userMessage: ctx.userMessage,
-              originalReply: firstText,
-              violations: decision.violations,
-              feedbackToGenerator: decision.feedbackToGenerator,
-              ruleIds: decision.ruleIds,
-              toolCalls: first.toolCalls ?? [],
-              turnLedger: first.turnLedger,
-              redLines: ctx.redLines,
-              // 成功但没有对外动作的结果（不发定位、本来在群）不进修复 prompt 的"已发生"清单：
-              // 那句"不要声称未发生"会压过修复证据，修复版照写"定位发你了"。
-              committedSideEffects:
-                this.summarizeCommittedSideEffects(
-                  (first.toolCalls ?? []).filter((c) => !isNoOutboundActionResult(c.result)),
-                ) || undefined,
-              repairContext: await this.buildReplyRepairContext(ctx, first.turnLedger),
-            }),
+            await this.replyRepairAgent
+              .repair({
+                replyModelRoute: params.replyModelRoute,
+                userMessage: ctx.userMessage,
+                originalReply: firstText,
+                violations: decision.violations,
+                feedbackToGenerator: decision.feedbackToGenerator,
+                ruleIds: decision.ruleIds,
+                toolCalls: first.toolCalls ?? [],
+                turnLedger: first.turnLedger,
+                redLines: ctx.redLines,
+                // 成功但没有对外动作的结果（不发定位、本来在群）不进修复 prompt 的"已发生"清单：
+                // 那句"不要声称未发生"会压过修复证据，修复版照写"定位发你了"。
+                committedSideEffects:
+                  this.summarizeCommittedSideEffects(
+                    (first.toolCalls ?? []).filter((c) => !isNoOutboundActionResult(c.result)),
+                  ) || undefined,
+                repairContext: await this.buildReplyRepairContext(ctx, first.turnLedger),
+              })
+              .catch((error: unknown) => {
+                // 泄漏稿不可退回。复写失败按空修复统一转人工，保留本轮工具回执。
+                if (!decision.blockedRuleIds.includes('internal_output_leak')) throw error;
+                this.logger.warn('[invokeReviewed] 内部泄漏稿重写失败，转人工');
+                return '';
+              }),
           );
 
     let revisedText = stripTimeMarkers((revised.text ?? '').trim());
@@ -546,6 +553,7 @@ export class AgentRunnerService {
     // replan 档不 fail-open：重生成后仍不通过，或二审新要求查证，都不能作为低风险残留放行。
     const failOpenEligible =
       wantsRepairAgain &&
+      !decision.blockedRuleIds.includes('internal_output_leak') &&
       !replan &&
       decision2.repairMode !== GUARDRAIL_REPAIR_MODE.REPLAN &&
       decision2.riskLevel !== 'high' &&
@@ -775,6 +783,8 @@ export class AgentRunnerService {
       blockedRuleIds: decision.blockedRuleIds,
       violationTypes: decision.violations.map((v) => v.type),
       ...(decision.semanticFallback && { semanticFallback: decision.semanticFallback }),
+      ...(decision.semanticReview && { semanticReview: decision.semanticReview }),
+      ...(decision.protocolLeak && { protocolLeak: true as const }),
       repairMode: decision.repairMode,
       reasonCode: decision.reasonCode,
     };
@@ -848,7 +858,7 @@ export class AgentRunnerService {
   /** 只移除有明确边界的推理标记，保留正文送二审。 */
   private tryStripReasoningMarkup(decision: OutputGuardDecision, text: string): string | null {
     if (!this.isOnlyInternalOutputLeak(decision)) return null;
-    const stripped = stripReasoningMarkup(text);
+    const stripped = stripPairedReasoning(text);
     if (!stripped || stripped === text) return null;
     if (hasOutputProtocol(stripped)) return null;
     return stripped;
@@ -882,6 +892,11 @@ export class AgentRunnerService {
     first: GeneratorRunResult,
   ): string | null {
     if (decision.reasonCode === OUTPUT_SEMANTIC_UNAVAILABLE) return OUTPUT_SEMANTIC_UNAVAILABLE;
+    if (
+      decision.blockedRuleIds.includes('internal_output_leak') &&
+      RUNTIME_RETRY_LIMITS.outputRepairRetries <= 0
+    )
+      return 'repair_exhausted';
     if (decision.decision !== 'repair') return null;
     if (this.isOnlyMetaNarration(decision)) return 'meta_narration_silenced';
     if (!this.isOnlyInternalOutputLeak(decision)) return null;

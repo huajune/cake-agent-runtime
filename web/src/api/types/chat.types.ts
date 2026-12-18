@@ -242,6 +242,18 @@ export interface GuardrailInputTrace {
 
 /** 出站守卫单次审查摘要（first=首审，revised=修复后二审） */
 export interface GuardrailReviewStepTrace {
+  protocolLeak?: true;
+  semanticReview?: {
+    model: string;
+    threshold: number;
+    scores: Record<string, number>;
+  };
+  semanticFallback?: {
+    errorKinds: string[];
+    localRuleIds: string[];
+    degradedRuleIds: string[];
+    failedLocalRuleIds: string[];
+  };
   stage: 'first' | 'revised';
   decision: GuardrailDecision;
   riskLevel: 'low' | 'medium' | 'high';

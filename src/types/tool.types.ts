@@ -87,6 +87,8 @@ export interface ToolTurnInputContext {
   corpusBlocks?: CorpusBlock[];
   currentUserMessage?: string;
   currentLaborFormIntent?: LaborFormIntentDecision;
+  /** 本轮整批消息，含文字。只用视觉消息 ID 无法排除混合输入。 */
+  currentInputIds?: readonly string[];
   imageMessageIds?: string[];
   imageUrls?: string[];
   visualMessageTypes?: Record<string, MessageType.IMAGE | MessageType.EMOTION>;

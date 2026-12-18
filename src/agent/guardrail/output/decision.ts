@@ -88,6 +88,8 @@ export function decideOutput(
 
   return {
     ...output,
+    ...(ruleResult.semanticReview && { semanticReview: ruleResult.semanticReview }),
+    ...(ruleResult.protocolLeak && { protocolLeak: true }),
     ...(ruleResult.semanticFallback && { semanticFallback: ruleResult.semanticFallback }),
     ...(ruleResult.semanticUnavailable && {
       decision: GUARDRAIL_DECISION.REPAIR,

@@ -10,6 +10,7 @@ import {
   type DeliveredReplyEffects,
 } from './ordinary-reply-effects';
 import { planReplyJobProjection } from '@memory/short-term/assistant-job-projection';
+import { splitGuardrailScores } from '@biz/message/utils/guardrail-snapshot.util';
 import { ReplyTurnsService } from '@biz/reply-execution/reply-turns.service';
 import {
   ReplyDeferredError,
@@ -700,6 +701,12 @@ export class ReplyWorkflowService {
           replySegments = segments;
           // Persist generation evidence in its owning tables together with the reply plan.
           // Nothing below this point needs to call the model again after a restart.
+          const capture = splitGuardrailScores(agentResult.guardrailOutput, {
+            status: 'processing',
+            reply: agentResult.reply,
+            messages: agentResult.responseMessages,
+            processingTimeMs: agentResult.processingTime,
+          });
           processingCapture = {
             record: {
               scenario,
@@ -710,7 +717,7 @@ export class ReplyWorkflowService {
               message_preview: content.slice(0, 50),
               tool_calls: agentResult.toolCalls,
               agent_steps: agentResult.agentSteps,
-              guardrail_output: agentResult.guardrailOutput,
+              guardrail_output: capture.trace,
               memory_snapshot: agentResult.memorySnapshot,
               token_usage: agentResult.reply.usage?.totalTokens,
               is_fallback: agentResult.isFallback,
@@ -725,12 +732,7 @@ export class ReplyWorkflowService {
               sourceMessageIds: durableTurn.inputIds,
               agentRequest: agentResult.preparedRequest,
             },
-            response: {
-              status: 'processing',
-              reply: agentResult.reply,
-              messages: agentResult.responseMessages,
-              processingTimeMs: agentResult.processingTime,
-            },
+            response: capture.response,
             invocations: takeModelInvocations(traceId) ?? [],
           };
         }

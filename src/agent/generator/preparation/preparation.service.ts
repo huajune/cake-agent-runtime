@@ -176,8 +176,15 @@ export class PreparationService {
         contactName: params.contactName,
         memorySnapshot: resolved.memorySnapshot,
         deliveredReplyCount: resolved.toolModel.turnInput.deliveredReplyCount,
-        confirmationClosureEligible:
-          getConfirmationClosureRejection(resolved.toolModel.turnInput) === null,
+        // 只有工具成功写入本轮账本后才能开放表情收尾，不能在 prepare 时冻结结果。
+        get confirmationClosureEligible() {
+          return (
+            getConfirmationClosureRejection(
+              resolved.toolModel.turnInput,
+              runtime.ledger.visual.factSheets,
+            ) === null
+          );
+        },
         toolObservations: runtime.toolObservations,
       };
     } catch (error) {

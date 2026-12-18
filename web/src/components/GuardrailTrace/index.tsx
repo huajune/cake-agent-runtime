@@ -25,6 +25,7 @@ export default function GuardrailTrace({ trace, advisory }: GuardrailTraceProps)
   return (
     <div className={styles.container}>
       {trace.steps.map((step, index) => {
+        const review = step.semanticReview;
         const rules = step.ruleIds.length > 0 ? step.ruleIds : step.violationTypes;
         return (
           <Fragment key={`${step.stage}-${index}`}>
@@ -32,6 +33,7 @@ export default function GuardrailTrace({ trace, advisory }: GuardrailTraceProps)
               <div className={styles.stepHeader}>
                 <span className={styles.stepStage}>{step.stage === 'first' ? '首审' : '二审'}</span>
                 {decisionBadge(step.decision)}
+                {step.protocolLeak && <span className={styles.ruleTag}>本地协议拦截</span>}
                 {step.reasonCode && (
                   <span className={styles.reasonCode} title={step.reasonCode}>
                     {guardrailReasonLabel(step.reasonCode)}
@@ -46,6 +48,29 @@ export default function GuardrailTrace({ trace, advisory }: GuardrailTraceProps)
                     </code>
                   ))}
                 </div>
+              )}
+              {step.semanticFallback && (
+                <span className={styles.reasonCode}>
+                  部分语义检查未完成（{step.semanticFallback.errorKinds.join('、')}
+                  ），仅展示已返回的分数
+                </span>
+              )}
+              {review && (
+                <details className={styles.review}>
+                  <summary>
+                    Jev 逐题得分 · {review.model} · 阈值 {review.threshold}
+                  </summary>
+                  <dl>
+                    {Object.entries(review.scores)
+                      .sort(([, a], [, b]) => b - a)
+                      .map(([key, value]) => (
+                        <Fragment key={key}>
+                          <dt>{key}</dt>
+                          <dd data-hit={value >= review.threshold}>{value}</dd>
+                        </Fragment>
+                      ))}
+                  </dl>
+                </details>
               )}
             </div>
             {/* 受控修复发生在首审与二审之间，插在时间线对应位置 */}

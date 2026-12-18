@@ -339,8 +339,17 @@ export interface GuardrailReviewStepTrace {
   /** 违规意见的 type（rule id / semantic finding code），不含证据文本。 */
   violationTypes: string[];
   semanticFallback?: OutputSemanticFallbackTrace;
+  semanticReview?: OutputSemanticReview;
+  protocolLeak?: true;
   repairMode: GuardrailRepairMode;
   reasonCode?: string;
+}
+
+export interface OutputSemanticReview {
+  model: string;
+  threshold: number;
+  /** 仅保留实际返回的逐题概率，未调用或失败的题不补零。 */
+  scores: Record<string, number>;
 }
 
 /** Jev 请求失败时的实际覆盖。只记录规则编号和错误类别。 */
@@ -354,7 +363,7 @@ export interface OutputSemanticFallbackTrace {
 /**
  * 一个回合的出站守卫全程 trace（首审 → 受控修复 → 二审）。
  *
- * runner.invokeReviewed 产出，随 turn 流水写入 `message_processing_records.guardrail_output`，
+ * runner.invokeReviewed 产出，主表 guardrail_output 留摘要，逐题分写入回合快照 response.guardrailScores，
  * 支撑流水页 runtime 过程展示与触发率/enforce 率/repair 成功率聚合。
  */
 export interface GuardrailTurnTrace {

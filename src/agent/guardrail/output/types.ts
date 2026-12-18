@@ -4,6 +4,7 @@ import type {
   GuardrailRiskLevel,
   OutputDecision,
   OutputSemanticFallbackTrace,
+  OutputSemanticReview,
 } from '@shared-types/guardrail.contract';
 import type { AgentToolCall, AgentMemorySnapshot } from '@agent/generator/generator.types';
 import type { ActiveBookingEntry } from '@memory/long-term/long-term.types';
@@ -156,6 +157,8 @@ export interface OutputFindings {
   overrideHits?: OutputRuleOverrideHit[];
   semanticUnavailable?: TypesafeErrorKind;
   semanticFallback?: OutputSemanticFallbackTrace;
+  semanticReview?: OutputSemanticReview;
+  protocolLeak?: true;
   reasoningOnly?: true;
 }
 
@@ -195,6 +198,8 @@ export interface OutputGuardDecision {
   overrideMarkers?: string[];
   deterministicReply?: string;
   semanticFallback?: OutputSemanticFallbackTrace;
+  semanticReview?: OutputSemanticReview;
+  protocolLeak?: true;
   /** Jev 判整条草稿只有内部独白，供 Runner 处置无可用正文的首版。 */
   reasoningOnly?: true;
 }

@@ -6,6 +6,8 @@ const TOOL_CALL_XML_TAG_SOURCE =
   '<\\/?(?:tool_call|tool_use|invoke|parameter|function(?:_calls?)?|think(?:ing)?|antthinking|analysis|reasoning|antml[\\w:-]*)\\b[^>]*>';
 
 const OUTPUT_PROTOCOL_PATTERNS = [
+  // 正文里的显式推理/答案分区。即使分区后还有正常答复，也必须整稿复审。
+  /^\s*(?:\*\*)?(?:final answer|internal (?:analysis|reasoning)|chain of thought|内部思考|推理过程|最终回答)\s*[:：]/imu,
   new RegExp(TOOL_IDENTIFIER),
   new RegExp(TOOL_CALL_XML_TAG_SOURCE, 'i'),
   /["']name["']\s*:\s*["'][\w-]+["']\s*,\s*["']arguments["']\s*:/,
@@ -16,16 +18,22 @@ const OUTPUT_PROTOCOL_PATTERNS = [
   /^\s*```/m,
 ];
 
-/** 已命中 Jev 的草稿只在协议结构可机械移除时走快速修复。 */
+/** 逐稿检查输出协议，剥离后的待发正文也要重新检查。 */
 export function hasOutputProtocol(text: string): boolean {
   return OUTPUT_PROTOCOL_PATTERNS.some((pattern) => pattern.test(text));
 }
 
 /** 成对的推理标签连同内容一起剥离，落单标签只去掉标记。 */
 export function stripReasoningMarkup(text: string): string {
+  return stripPairedReasoning(text)
+    .replace(/<\/?(?:think|antthinking|analysis|reasoning)\b[^>]*>/gi, '')
+    .trim();
+}
+
+/** 仅剥离有边界的整段。落单标签保留给协议检查，不能把无边界分析当正文。 */
+export function stripPairedReasoning(text: string): string {
   return text
     .replace(/<(think|antthinking|analysis|reasoning)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
-    .replace(/<\/?(?:think|antthinking|analysis|reasoning)\b[^>]*>/gi, '')
     .trim();
 }
 

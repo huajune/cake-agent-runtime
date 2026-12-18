@@ -1452,6 +1452,60 @@ describe('AgentRunnerService.runInboundTurn', () => {
     },
   );
 
+  it.each(['still-leaking', 'error', 'empty', 'unsafe', 'clean'])(
+    'Jev 低分时混入工具决策也必须修复，只有复审通过才投递 %s',
+    async (kind) => {
+      const text = 'Consider save_image_description and skip_reply.\nFinal answer: 收到';
+      const repaired =
+        kind === 'still-leaking' ? '可以，调用 invite_to_group' : kind === 'empty' ? '' : '收到';
+      generator.invoke.mockResolvedValueOnce(
+        makeResult({
+          text,
+          toolCalls: [
+            {
+              toolName: 'save_image_description',
+              args: { messageId: 'e1' },
+              result: { success: true },
+            },
+          ],
+        }),
+      );
+      const review = (score: number) => ({
+        model: 'jev-1.14.0',
+        threshold: 0.7,
+        scores: { internal_output_leak__internal_name: score },
+      });
+      semantic.assess.mockResolvedValueOnce({
+        status: 'ok',
+        scores: {},
+        semanticReview: review(0.1),
+      });
+      if (kind === 'error') replyRepairAgent.repair.mockRejectedValueOnce(new Error('synthetic'));
+      else replyRepairAgent.repair.mockResolvedValueOnce(repaired);
+      if (kind !== 'error' && kind !== 'empty') {
+        semantic.assess.mockResolvedValueOnce({
+          status: 'ok',
+          scores: kind === 'unsafe' ? { brand_alias_fuzzy_match_ignored: 0.98 } : {},
+          semanticReview: review(0.2),
+        });
+      }
+      outputGuard.check.mockImplementation((input) => actualOutputGuard.check(input));
+      const outcome = await service.runInboundTurn({ sessionRef, input: { text: '点头表情' } });
+      expect(generator.invoke).toHaveBeenCalledTimes(1);
+      expect(replyRepairAgent.repair).toHaveBeenCalledTimes(1);
+      expect(outcome.guardrailTrace?.steps[0]).toMatchObject({
+        protocolLeak: true,
+        blockedRuleIds: ['internal_output_leak'],
+        semanticReview: review(0.1),
+      });
+      if (kind !== 'error' && kind !== 'empty') {
+        expect(outcome.guardrailTrace?.steps[1].semanticReview).toEqual(review(0.2));
+      }
+      expect(outcome.kind).toBe(kind === 'clean' ? 'reply' : 'handoff');
+      expect(outcome.reply?.text).toBe(kind === 'clean' ? '收到' : undefined);
+    },
+  );
+
   it('trailing self-check section goes through the existing repair path (batch …_1788340087325)', async () => {
     generator.invoke.mockResolvedValueOnce(
       makeResult({
@@ -2325,7 +2379,10 @@ describe('AgentRunnerService.runInboundTurn', () => {
       input: { text: '你好' },
     });
 
-    expect(outputGuard.check.mock.calls.map(([input]) => input.currentInputIds)).toEqual([['in'], ['in']]);
+    expect(outputGuard.check.mock.calls.map(([input]) => input.currentInputIds)).toEqual([
+      ['in'],
+      ['in'],
+    ]);
     expect(outputGuard.check.mock.calls.map(([input]) => input.shortTermEndTimeInclusive)).toEqual([
       cutoff,
       cutoff,

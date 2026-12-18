@@ -13,14 +13,21 @@ import { getOutputRule } from '../output-rule-catalog';
 import { localFallbackChecks } from '../fallback';
 import { internalOnly } from '../fallback/internal';
 import type { SemanticOutputRuleId } from '../topics';
-import type { OutputSemanticFallbackTrace } from '@shared-types/guardrail.contract';
+import type {
+  OutputSemanticFallbackTrace,
+  OutputSemanticReview,
+} from '@shared-types/guardrail.contract';
 import type { AgentToolCall } from '@shared-types/agent-telemetry.types';
 import { prepareSemanticOutputRequests, ruleScores, OUTPUT_SEMANTIC_SETTINGS } from './questions';
 
 type OutputSemanticAssessment = (
   | { status: 'ok'; scores: Record<string, number>; reasoningOnly?: true }
   | { status: 'unavailable'; scores: Record<string, number>; errorKind: TypesafeErrorKind }
-) & { localHits?: SemanticOutputRuleId[]; fallback?: OutputSemanticFallbackTrace };
+) & {
+  localHits?: SemanticOutputRuleId[];
+  fallback?: OutputSemanticFallbackTrace;
+  semanticReview?: OutputSemanticReview;
+};
 
 /** 只剔除与成功预检返回的表单字段逐行一致的内容，额外提问仍送审。 */
 function removeVerifiedFormFields(reply: string, toolCalls: readonly AgentToolCall[]): string {
@@ -71,7 +78,11 @@ export class JevEvaluatorService {
     });
     const scores = ruleScores(nouls);
     const recovery = missing.size ? this.checkLocally(input, reply, missing) : undefined;
-    const details = recovery && { localHits: recovery.hits, fallback: recovery.trace };
+    const { model, threshold } = OUTPUT_SEMANTIC_SETTINGS;
+    const details = {
+      ...(recovery && { localHits: recovery.hits, fallback: recovery.trace }),
+      ...(Object.keys(nouls).length && { semanticReview: { model, threshold, scores: nouls } }),
+    };
     if (recovery?.unavailable)
       return { status: 'unavailable', scores, errorKind: recovery.unavailable, ...details };
     const reasoningOnly = isReasoningOnlyDraft(

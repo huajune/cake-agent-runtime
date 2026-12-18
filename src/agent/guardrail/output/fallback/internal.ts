@@ -11,12 +11,11 @@ const internalError =
 const internalDrafting =
   /(?:自检[：:]|根据系统(?:提示|指令)|回答时先.{0,18}再|我应该(?:先|简洁地)(?:解释|回复|回答|询问)|\bI (?:need to|should) (?:respond|answer) concisely\b|^Now confirmed \d+ results? (?:twice|\d+ times?)\b.{0,25}proceeding with the script)/iu;
 export function internalLeak(reply: string): boolean {
-  return (
-    hasOutputProtocol(reply) ||
-    internalStage.test(reply) ||
-    internalError.test(reply) ||
-    internalDrafting.test(reply)
-  );
+  return hasOutputProtocol(reply) || hasInternalMarkers(reply);
+}
+
+export function hasInternalMarkers(reply: string): boolean {
+  return internalStage.test(reply) || internalError.test(reply) || internalDrafting.test(reply);
 }
 export function internalOnly(reply: string): boolean {
   const parts = reply

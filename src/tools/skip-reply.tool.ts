@@ -2,7 +2,8 @@ import { selectTrailingUserMessages } from '@resolution/signal/corpus';
 import { Logger } from '@nestjs/common';
 import { tool } from 'ai';
 import { z } from 'zod';
-import { ToolBuilder } from '@shared-types/tool.types';
+import { MessageType } from '@enums/message-callback.enum';
+import type { ToolBuilder, ToolTurnInputContext } from '@shared-types/tool.types';
 import { stripTimeContext } from '@resolution/signal/markers';
 import { buildToolError, TOOL_ERROR_TYPES } from './shared/tool-error-types';
 
@@ -13,7 +14,7 @@ const logger = new Logger('skip_reply');
  * 候选人首句「我是星空」，模型 reason 自述「不符合 skip_reply 条件，应正常回复」却仍以
  * confirmation_closure 调用，工具一接受即整轮静默，候选人等了 51 分钟。两条运行时判据：
  * - 消息窗口里必须已有经理侧（assistant）消息——首句没有可收尾的推进动作；
- * - 当前消息剥掉已知表情/占位/语音转写标记、空白与标点后不足 10 字，且不含问句标记。
+ * - 当前消息剥掉已知表情/占位/语音转写标记、空白与标点后不足 10 字且不含问句标记，或纯表情已经逐条保存。
  * 近 14 天 1,681 次场景一静默：10 次无任何经理侧回复、89 次原文 ≥10 字（多为「好的，谢谢您，非常感谢」
  * 一类礼貌长尾，按剥标点后计数绝大多数仍放行）、24 次带问句词。
  */
@@ -84,18 +85,36 @@ function resolveCurrentUserText(turnInput: {
 }
 
 /** 工具和空回复信封共用确认收尾准入；这里只裁决历史与消息形状。 */
-export function getConfirmationClosureRejection(turnInput: {
-  messages: readonly unknown[];
-  currentUserMessage?: string;
-  imageUrls?: readonly string[];
-}): string | null {
+export function getConfirmationClosureRejection(
+  turnInput: ToolTurnInputContext,
+  written: readonly { messageId: string }[] = [],
+): string | null {
   if (!hasAssistantMessage(turnInput.messages)) {
     return TOOL_ERROR_TYPES.SKIP_REPLY_CONFIRMATION_NO_PRIOR_TURN;
   }
+  const { currentInputIds, imageMessageIds, visualMessageTypes, imageUrls } = turnInput;
   if (
-    turnInput.imageUrls?.length ||
-    !isShortConfirmationMessage(resolveCurrentUserText(turnInput))
+    imageUrls?.length ||
+    imageMessageIds?.length ||
+    Object.keys(visualMessageTypes ?? {}).length
   ) {
+    // 只信渠道声明的整批类型和本轮保存回执。历史描述、同批文字和未保存的表情不能放行。
+    const saved = new Set(written.map((entry) => entry.messageId));
+    const allSavedEmotions =
+      !!currentInputIds?.length &&
+      imageMessageIds?.length === currentInputIds.length &&
+      imageUrls?.length === currentInputIds.length &&
+      new Set(currentInputIds).size === currentInputIds.length &&
+      currentInputIds.every(
+        (id) =>
+          !!id &&
+          imageMessageIds.includes(id) &&
+          visualMessageTypes?.[id] === MessageType.EMOTION &&
+          saved.has(id),
+      );
+    return allSavedEmotions ? null : TOOL_ERROR_TYPES.SKIP_REPLY_CONFIRMATION_NOT_SHORT_ACK;
+  }
+  if (!isShortConfirmationMessage(resolveCurrentUserText(turnInput))) {
     return TOOL_ERROR_TYPES.SKIP_REPLY_CONFIRMATION_NOT_SHORT_ACK;
   }
   return null;
@@ -106,14 +125,14 @@ const DESCRIPTION = `主动跳过本轮回复（什么都不发）。调用后 r
 ## 合法调用场景（满足任一场景即应调用）
 
 ### 场景一：确认词收尾（scene=confirmation_closure，三条全部满足）
-1. 候选人本轮消息为纯确认词（好的/好/谢谢/嗯/收到/ok/okk/好吧 等），长度 < 10 字符，**不含问句结构**；
+1. 候选人本轮消息为纯确认词（好的/好/谢谢/嗯/收到/ok/okk/好吧 等），长度 < 10 字符，**不含问句结构**。也可以是整批只发了表示确认的表情（如点头），先逐条调用 save_image_description 保存成功，再单独调用本工具。表情表达质疑、不满、新诉求或含义不明时不得按确认收尾；
 2. 上一轮你已完成明确推进动作：已推荐岗位 / 发了面试模板 / 已拉群 / 已发送面试确认；
 3. 本轮没有新的待确认线索或候选人诉求变化。
 
 ### 场景二：真人招募经理正在沟通（scene=human_takeover）
 候选人当前消息之前**最近一条经理侧消息**带【内部来源标记：真人招募经理手动发送】，且候选人本轮是在**回应这条真人消息**，且未带出新的业务诉求（新问题/新地点/新岗位类型）→ 必须调用 skip_reply 把对话让给真人，不要插话。
 边界：只看最近一条经理侧消息。你自己（Agent）回复过之后，候选人的下一条就是发给你的，更早历史里的真人标记不构成让位理由；runtime 会按消息来源校验该条件，不成立时本工具返回 \`skipped=false\` 并拒绝沉默，此时必须正常回复候选人，不得改用其他场景再次沉默。
-场景一同样有 runtime 准入：对话里还没有任何经理侧消息（候选人首句），或当前消息剥标记、空白与标点后为空、达到 10 字、含问句标记时，本工具返回 \`skipped=false\`，必须正常回复。通过准入仍须满足场景一全部条件，短句本身不代表确认收尾。
+场景一同样有 runtime 准入：对话里还没有任何经理侧消息（候选人首句），或当前文本剥标记、空白与标点后为空、达到 10 字、含问句标记时，本工具返回 \`skipped=false\`，必须正常回复。图片、图文混发、未保存的表情不能静默。通过准入仍须满足场景一全部条件。
 注意：若候选人在回应真人的同时提出了需要你处理的新诉求（问岗位/要地址/要改约等），则正常接管回复，不适用本场景。
 
 ## 想沉默只有这一条通道
@@ -166,7 +185,7 @@ const inputSchema = z.object({
  * 场景二由 runtime 确定性校验：`turnInput.humanTakeoverActive`（候选人当前消息之前最近一条
  * 经理侧消息是否真人手动发送）不成立时拒绝沉默，返回 buildToolError（skipped=false、不短路），
  * 模型必须继续正常回复；generator 的 prepareStep 会在拒绝后屏蔽本工具，防止换场景再试。
- * 场景一由 runtime 校验两条准入（见 isShortConfirmationMessage）：消息窗口里已有经理侧消息，
+ * 场景一由 runtime 校验准入（见 getConfirmationClosureRejection）：消息窗口里已有经理侧消息，
  * 且当前消息非空、不足 10 字、不含问句标记；任一不成立同样 buildToolError 拒绝。
  * 这只是沉默的必要条件，短句是否为纯确认、上轮是否已推进仍由主 Agent 判断。
  * 接受时返回 `skipped=true` + `shortCircuited=true`，生成链路据此短路，不再依赖工具名特判。
@@ -204,7 +223,10 @@ export function buildSkipReplyTool(): ToolBuilder {
         }
 
         if (scene === 'confirmation_closure') {
-          const rejection = getConfirmationClosureRejection(context.turnInput);
+          const rejection = getConfirmationClosureRejection(
+            context.turnInput,
+            context.ledger.visual.factSheets,
+          );
           if (rejection === TOOL_ERROR_TYPES.SKIP_REPLY_CONFIRMATION_NO_PRIOR_TURN) {
             logger.warn(
               `skip_reply 拒绝: scene=confirmation_closure 但消息窗口无任何经理侧消息（候选人首句）, chatId=${chatId}, userId=${context.session.userId}, reason=${trimmedReason}`,

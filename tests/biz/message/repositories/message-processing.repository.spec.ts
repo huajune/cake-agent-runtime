@@ -105,6 +105,44 @@ describe('MessageProcessingRepository', () => {
       expect(mockSupabaseClient.from).not.toHaveBeenCalled();
     });
 
+    it('把放行和重写逐题分放进响应快照，流水列表只读摘要', async () => {
+      mockSupabaseService.isClientInitialized.mockReturnValue(true);
+      mockSupabaseClient.rpc.mockResolvedValue({ data: true, error: null });
+      const semanticReview = {
+        model: 'jev-1.14.0',
+        threshold: 0.7,
+        scores: { internal_output_leak__model_instruction: 0.2 },
+      };
+      const step = {
+        decision: 'pass' as const,
+        riskLevel: 'low' as const,
+        repairMode: 'rewrite' as const,
+        ruleIds: [],
+        blockedRuleIds: [],
+        violationTypes: [],
+        semanticReview,
+      };
+      await repository.saveMessageProcessingRecord({
+        ...baseRecord,
+        agentInvocation: { response: { reply: '已审' } },
+        guardrailOutput: {
+          steps: [
+            { ...step, stage: 'first', decision: 'repair', protocolLeak: true },
+            { ...step, stage: 'revised' },
+          ],
+          repaired: true,
+          finalOutcome: 'reply',
+        },
+      });
+      const stored = mockSupabaseClient.rpc.mock.calls[0][1];
+      expect(stored.p_response).toEqual({
+        reply: '已审',
+        guardrailScores: { first: semanticReview, revised: semanticReview },
+      });
+      expect(stored.p_record.guardrail_output.steps[0].protocolLeak).toBe(true);
+      expect(JSON.stringify(stored.p_record)).not.toContain('model_instruction');
+    });
+
     it('keeps a failed snapshot eligible for the caller’s retry', async () => {
       mockSupabaseService.isClientInitialized.mockReturnValue(true);
       mockSupabaseClient.rpc.mockResolvedValue({
@@ -455,7 +493,9 @@ describe('MessageProcessingRepository', () => {
   describe('getMessageProcessingRecordById', () => {
     it('reads a migrated headquarters detail from the turn snapshot and backfilled timing column', async () => {
       mockSupabaseService.isClientInitialized.mockReturnValue(true);
-      const invocation = { response: { timings: { durations: { requestToFirstTextDeltaMs: 34 } } } };
+      const invocation = {
+        response: { timings: { durations: { requestToFirstTextDeltaMs: 34 } } },
+      };
       mockSupabaseClient.from.mockReturnValue(
         makeQueryMock({
           data: [
@@ -545,6 +585,30 @@ describe('MessageProcessingRepository', () => {
       received_at: '2026-11-24T01:00:00Z',
       status: 'success',
     };
+
+    it('将快照分数按步骤还原到流水详情，模型响应不重复返回分数', async () => {
+      mockSupabaseService.isClientInitialized.mockReturnValue(true);
+      const first = {
+        model: 'jev-1.14.0',
+        threshold: 0.7,
+        scores: { internal_output_leak__internal_name: 0.02 },
+      };
+      const response = { reply: '已审', guardrailScores: { first } };
+      const query = makeQueryMock({
+        data: [
+          {
+            ...detailRow,
+            guardrail_output: { steps: [{ stage: 'first', decision: 'pass' }], repaired: false },
+            message_processing_turn_snapshots: { request: {}, response },
+          },
+        ],
+      });
+      mockSupabaseClient.from.mockReturnValue(query);
+      const result = await repository.getMessageProcessingRecordById('detail', 'detail');
+      expect(result?.guardrailOutput?.steps[0].semanticReview).toEqual(first);
+      expect(result?.agentInvocation).toMatchObject({ response: { reply: '已审' } });
+      expect(result?.agentInvocation).not.toHaveProperty('response.guardrailScores');
+    });
 
     it.each(['detail', 'full'] as const)(
       'reads the %s snapshot projection and preserves the tool sequence',

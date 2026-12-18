@@ -434,6 +434,8 @@ export function resolveCriticalTurnInstructions(input: {
 
   return FINAL_CHECK_RULES.filter((rule) => {
     if (rule.trigger !== 'turn') return false;
+    if (rule.currentPattern && !rule.currentPattern.test(stripNonCandidateMarkup(current)))
+      return false;
     const text = targets[rule.target];
     return rule.patterns.every((pattern) => pattern.test(text));
   }).map((rule) => rule.text);
