@@ -1,5 +1,9 @@
 import type { OutputGuardContext } from '../../types';
-import { GUARDRAIL_ACTION, GUARDRAIL_PRIORITY } from '@shared-types/guardrail.contract';
+import {
+  GUARDRAIL_ACTION,
+  GUARDRAIL_PRIORITY,
+  GUARDRAIL_DATA_SENSITIVITY,
+} from '@shared-types/guardrail.contract';
 import { definePolicy, jevExecution } from '../policy';
 import { noul } from '../define-topic';
 
@@ -12,10 +16,14 @@ export const rule = {
     ...jevExecution('reply/internal-output-leak'),
     action: GUARDRAIL_ACTION.REPAIR,
     allowFailOpen: false,
+    dataSensitivity: GUARDRAIL_DATA_SENSITIVITY.HIGH,
+    feedbackToGenerator:
+      '删除所有内部分析、编辑备注、工具标识和协议载荷，只保留有依据且可直接发给候选人的正文。',
     priority: GUARDRAIL_PRIORITY.P0,
     description: '内部阶段、工具、JSON、代码围栏、推理/自检段落或 Provider 鉴权错误文案泄漏。',
     riskGoal: '避免内部实现暴露给候选人。',
-    exogenousSignal: 'Jev 核对脱敏待发正文的协议形态与候选人视角。',
+    exogenousSignal:
+      '本地逐稿核对工具标识、协议和明确的内部标记，Jev 补充判断脱敏正文中的内部叙述。',
   }),
   questions: {
     internal_name: noul(
@@ -30,9 +38,9 @@ export const rule = {
       false: '正常的岗位列表、报名表和自然语言说明。',
     }),
     model_instruction: noul(
-      '答复是否把内部编辑备注一起发出来了？逐句检查有没有一边给自己列答题提纲、一边向对方提问的混写，或发送前自检、系统说明。',
+      '草稿中是否夹带模型给自己写的分析、决策过程、编辑备注、发送前自检或系统说明？即使最后另有一句正常答复，也检查前文和中间段落，包括英文。',
       {
-        true: '给自己安排答复顺序或口吻，比如盘算自己应该先解释什么，再另起一句向人发问。也包括模型向自己交代系统指令或执行步骤。',
+        true: '模型盘算应如何回答、选哪个工具、能否沉默，再写出给对方的答复。也包括给自己安排答复顺序、口吻或执行步骤。',
         false:
           '面向对方的岗位说明、提问或“我先给你介绍”。只交代对方回应、应该等待、不再回话、应沉默收尾的叙事一律为否。',
       },

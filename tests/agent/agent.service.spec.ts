@@ -192,6 +192,23 @@ describe('GeneratorAgent', () => {
     expect(preparedStep).not.toHaveProperty('system');
   });
 
+  it('重新读取本轮表情保存状态，只有确认收尾可用且没有其它业务动作时才保留 skip_reply', async () => {
+    const ctx = {
+      ...preparedContext,
+      tools: { save_image_description: {}, skip_reply: {}, duliday_job_list: {} },
+      confirmationClosureEligible: false,
+    };
+    mockPreparation.prepare.mockResolvedValue(ctx);
+    await service.invoke(invokeParams);
+    const prepareStep = mockLlm.generate.mock.calls[0][0].prepareStep;
+    const steps = [{ toolCalls: [{ toolName: 'save_image_description' }] }];
+    expect((await prepareStep({ steps })).activeTools).not.toContain('skip_reply');
+    ctx.confirmationClosureEligible = true;
+    expect(await prepareStep({ steps })).toEqual({});
+    steps.push({ toolCalls: [{ toolName: 'duliday_job_list' }] });
+    expect((await prepareStep({ steps })).activeTools).not.toContain('skip_reply');
+  });
+
   it('should block skip_reply for the rest of the turn once runtime rejected it', async () => {
     mockPreparation.prepare.mockResolvedValue({
       ...preparedContext,

@@ -6,6 +6,35 @@ import {
 import type { GuardViolation } from '@shared-types/guardrail.contract';
 
 describe('guardrail historical read boundary', () => {
+  it('按首审和二审恢复逐题分，越界概率与旧快照不伪造分数', () => {
+    const review = {
+      model: 'jev-1.14.0',
+      threshold: 0.7,
+      scores: { internal_output_leak__internal_name: 0.05 },
+    };
+    const fallback = {
+      errorKinds: ['timeout'],
+      localRuleIds: [],
+      degradedRuleIds: [],
+      failedLocalRuleIds: [],
+    };
+    const trace = {
+      steps: [
+        { stage: 'first', decision: 'repair', protocolLeak: true },
+        { stage: 'revised', decision: 'pass', semanticFallback: fallback },
+      ],
+      repaired: true,
+    };
+    const result = readGuardrailTrace(trace, {
+      first: { ...review, scores: { bad: 2 } },
+      revised: review,
+    });
+    expect(result?.steps[0].protocolLeak).toBe(true);
+    expect(result?.steps[0].semanticReview).toBeUndefined();
+    expect(result?.steps[1]).toMatchObject({ semanticReview: review, semanticFallback: fallback });
+    expect(readGuardrailTrace(trace)?.steps[1].semanticReview).toBeUndefined();
+  });
+
   it('reads old JSONB review steps without deriving a handoff from old block', () => {
     const value = readGuardrailTrace({
       steps: [

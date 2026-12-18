@@ -10,6 +10,14 @@ describe('MODEL_DICTIONARY', () => {
     expect(MODEL_DICTIONARY['qwen/qwen3.7-max']).toBeUndefined();
   });
 
+  it('keeps Qwen3.6 Plus selectable with tool, vision and thinking support', () => {
+    expect(MODEL_DICTIONARY['qwen/qwen3.6-plus']).toMatchObject({
+      name: 'Qwen3.6 Plus',
+      provider: 'qwen',
+      capabilities: expect.arrayContaining(['thinking', 'tool-use', 'multimodal', 'long-context']),
+    });
+  });
+
   it('marks current Qwen multimodal models as vision-capable', () => {
     expect(modelHasCapability('qwen/qwen4-max', 'multimodal')).toBe(true);
     expect(modelHasCapability('qwen/qwen3.8-max', 'multimodal')).toBe(true);
@@ -20,6 +28,7 @@ describe('MODEL_DICTIONARY', () => {
         'qwen/qwen4-max',
         'qwen/qwen3.8-max',
         'qwen/qwen3.7-plus',
+        'qwen/qwen3.6-plus',
         'qwen/qwen3.7-flash',
       ]),
     );

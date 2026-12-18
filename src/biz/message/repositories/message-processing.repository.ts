@@ -2,6 +2,7 @@ import { readGuardrailTrace } from './guardrail-review-read.util';
 import { Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { isUtf8 } from 'node:buffer';
 import { isRecord } from '@infra/utils/object.util';
+import { splitGuardrailScores } from '../utils/guardrail-snapshot.util';
 import type { AgentToolCall } from '@shared-types/agent-telemetry.types';
 import { BaseRepository } from '@infra/supabase/base.repository';
 import { SupabaseService } from '@infra/supabase/supabase.service';
@@ -136,11 +137,12 @@ export class MessageProcessingRepository extends BaseRepository {
 
     try {
       const snapshot = isRecord(record.agentInvocation) ? record.agentInvocation : undefined;
+      const { trace, response } = splitGuardrailScores(record.guardrailOutput, snapshot?.response);
       return (
         (await this.rpc<boolean>('save_processing_snapshot', {
-          p_record: this.toDbRecord(record),
+          p_record: this.toDbRecord({ ...record, guardrailOutput: trace }),
           p_request: snapshot?.request ?? null,
-          p_response: snapshot?.response ?? null,
+          p_response: response ?? null,
           ...(record.modelInvocations?.length ? { p_invocations: record.modelInvocations } : {}),
         })) === true
       );
@@ -1181,6 +1183,7 @@ export class MessageProcessingRepository extends BaseRepository {
    */
   private fromDbRecord(record: MessageProcessingDbRecord): MessageProcessingRecordInput {
     const child = record.message_processing_turn_snapshots;
+    const { guardrailScores, ...response } = isRecord(child?.response) ? child.response : {};
     const steps = record.agent_steps?.map((step) => ({
       ...step,
       toolCalls: [] as AgentToolCall[],
@@ -1220,7 +1223,7 @@ export class MessageProcessingRepository extends BaseRepository {
       agentInvocation: child
         ? {
             request: child.request,
-            response: child.response,
+            response: guardrailScores === undefined ? child.response : response,
             isFallback: record.is_fallback ?? false,
           }
         : undefined,
@@ -1229,7 +1232,7 @@ export class MessageProcessingRepository extends BaseRepository {
       agentSteps: steps,
       anomalyFlags: record.anomaly_flags as MessageProcessingRecordInput['anomalyFlags'],
       guardrailInput: record.guardrail_input as MessageProcessingRecordInput['guardrailInput'],
-      guardrailOutput: readGuardrailTrace(record.guardrail_output),
+      guardrailOutput: readGuardrailTrace(record.guardrail_output, guardrailScores),
       memorySnapshot: record.memory_snapshot as MessageProcessingRecordInput['memorySnapshot'],
       postProcessingStatus:
         record.post_processing_status as MessageProcessingRecordInput['postProcessingStatus'],

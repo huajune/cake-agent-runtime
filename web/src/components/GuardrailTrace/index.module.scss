@@ -56,6 +56,39 @@
   word-break: break-all;
 }
 
+.review {
+  color: $text-secondary;
+  font-size: 12px;
+
+  summary {
+    cursor: pointer;
+  }
+
+  dl {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 12px;
+    max-height: 260px;
+    overflow-y: auto;
+    padding-right: 6px;
+  }
+
+  dt {
+    overflow-wrap: anywhere;
+  }
+
+  dd {
+    margin: 0;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+
+    &[data-hit='true'] {
+      font-weight: 700;
+      color: $warning-text;
+    }
+  }
+}
+
 .repairNote {
   padding: 7px 13px;
   font-size: 11px;

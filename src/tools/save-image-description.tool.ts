@@ -134,11 +134,19 @@ export function buildSaveImageDescriptionTool(
         const content = resumeUrl
           ? appendResumeAttachmentLine(`${prefix} ${safeDescription}`, resumeUrl)
           : `${prefix} ${safeDescription}`;
-        await chatSession.updateMessageContent(
+        const updated = await chatSession.updateMessageContent(
           messageId,
           content,
           sheet.degraded ? null : (sheet as unknown as Record<string, unknown>),
         );
+
+        if (!updated) {
+          return buildToolError({
+            errorType: TOOL_ERROR_TYPES.SAVE_IMAGE_INVALID_MESSAGE_ID,
+            replyInstruction: '该消息未能保存描述，不能据此静默收尾。',
+            details: { providedMessageId: messageId },
+          });
+        }
 
         // 视觉事实旁路（镜像品牌域 §10.2）：sheet 挂回合上下文，供同轮工具
         //（invite 城市门等）与 turn-finalizer 消费。

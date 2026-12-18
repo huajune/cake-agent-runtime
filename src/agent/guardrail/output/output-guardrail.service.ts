@@ -12,6 +12,8 @@ import { decideOutput, resolveFindings } from './decision';
 import { isOutputRuleId } from './output-rule-catalog';
 import { JevEvaluatorService } from './jev/evaluator.service';
 import { detectSemanticOutputFindings } from './jev/questions';
+import { hasInternalMarkers } from './fallback/internal';
+import { hasOutputProtocol } from '@agent/runner/model-output-artifacts';
 import { LOCAL_RULES } from './topics';
 import type {
   OutputGuardInput,
@@ -129,14 +131,22 @@ export async function evaluateOutputFindings(
   const text = input.replyText?.trim();
   if (!text) return { hit: false, contradictions: [] };
   const local = LOCAL_RULES.map((rule) => rule.detect(input, text)).filter((hit) => hit !== null);
+  // 使用原始待发稿。表单裁剪、脱敏、语义低分及降级都不能跳过协议检查。
+  const protocolLeak = hasOutputProtocol(text);
   const semantic = await jev.assess(input);
+  const localHits = [...(semantic.localHits ?? [])];
+  if (protocolLeak || hasInternalMarkers(text)) localHits.push('internal_output_leak');
+  let overrides = input.hardRuleOverrides;
+  if (protocolLeak && overrides?.internal_output_leak) {
+    overrides = { ...overrides };
+    delete overrides.internal_output_leak;
+  }
   const result = resolveFindings(
-    [
-      ...local,
-      ...detectSemanticOutputFindings(semantic.scores, input.toolCalls ?? [], semantic.localHits),
-    ],
-    input.hardRuleOverrides,
+    [...local, ...detectSemanticOutputFindings(semantic.scores, input.toolCalls ?? [], localHits)],
+    overrides,
   );
+  if (protocolLeak) result.protocolLeak = true;
+  if (semantic.semanticReview) result.semanticReview = semantic.semanticReview;
   if (semantic.fallback) result.semanticFallback = semantic.fallback;
   if (semantic.status === 'unavailable')
     return { ...result, semanticUnavailable: semantic.errorKind };

@@ -54,6 +54,8 @@ export type FinalCheckRule = BusinessRuleLink &
         target: 'current' | 'combined' | 'candidate_side';
         /** 全部命中才触发。 */
         patterns: RegExp[];
+        /** 要求本轮候选人原话也在讨论这个话题，避免旧对话持续激活。 */
+        currentPattern?: RegExp;
         /** 命中后注入的禁令文本。 */
         text: string;
       }
@@ -278,8 +280,9 @@ export const FINAL_CHECK_RULES: FinalCheckRule[] = [
     trigger: 'turn',
     target: 'combined',
     // 「食品健康证」是证件名不是专业词：岗位卡每张都带「入职前办食品健康证」，不排除会逢卡必中。
-    patterns: [/健康证/, /专业|食品(?!健康证)|新媒体|填写错误|职业/],
-    text: '本轮涉及健康证和专业筛选。健康证只代表证件，不代表候选人的专业；即使历史助手说过专业不符，也不能凭持有健康证推断专业。最终回复必须先澄清候选人实际专业，严禁直接拒绝预约或复述未经确认的专业不符结论，也不要声称已拉群，除非本轮 invite_to_group 成功。',
+    patterns: [/健康证/, /专业|食品(?!健康证)|新媒体|填写错误/],
+    currentPattern: /健康证|专业|新媒体|填写错误/,
+    text: '本轮涉及健康证和专业筛选。健康证只代表证件，不代表候选人的专业；即使历史助手说过专业不符，也不能凭持有健康证推断专业。仅在该岗位确有专业限制且专业尚未确认时询问实际专业。不得据健康证拒绝预约或复述未经核实的专业不符结论。',
   },
   {
     id: 'post_interview_no_rebook',

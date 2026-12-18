@@ -5,7 +5,7 @@ import { createToolContext } from '../helpers/tool-context.fixture';
 
 describe('buildSaveImageDescriptionTool', () => {
   const mockChatSession = {
-    updateMessageContent: jest.fn().mockResolvedValue(undefined),
+    updateMessageContent: jest.fn().mockResolvedValue(true),
   };
 
   const imageMessageIds = ['msg-img-1', 'msg-img-2'];

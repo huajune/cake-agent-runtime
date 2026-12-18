@@ -351,9 +351,10 @@ describe('duliday_interview_precheck（collection form 唯一路径）', () => {
       context.turnInput.messages = [
         { role: 'user', content: [{ type: 'text', text: '[图片 messageId=img-1]' }] },
       ];
-      const saver = buildSaveImageDescriptionTool({ updateMessageContent: jest.fn() } as never, [
-        'img-1',
-      ])(context);
+      const saver = buildSaveImageDescriptionTool(
+        { updateMessageContent: jest.fn().mockResolvedValue(true) } as never,
+        ['img-1'],
+      )(context);
       const description = '材料载明联系电话18271421690';
       const saved = await saver.execute!(
         { messageId: 'img-1', description, kind, fields: [{ key: 'phone', value: '18271421690' }] },
@@ -384,10 +385,10 @@ describe('duliday_interview_precheck（collection form 唯一路径）', () => {
     '历史同正文图片从微信窗口到预检依原始消息 ID 公证电话 %s',
     async (visible) => {
       const description = '材料载明联系电话18271421690';
-      const saver = buildSaveImageDescriptionTool({ updateMessageContent: jest.fn() } as never, [
-        'certificate',
-        'poster',
-      ])(context);
+      const saver = buildSaveImageDescriptionTool(
+        { updateMessageContent: jest.fn().mockResolvedValue(true) } as never,
+        ['certificate', 'poster'],
+      )(context);
       for (const id of ['certificate', 'poster'] as const) {
         await saver.execute!(
           {
@@ -436,9 +437,10 @@ describe('duliday_interview_precheck（collection form 唯一路径）', () => {
       const phone = '18271421690';
       const description = '简历：联系电话' + phone;
       if (source === 'degraded') {
-        const save = buildSaveImageDescriptionTool({ updateMessageContent: jest.fn() } as never, [
-          'photo',
-        ])(context);
+        const save = buildSaveImageDescriptionTool(
+          { updateMessageContent: jest.fn().mockResolvedValue(true) } as never,
+          ['photo'],
+        )(context);
         await save.execute!({ messageId: 'photo', description }, {} as never);
       }
       context.turnInput.corpusBlocks = normalizeConversationWithCorpus({
@@ -468,9 +470,10 @@ describe('duliday_interview_precheck（collection form 唯一路径）', () => {
   );
 
   it('候选人本轮要求其他品牌时不写入错误岗位的报名表', async () => {
-    const tool = buildSaveImageDescriptionTool({ updateMessageContent: jest.fn() } as never, [
-      'image',
-    ])(context);
+    const tool = buildSaveImageDescriptionTool(
+      { updateMessageContent: jest.fn().mockResolvedValue(true) } as never,
+      ['image'],
+    )(context);
     await tool.execute!(
       {
         messageId: 'image',
