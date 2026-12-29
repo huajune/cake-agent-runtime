@@ -1,9 +1,15 @@
 import { randomUUID } from 'node:crypto';
+import { REPLY_SEGMENT_PRECHECK_PENDING } from '@biz/action-execution/action-execution.types';
 import { z } from 'zod';
 import type { DesktopReceipt, TextCommand } from '../../gateway/contracts/channel-adapter';
 import { ReplySendError } from '../../gateway/delivery/reply-send-error';
 import type { DesktopWire, DesktopPeer } from './desktop-wss';
-import { DesktopContactSession, desktopId, desktopText } from './desktop-contact';
+import {
+  ArchiveNotCurrentError,
+  DesktopContactSession,
+  desktopId,
+  desktopText,
+} from './desktop-contact';
 import type { DesktopBinding, DesktopLedger } from './desktop-ledger';
 
 const scope = z.strictObject({
@@ -262,6 +268,9 @@ export class DesktopConnection implements DesktopPeer {
       });
     } catch (error) {
       if (error instanceof ReplySendError) throw error;
+      // 仅在 task.dispatch 前确认没有发送时延后。许可发出后的未知结果仍由回执结算。
+      if (error instanceof ArchiveNotCurrentError)
+        throw new ReplySendError(false, true, REPLY_SEGMENT_PRECHECK_PENDING);
       throw refused('desktop_precheck_failed');
     }
   }

@@ -16,6 +16,10 @@ export interface ArtworkContext {
   imRoomId?: string;
 }
 
+export abstract class ArchiveProgress {
+  abstract fresh(corpId: string, revision: number): Promise<boolean>;
+}
+
 export abstract class ArchiveMedia {
   abstract image(message: InboundMessage, sdkFileId: string): Promise<string>;
 }

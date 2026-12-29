@@ -204,6 +204,10 @@ export class MessageProcessor implements OnModuleInit, OnModuleDestroy {
             throw new ReplyDeferredError('conversation_lease_lost');
         },
       );
+      if (result === 'archive_pending') {
+        await this.simpleMergeService.scheduleQuietWindowRetryCheck(chatId, 1000);
+        return;
+      }
       if (result === 'deferred') {
         await this.simpleMergeService.scheduleLockRetryCheck(chatId);
         return;

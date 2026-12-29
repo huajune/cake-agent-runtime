@@ -9,7 +9,10 @@ import { BusinessTenantResolver, runForTenant } from '@infra/supabase/business-t
 import { ReplyDeferredError } from '@biz/reply-execution/reply-execution.types';
 import { VERIFIED_HOSTING_ROUTE } from '@/types/hosting-route';
 import { AcceptInboundMessageService } from './accept-inbound-message.service';
-import { PendingSourceResolver } from '@channels/gateway/contracts/channel-capabilities';
+import {
+  ArchiveProgress,
+  PendingSourceResolver,
+} from '@channels/gateway/contracts/channel-capabilities';
 import { ReplyWorkflowService } from './reply-workflow.service';
 import { InboundMessage } from '../contracts/inbound-message';
 
@@ -29,6 +32,7 @@ export class MessagePipelineService {
     private readonly replyWorkflow: ReplyWorkflowService,
     private readonly tenants: BusinessTenantResolver,
     private readonly pendingSources: PendingSourceResolver,
+    private readonly progress: ArchiveProgress,
     private readonly directory?: WecomDirectoryService,
     private readonly runtime?: MessageRuntimeConfigService,
     @Optional() private readonly merge?: SimpleMergeService,
@@ -77,7 +81,7 @@ export class MessagePipelineService {
     messages: InboundMessage[],
     batchId: string,
     assertOwned?: () => Promise<void>,
-  ): Promise<'deferred' | void> {
+  ): Promise<'deferred' | 'archive_pending' | void> {
     if (!messages.length) return;
     const botId = messages[messages.length - 1].imBotId;
     const batch = await this.ownedBatch(messages, botId);
@@ -91,6 +95,14 @@ export class MessagePipelineService {
         );
       }
     }
+    // 先过滤撤权、过期和停用的输入。存档仍在追页时保留原 pending，不创建回复回合。
+    const last = batch?.messages.at(-1);
+    if (
+      last?.archive &&
+      last.acceptedScope &&
+      !(await this.progress.fresh(last.archive.corpId, last.acceptedScope.corpRevision))
+    )
+      return 'archive_pending';
     if (batch?.messages.length)
       return runForTenant(batch.tenant, () =>
         this.replyWorkflow.processMergedMessages(

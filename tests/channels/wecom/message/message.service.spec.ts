@@ -483,6 +483,17 @@ describe('StrideWebhookService', () => {
       expect(mockDeduplicationService.markMessageAsProcessedAsync).not.toHaveBeenCalled();
     });
 
+    it('关闭聚合时存档入队后即可继续拉页，不同步等待回复', async () => {
+      mockRuntimeConfigService.isMessageMergeEnabled.mockReturnValue(false);
+      const message = {
+        ...validMessageData,
+        archive: { corpId: 'corp', employeeUserId: 'u', msgid: 'm1', seq: '1', historyOnly: false },
+      };
+      await gateway.accept(message);
+      expect(mockSimpleMergeService.addMessage).toHaveBeenCalledWith(message);
+      expect(mockPipelineService.processSingleMessage).not.toHaveBeenCalled();
+    });
+
     it('should process message immediately when merge is disabled', async () => {
       mockRuntimeConfigService.isMessageMergeEnabled.mockReturnValue(false);
 

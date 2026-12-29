@@ -18,6 +18,7 @@ import {
   PendingSourceResolver,
   ArtworkProvider,
   ArchiveMedia,
+  ArchiveProgress,
 } from './gateway/contracts/channel-capabilities';
 import { BotService } from './adapters/wecom-stride/bot/bot.service';
 import { StrideArtworkService } from './adapters/wecom-stride/stride-artwork.service';
@@ -146,6 +147,7 @@ import {
       }),
     },
     ArchiveCursor,
+    { provide: ArchiveProgress, useExisting: ArchiveCursor },
     ArchiveSync,
     ChannelIntakeService,
     // 主服务

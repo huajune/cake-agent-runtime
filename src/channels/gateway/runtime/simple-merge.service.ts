@@ -74,8 +74,9 @@ export class SimpleMergeService implements OnModuleInit {
 
     const chatId = messageData.acceptedScope?.queueKey ?? messageData.chatId;
     const pendingKey = RedisKeyBuilder.pending(chatId);
-    const lastMessageAt = Date.now();
-    const mergeDelayMs = this.runtimeConfig.getMergeDelayMs();
+    const single = messageData.archive && !this.runtimeConfig.isMessageMergeEnabled();
+    const lastMessageAt = single ? 0 : Date.now();
+    const mergeDelayMs = single ? 0 : this.runtimeConfig.getMergeDelayMs();
 
     // 写入 pending 和静默窗口后可能还没创建 Bull job 就中断。重领时只补调度，
     // 不能重复追加、改变输入顺序或把静默窗口推迟到重放时间。
@@ -98,7 +99,11 @@ export class SimpleMergeService implements OnModuleInit {
         [pendingKey, RedisKeyBuilder.lastMessageAt(chatId)],
         [
           messageData.messageId,
-          JSON.stringify(messageData),
+          JSON.stringify(
+            single
+              ? { ...messageData, acceptedScope: { ...messageData.acceptedScope, single: true } }
+              : messageData,
+          ),
           this.PENDING_TTL_SECONDS,
           String(lastMessageAt),
         ],
@@ -198,8 +203,11 @@ export class SimpleMergeService implements OnModuleInit {
         if (typeof messageId !== 'string' || !messageId.trim())
           throw new Error('missing_pending_message_identity');
         if (seenIds.has(messageId)) continue;
+        const message = parsed as InboundMessage;
+        if (message.acceptedScope?.single && messages.length) break;
         seenIds.add(messageId);
-        messages.push(parsed as InboundMessage);
+        messages.push(message);
+        if (message.acceptedScope?.single) break;
       } catch {
         this.logger.error(`[${chatId}] pending 消息无法解析或缺少身份，保留原项待核查`);
       }
@@ -270,13 +278,16 @@ export class SimpleMergeService implements OnModuleInit {
    * delayed job 在静默窗口结束前被唤醒时，按剩余窗口显式补建下一次检查。
    * 创建失败必须抛出：当前 job 会由 Bull 标失败并按 attempts 重试，不能留下只有 TTL 的 pending。
    */
-  async scheduleQuietWindowRetryCheck(chatId: string): Promise<boolean> {
+  async scheduleQuietWindowRetryCheck(
+    chatId: string,
+    minimumDelayMs = this.QUIET_WINDOW_FOLLOWUP_DELAY_MS,
+  ): Promise<boolean> {
     const pendingKey = RedisKeyBuilder.pending(chatId);
     const queueLength = await this.redisService.llen(pendingKey);
     if (queueLength === 0) return false;
 
     const remainingDelayMs = await this.getRemainingQuietWindowMs(chatId);
-    const scheduledDelayMs = Math.max(remainingDelayMs, this.QUIET_WINDOW_FOLLOWUP_DELAY_MS);
+    const scheduledDelayMs = Math.max(remainingDelayMs, minimumDelayMs);
     await this.refreshPendingLease(chatId);
     await this.addRetryCheckJob({
       chatId,

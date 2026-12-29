@@ -14,6 +14,8 @@ import { VERIFIED_HOSTING_ROUTE, STRIDE_PRIMARY_CONNECTION } from '@/types/hosti
 import { WECOM_API_TYPE } from '@shared-types/wecom-api.types';
 import { customerAvatar, type Avatar } from './avatar';
 
+export class ArchiveNotCurrentError extends Error {}
+
 export const desktopId = z
   .string()
   .min(1)
@@ -287,7 +289,8 @@ export class DesktopContactSession {
         avatar,
         recentMessages: recentMessages.slice(-Math.max(5, previous.length + 1)),
       };
-    } catch {
+    } catch (error) {
+      if (error instanceof ArchiveNotCurrentError) throw error;
       throw new ReplyDeferredError('desktop_identity_unverified');
     }
   }

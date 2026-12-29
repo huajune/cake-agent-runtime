@@ -165,6 +165,8 @@ export interface InboundMessage {
     queueKey: string;
     revision: number;
     corpRevision: number;
+    /** 存档关闭聚合时按接收顺序逐条处理，不与相邻输入合批。 */
+    single?: true;
     /** 复用另一来源的历史主键时，归属复核仍用本次回调的原始消息号。 */
     sourceMessageId?: string;
   };

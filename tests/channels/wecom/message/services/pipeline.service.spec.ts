@@ -3,6 +3,7 @@ import { ChannelRouter } from '@channels/gateway/routing/channel-router';
 import { BusinessTenantResolver } from '@infra/supabase/business-tenant';
 import {
   ArchiveMedia,
+  ArchiveProgress,
   PendingSourceResolver,
 } from '@channels/gateway/contracts/channel-capabilities';
 import { Test, TestingModule } from '@nestjs/testing';
@@ -264,6 +265,7 @@ describe('MessagePipelineService', () => {
           },
         },
         MessagePipelineService,
+        { provide: ArchiveProgress, useValue: { fresh: jest.fn().mockResolvedValue(true) } },
         { provide: PendingSourceResolver, useValue: pendingSource },
         { provide: BusinessTenantResolver, useValue: tenants },
         AcceptInboundMessageService,

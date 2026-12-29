@@ -21,7 +21,12 @@ import {
 import type { TextCommand } from '../../gateway/contracts/channel-adapter';
 import { ArchiveSource } from './archive-source';
 import { ArchiveCursor } from './archive-cursor';
-import { archiveKinds, type ContactEvidenceReader, type DesktopGrant } from './desktop-contact';
+import {
+  ArchiveNotCurrentError,
+  archiveKinds,
+  type ContactEvidenceReader,
+  type DesktopGrant,
+} from './desktop-contact';
 
 const rows = z
   .array(
@@ -96,7 +101,7 @@ export class DesktopLedger {
         throw new Error('desktop_binding_revoked');
     }
     if (!(await this.cursor.fresh(b.corp.corpId, b.corp.revision)))
-      throw new Error('archive_not_current');
+      throw new ArchiveNotCurrentError('archive_not_current');
   }
   private async tail(b: DesktopBinding, chat: string) {
     await this.preflight(b);

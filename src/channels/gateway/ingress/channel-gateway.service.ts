@@ -108,7 +108,8 @@ export class ChannelGatewayService implements OnModuleInit {
    * 分派消息（聚合 or 直接处理）
    */
   private async dispatchMessage(messageData: InboundMessage): Promise<void> {
-    if (this.runtimeConfig.isMessageMergeEnabled()) {
+    // 存档必须先可靠入队并让出拉页循环，空页追平后才能处理回复。
+    if (messageData.archive || this.runtimeConfig.isMessageMergeEnabled()) {
       try {
         await this.simpleMergeService.addMessage(messageData);
       } catch (error) {
