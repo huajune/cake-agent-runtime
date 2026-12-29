@@ -19,6 +19,7 @@ interface GroupRouteCredential {
   groupId: string;
   accountId: string;
   corpId: string;
+  employeeUserId: string;
   botId: string;
   token: string;
 }
@@ -36,6 +37,20 @@ export class GroupRouteCredentialsService {
     private readonly config: ConfigService,
     private readonly apiConfig: ApiConfigService,
   ) {}
+
+  async verifyOwnership(
+    accountId: string,
+    corpId: string,
+    groupId: string,
+    employeeUserId: string,
+  ) {
+    if (!accountId || !corpId || !groupId || corpId === LEGACY_GROUP_CORP_ID) return false;
+    return (
+      !!employeeUserId &&
+      this.findRoute(await this.readDirectory(), { accountId, corpId, groupId })?.employeeUserId ===
+        employeeUserId
+    );
+  }
 
   async verifyCallback(
     input: GroupRouteScope & { token: string; botId?: string },
@@ -145,6 +160,7 @@ export class GroupRouteCredentialsService {
           groupId,
           accountId,
           corpId: this.text(bot.corpId),
+          employeeUserId: this.text(bot.wecomUserId),
           botId: this.text(bot.id),
           token: this.text(group.token),
         });

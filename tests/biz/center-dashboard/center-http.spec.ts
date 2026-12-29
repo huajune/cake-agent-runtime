@@ -51,7 +51,7 @@ describe('Real HTTP routing preserves HQ and scopes center before old handlers',
   const globalStatus = jest.fn().mockResolvedValue(true);
   const globalToggle = jest.fn().mockResolvedValue({ enabled: false });
   const adminGroupSwitch = jest.fn().mockResolvedValue({ message: '小组开关已保存' });
-  const hosting = { sync: jest.fn(), bind: jest.fn() };
+  const hosting = { sync: jest.fn(), save: jest.fn() };
   const users = { setTenantHosting: jest.fn(), pauseUser: jest.fn(), resumeUser: jest.fn() };
   const hostingDirectory = {
     directory: jest.fn().mockResolvedValue({ groups: [], tenants: [], checkedAt: null }),
@@ -259,7 +259,19 @@ describe('Real HTTP routing preserves HQ and scopes center before old handlers',
       .set('Authorization', 'Bearer admin')
       .send(binding)
       .expect(201);
-    expect(hosting.bind).toHaveBeenCalledWith(id, 'henan', selection, 'admin');
+    expect(hosting.save).toHaveBeenCalledWith(id, 'henan', 'admin', selection, undefined);
+    const personal = { corpId: 'ww_demo', employeeUserId: 'hr01', previousBotId: null };
+    await request(app.getHttpServer())
+      .post(base + '/members/' + id + '/peashot')
+      .set('Authorization', 'Bearer admin')
+      .send({ organization: 'henan', ...personal })
+      .expect(201);
+    expect(hosting.save).toHaveBeenCalledWith(id, 'henan', 'admin', undefined, personal);
+    await request(app.getHttpServer())
+      .post(base + '/members/' + id + '/peashot')
+      .set('Authorization', 'Bearer admin')
+      .send({ organization: 'henan', corpId: 'ww_demo' })
+      .expect(400);
   });
   it('only the dedicated administrator can list, provision, reset and disable accounts', async () => {
     const staffId = 'ab3c0191-8036-45b2-8296-b1d42d8dff81';

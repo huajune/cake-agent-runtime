@@ -1,7 +1,6 @@
 import { ActionPermitService } from '@biz/action-permit/services/action-permit.service';
 import { Test, TestingModule } from '@nestjs/testing';
 import { MessageFilterService, FilterReason } from '@channels/gateway/session/filter.service';
-import { GroupBlacklistService } from '@biz/hosting-config/services/group-blacklist.service';
 import { CandidateBlacklistService } from '@biz/candidate-blacklist/services/candidate-blacklist.service';
 import { UserHostingService } from '@biz/user/services/user-hosting.service';
 import { AlertNotifierService } from '@notification/services/alert-notifier.service';
@@ -11,9 +10,7 @@ import {
   CandidateBlacklistFilterRule,
   ContactTypeFilterRule,
   EmptyContentFilterRule,
-  GroupBlacklistFilterRule,
   PausedUserFilterRule,
-  RoomMessageFilterRule,
   SelfMessageFilterRule,
   SourceMessageFilterRule,
   SupportedMessageTypeFilterRule,
@@ -25,10 +22,6 @@ describe('MessageFilterService', () => {
   const mockActionPermit = { evaluate: jest.fn() };
   const mockUserHostingService = {
     pauseUser: jest.fn(),
-  };
-
-  const mockGroupBlacklistService = {
-    isGroupBlacklisted: jest.fn(),
   };
 
   const mockCandidateBlacklistService = {
@@ -66,12 +59,9 @@ describe('MessageFilterService', () => {
         ContactTypeFilterRule,
         PausedUserFilterRule,
         CandidateBlacklistFilterRule,
-        GroupBlacklistFilterRule,
-        RoomMessageFilterRule,
         SupportedMessageTypeFilterRule,
         EmptyContentFilterRule,
         { provide: UserHostingService, useValue: mockUserHostingService },
-        { provide: GroupBlacklistService, useValue: mockGroupBlacklistService },
         { provide: CandidateBlacklistService, useValue: mockCandidateBlacklistService },
         { provide: AlertNotifierService, useValue: mockAlertNotifier },
       ],
@@ -82,7 +72,6 @@ describe('MessageFilterService', () => {
 
     // Default: user not paused, group/candidate not blacklisted
     mockActionPermit.evaluate.mockResolvedValue({ allowed: true });
-    mockGroupBlacklistService.isGroupBlacklisted.mockResolvedValue(false);
     mockCandidateBlacklistService.matchBlacklisted.mockResolvedValue(null);
     mockCandidateBlacklistService.recordHit.mockResolvedValue(undefined);
     mockAlertNotifier.sendAlert.mockResolvedValue(true);
@@ -282,7 +271,10 @@ describe('MessageFilterService', () => {
     });
 
     it('should return historyOnly=true for blacklisted group messages', async () => {
-      mockGroupBlacklistService.isGroupBlacklisted.mockResolvedValue(true);
+      mockActionPermit.evaluate.mockResolvedValueOnce({
+        allowed: false,
+        reason: 'group_blacklisted',
+      });
       const messageData = { ...validMessageData, groupId: 'blacklisted-group' };
 
       const result = await service.validate(messageData);
@@ -290,18 +282,6 @@ describe('MessageFilterService', () => {
       expect(result.pass).toBe(true);
       expect(result.historyOnly).toBe(true);
       expect(result.reason).toBe(FilterReason.GROUP_BLACKLISTED);
-    });
-
-    it('should filter out room messages', async () => {
-      const messageData = {
-        ...validMessageData,
-        imRoomId: 'room-123',
-      };
-
-      const result = await service.validate(messageData);
-
-      expect(result.pass).toBe(false);
-      expect(result.reason).toBe(FilterReason.ROOM_MESSAGE);
     });
 
     it('should filter out unsupported message types', async () => {

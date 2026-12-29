@@ -1,3 +1,17 @@
+import { StrideSenders } from '@biz/hosting-config/services/stride-senders.service';
+const senders = {
+  current: jest.fn(
+    async (ids: string[]) =>
+      new Map(
+        ids.map((id) => [
+          id,
+          { imBotId: id, platformId: id, tenantId: 't', groupId: 'g', revision: 1 },
+        ]),
+      ),
+  ),
+  match: StrideSenders.prototype.match,
+  resolve: jest.fn(async (id: string) => ({ platformId: id })),
+};
 import { RedisLeaseService } from '@infra/queue/redis-lease.service';
 import { QueueFailureService } from '@infra/queue/queue-failure.service';
 import { Test, TestingModule } from '@nestjs/testing';
@@ -125,6 +139,7 @@ describe('GroupTaskProcessor', () => {
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
+        { provide: StrideSenders, useValue: senders },
         RedisLeaseService,
         { provide: QueueFailureService, useValue: { report: jest.fn(), exhausted: jest.fn() } },
         GroupTaskProcessor,
@@ -191,6 +206,54 @@ describe('GroupTaskProcessor', () => {
       const addedJobNames = queueMock.add.mock.calls.map((c) => c[0]);
       expect(addedJobNames).toEqual([GroupTaskJobName.SUMMARIZE]);
       expect(partTimeStrategy.prepareTask).not.toHaveBeenCalled();
+    });
+
+    it('创建前排除 B，生成前重新选择代表群，全部失效不生成也不派发', async () => {
+      const groups = ['B', 'A', 'C'].map((imBotId) =>
+        mkGroup({ imBotId, imRoomId: 'room-' + imBotId }),
+      );
+      groupResolver.resolveGroups.mockResolvedValue(groups);
+      const permitted = await senders.current(['A', 'C']);
+      senders.current.mockResolvedValueOnce(permitted);
+      await invokeHandler(GroupTaskJobName.PLAN, {
+        execId: 'exec-mix',
+        type: GroupTaskType.PART_TIME_JOB,
+        dryRun: false,
+        sendDelayMs: 1000,
+        startedAt: Date.now(),
+        trigger: 'cron',
+      });
+      const prepared = queueMock.add.mock.calls.find(
+        ([name]) => name === GroupTaskJobName.PREPARE,
+      )![1];
+      expect(
+        prepared.targets.map((t: PrepareJobData['targets'][number]) => t.group.imBotId),
+      ).toEqual(['A', 'C']);
+      const planned = {
+        ...prepared,
+        targets: groups.map((group, globalIndex) => ({ group, globalIndex })),
+        totalGroups: 3,
+      };
+      partTimeStrategy.fetchData.mockResolvedValue({
+        hasData: true,
+        payload: { brand: 'demo' },
+        summary: 'demo',
+      });
+      queueMock.add.mockClear();
+      senders.current.mockResolvedValueOnce(permitted);
+      await invokeHandler(GroupTaskJobName.PREPARE, planned);
+      expect(partTimeStrategy.fetchData.mock.calls[0][0].imBotId).toBe('A');
+      expect(llm.generateSimple).toHaveBeenCalledTimes(1);
+      expect(
+        queueMock.add.mock.calls
+          .filter(([name]) => name === GroupTaskJobName.SEND)
+          .map(([, data]) => data.group.imBotId),
+      ).toEqual(['A', 'C']);
+      queueMock.add.mockClear();
+      senders.current.mockResolvedValueOnce(new Map());
+      await invokeHandler(GroupTaskJobName.PREPARE, planned);
+      expect(llm.generateSimple).toHaveBeenCalledTimes(1);
+      expect(queueMock.add).not.toHaveBeenCalled();
     });
 
     it('should split groups by city+industry and stagger send via globalIndex', async () => {
@@ -355,6 +418,17 @@ describe('GroupTaskProcessor', () => {
       sendDelayMs: 120_000,
     };
 
+    it('发送前撤权只跳过 B，不记成功不改派', async () => {
+      redisMock.get.mockResolvedValue({ message: 'hi', summary: 'summary' });
+      for (const imBotId of ['A', 'B', 'C']) {
+        if (imBotId === 'B') senders.resolve.mockResolvedValueOnce(undefined as never);
+        await invokeHandler(GroupTaskJobName.SEND, {
+          ...baseSend,
+          group: mkGroup({ imBotId, imRoomId: imBotId }),
+        });
+      }
+      expect(notificationSender.sendToGroup.mock.calls.map(([g]) => g.imBotId)).toEqual(['A', 'C']);
+    });
     it('排程后已摘标的抢单群会在发送前跳过', async () => {
       redisMock.get.mockResolvedValue({ message: 'hi', summary: 'summary' });
       groupResolver.hasCurrentTag.mockResolvedValue(false);

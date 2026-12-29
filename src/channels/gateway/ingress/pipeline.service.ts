@@ -1,3 +1,9 @@
+import type { FilterResult } from '../contracts';
+import { SimpleMergeService } from '../runtime/simple-merge.service';
+import { Optional } from '@nestjs/common';
+import { canReply } from './channel-intake.service';
+import { WecomDirectoryService } from '@biz/hosting-config/services/wecom-directory.service';
+import { MessageRuntimeConfigService } from '../runtime/message-runtime-config.service';
 import { Injectable } from '@nestjs/common';
 import { BusinessTenantResolver, runForTenant } from '@infra/supabase/business-tenant';
 import { ReplyDeferredError } from '@biz/reply-execution/reply-execution.types';
@@ -23,6 +29,9 @@ export class MessagePipelineService {
     private readonly replyWorkflow: ReplyWorkflowService,
     private readonly tenants: BusinessTenantResolver,
     private readonly pendingSources: PendingSourceResolver,
+    private readonly directory?: WecomDirectoryService,
+    private readonly runtime?: MessageRuntimeConfigService,
+    @Optional() private readonly merge?: SimpleMergeService,
   ) {}
 
   // ========================================
@@ -36,11 +45,16 @@ export class MessagePipelineService {
    *   shouldDispatch=true  — 需要触发 AI，由 ChannelGatewayService 决定是否 dispatch
    *   shouldDispatch=false — 管线已终止，response 是最终响应
    */
-  async execute(messageData: InboundMessage): Promise<{
+  async execute(
+    messageData: InboundMessage,
+    checked?: FilterResult,
+  ): Promise<{
     shouldDispatch: boolean;
     response: { success: boolean; message: string };
     content?: string;
   }> {
+    if (messageData.acceptedScope && messageData[VERIFIED_HOSTING_ROUTE])
+      return this.acceptInboundMessage.execute(messageData, checked);
     const [tenantId] = await this.tenants.resolve([this.source(messageData)]);
     return runForTenant(tenantId, () => this.acceptInboundMessage.execute(messageData));
   }
@@ -48,9 +62,9 @@ export class MessagePipelineService {
   async processSingleMessage(messageData: InboundMessage): Promise<void> {
     const [original, current] = await this.tenants.resolve([
       this.source(messageData),
-      { botId: messageData.imBotId, at: Date.now() },
+      { botId: messageData.imBotId, at: Date.now(), connectionId: messageData.connectionId },
     ]);
-    if (original && original === current)
+    if (original && original === current && (await this.active([messageData], original)).length)
       await runForTenant(original, () =>
         this.replyWorkflow.processSingleMessage(
           messageData,
@@ -67,6 +81,16 @@ export class MessagePipelineService {
     if (!messages.length) return;
     const botId = messages[messages.length - 1].imBotId;
     const batch = await this.ownedBatch(messages, botId);
+    if (batch && this.merge && messages[0]?.acceptedScope) {
+      const rejected = messages.filter((m) => !batch.messages.includes(m));
+      if (rejected.length) {
+        await assertOwned?.();
+        await this.merge.ackPendingMessageIds(
+          messages[0].acceptedScope.queueKey,
+          rejected.map((m) => m.messageId),
+        );
+      }
+    }
     if (batch?.messages.length)
       return runForTenant(batch.tenant, () =>
         this.replyWorkflow.processMergedMessages(
@@ -92,31 +116,63 @@ export class MessagePipelineService {
   }
 
   private async ownedBatch(messages: InboundMessage[], botId: string) {
-    const sources = [...messages.map((m) => this.source(m)), { botId, at: Date.now() }];
+    const { connectionId, chatId, acceptedScope } = messages[messages.length - 1];
+    if (
+      messages.some(
+        (m) =>
+          m.chatId !== chatId ||
+          (m.connectionId !== connectionId && (!acceptedScope || !m.acceptedScope)) ||
+          m.imBotId !== botId ||
+          m.acceptedScope?.tenantId !== acceptedScope?.tenantId ||
+          m.acceptedScope?.queueKey !== acceptedScope?.queueKey,
+      )
+    )
+      throw new ReplyDeferredError('batch_source_mismatch');
+    const sources = [
+      ...messages.map((m) => this.source(m)),
+      { botId, at: Date.now(), connectionId },
+    ];
     let owners = await this.tenants.resolve(sources);
     if (!owners.at(-1)) return;
     let restored = false;
     for (const [i, message] of messages.entries()) {
-      if (!owners[i] && message.imBotId === botId && (await this.pendingSources.restore(message)))
+      if (
+        !owners[i] &&
+        !message.archive &&
+        message.imBotId === botId &&
+        (await this.pendingSources.restore(message))
+      )
         restored = true;
     }
     if (restored) {
-      sources[sources.length - 1] = { botId, at: Date.now() };
+      sources[sources.length - 1] = { botId, at: Date.now(), connectionId };
       owners = await this.tenants.resolve(sources);
     }
     const current = owners.pop();
     if (!current) return;
     return {
       tenant: current,
-      messages: messages.filter((m, i) => m.imBotId === botId && owners[i] === current),
+      messages: await this.active(
+        messages.filter((m, i) => m.imBotId === botId && owners[i] === current),
+        current,
+      ),
     };
+  }
+
+  private async active(messages: InboundMessage[], tenant: string): Promise<InboundMessage[]> {
+    if (!this.directory) return messages;
+    await this.runtime?.syncSnapshot();
+    if (this.runtime && !this.runtime.isAiReplyEnabled()) return [];
+    const d = await this.directory.read();
+    return messages.filter((m) => canReply(d, m, tenant));
   }
 
   private source(message: InboundMessage) {
     return {
+      connectionId: message[VERIFIED_HOSTING_ROUTE]?.connectionId ?? message.connectionId,
       botId: message.imBotId,
       at: Number(message.timestamp),
-      messageId: message.messageId,
+      messageId: message.acceptedScope?.sourceMessageId ?? message.messageId,
       groupId: message[VERIFIED_HOSTING_ROUTE]?.groupId,
     };
   }

@@ -46,7 +46,11 @@ export class ReplyRecoveryService {
         // Historical proactive turns have no primary input; their domain owns follow-up.
         if (!turn.recovery.primary) continue;
         await this.leases
-          .run(turn.chatId, (assertOwned) => this.resumeTurn(turn, assertOwned))
+          .run(
+            (turn.recovery.primary as { acceptedScope?: { queueKey?: string } })?.acceptedScope
+              ?.queueKey ?? turn.chatId,
+            (assertOwned) => this.resumeTurn(turn, assertOwned),
+          )
           .catch((error: unknown) => {
             this.logger.warn(
               `reply.recovery_lease_or_store_unavailable ${turn.logicalTurnId}: ${String(error)}`,
@@ -123,6 +127,9 @@ export class ReplyRecoveryService {
       [tenantId] = await this.tenants.resolve([
         {
           botId: turn.accountId,
+          ...((turn.recovery.primary as { connectionId?: string })?.connectionId && {
+            connectionId: (turn.recovery.primary as { connectionId: string }).connectionId,
+          }),
           at: Date.parse(turn.inputOccurredAt),
           messageId: turn.inputIds.length === 1 ? turn.inputIds[0] : undefined,
         },

@@ -1,6 +1,7 @@
+import type { FilterResult } from '../contracts';
+import { ChannelIntakeService, type ReceiptObserver } from './channel-intake.service';
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { toErrorMessage } from '@infra/utils/error.util';
-import { getMessageSourceDescription } from '@enums/message-callback.enum';
 import type { InboundMessage } from '../contracts/inbound-message';
 import { MessageTrackingService } from '@biz/monitoring/services/tracking/message-tracking.service';
 import { SimpleMergeService } from '../runtime/simple-merge.service';
@@ -9,7 +10,6 @@ import { MessagePipelineService } from './pipeline.service';
 import { WecomMessageObservabilityService } from '../telemetry/wecom-message-observability.service';
 import { MessageRuntimeConfigService } from '../runtime/message-runtime-config.service';
 import { MessageParser } from '../utils/message-parser.util';
-import { LogSanitizer } from '../utils/log-sanitizer.util';
 
 /** 所有渠道共用的准入、聚合与分派入口。平台应答、凭据校验由接入方负责。 */
 @Injectable()
@@ -28,6 +28,7 @@ export class ChannelGatewayService implements OnModuleInit {
     // 监控
     private readonly monitoringService: MessageTrackingService,
     private readonly runtimeConfig: MessageRuntimeConfigService,
+    private readonly intake: ChannelIntakeService,
   ) {}
 
   /**
@@ -42,25 +43,41 @@ export class ChannelGatewayService implements OnModuleInit {
     );
   }
 
-  async accept(messageData: InboundMessage): Promise<void> {
-    await this.runtimeConfig.syncSnapshot();
-
-    const sanitized = LogSanitizer.sanitizeMessageCallback(messageData);
-    this.logger.debug('=== [回调消息数据(已脱敏)] ===');
-    this.logger.debug(JSON.stringify(sanitized, null, 2));
-
-    this.logger.log(
-      `[handleMessage] 收到消息 [${messageData.messageId}], source=${messageData.source}(${getMessageSourceDescription(messageData.source)}), isSelf=${messageData.isSelf}`,
-    );
-
-    // 步骤 0-4: 过滤 → 去重 → 写历史 → 监控
-    const pipelineResult = await this.pipelineService.execute(messageData);
-
-    if (!pipelineResult.shouldDispatch) {
-      return;
+  async accept(messageData: InboundMessage, observe?: ReceiptObserver): Promise<void> {
+    let available = true;
+    try {
+      await this.runtimeConfig.syncSnapshot();
+    } catch {
+      available = false;
+      this.logger.warn('回复开关暂不可用，本次只保存历史');
     }
+    return this.intake.receive(
+      messageData,
+      (checked, beginStore) => this.afterReceipt(messageData, checked, beginStore),
+      available,
+      observe,
+    );
+  }
+
+  private async afterReceipt(
+    messageData: InboundMessage,
+    checked?: FilterResult,
+    beginStore?: () => Promise<unknown>,
+  ): Promise<void> {
+    // 归属与去重完成后处理接管或调度，历史确认由入站服务负责。
+    const pipelineResult = checked
+      ? await this.pipelineService.execute(messageData, checked)
+      : await this.pipelineService.execute(messageData);
+    const stored = beginStore?.();
+    if (!pipelineResult.shouldDispatch) return;
+    // 首次写入与分派并行，只在实际保存后打点。重领时历史已由入站服务核实。
+    // 写库异常仍由入站服务处理，打点失败不改变派单结果。
+    void (stored ?? Promise.resolve())
+      .then(() => this.wecomObservability.markHistoryStored(messageData.messageId))
+      .catch(() => this.logger.warn('未记录入站历史保存时间'));
 
     // 步骤 5: 全局 AI 开关
+    await this.runtimeConfig.syncSnapshot();
     if (!this.runtimeConfig.isAiReplyEnabled()) {
       const parsed = MessageParser.parse(messageData);
       await this.ensureRequestTrace(messageData, pipelineResult.content ?? parsed.content);
@@ -84,10 +101,7 @@ export class ChannelGatewayService implements OnModuleInit {
     }
 
     // 步骤 6: 分派（聚合 or 直发）
-    await this.dispatchMessage(messageData).catch((error) => {
-      const errorMessage = toErrorMessage(error);
-      this.logger.error(`[分派异常] 消息 [${messageData.messageId}] 分派失败: ${errorMessage}`);
-    });
+    await this.dispatchMessage(messageData);
   }
 
   /**
@@ -117,22 +131,16 @@ export class ChannelGatewayService implements OnModuleInit {
           },
         );
         this.monitoringService.recordFailure(messageData.messageId, errorMessage, failureMetadata);
-        await this.deduplicationService.markMessageAsProcessedAsync(messageData.messageId);
+        throw error;
       }
       return;
     }
-
-    // 未启用聚合：直接处理
     this.processingCount++;
-    this.pipelineService
-      .processSingleMessage(messageData)
-      .catch((error) => {
-        const errorMessage = toErrorMessage(error);
-        this.logger.error(`异步处理消息失败 [${messageData.messageId}]:`, errorMessage);
-      })
-      .finally(() => {
-        this.processingCount--;
-      });
+    try {
+      await this.pipelineService.processSingleMessage(messageData);
+    } finally {
+      this.processingCount--;
+    }
   }
 
   /**

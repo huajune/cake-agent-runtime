@@ -28,6 +28,7 @@ export type CenterRoute =
   | (typeof CENTER_READ_ROUTES)[keyof typeof CENTER_READ_ROUTES]
   | 'messages'
   | 'processing-detail'
+  | 'desktop-self'
   | 'user-switch'
   | 'group-switch';
 export function requiresTenantScope(account: DashboardAccount, route: CenterRoute | undefined) {
@@ -42,7 +43,18 @@ export function centerRoute(request: Request): CenterRoute | undefined {
   const matchedPath: unknown = request.route?.path;
   const path =
     (typeof matchedPath === 'string' ? matchedPath : request.path).replace(/\/+$/, '') || '/';
+  if (
+    request.method === 'POST' &&
+    [
+      '/channels/wecom-peashot/hosting',
+      '/channels/wecom-peashot/ticket',
+      '/channels/wecom-peashot/probe',
+      '/channels/wecom-peashot/revoke',
+    ].includes(path)
+  )
+    return 'desktop-self';
   if (request.method === 'GET') {
+    if (path === '/channels/wecom-peashot/me') return 'desktop-self';
     if (/^\/analytics\/chat-sessions\/[^/]+\/messages$/.test(path)) return 'messages';
     if (/^\/analytics\/message-processing-records\/[^/]+$/.test(path)) return 'processing-detail';
     return CENTER_READ_ROUTES[path];

@@ -1,5 +1,9 @@
 import { Injectable, Logger, HttpException, HttpStatus } from '@nestjs/common';
-import { InboundMessage, MessageSource } from '@channels/gateway/contracts/inbound-message';
+import {
+  InboundMessage,
+  MessageSource,
+  ContactType,
+} from '@channels/gateway/contracts/inbound-message';
 import {
   EnterpriseMessageCallbackInput,
   EnterpriseMessageCallbackInputSchema,
@@ -91,7 +95,9 @@ export class MessageCallbackAdapterService {
       avatar: groupCallback.avatar,
       contactName: groupCallback.contactName,
       isSelf: groupCallback.isSelf,
-      externalUserId: groupCallback.externalUserId ?? undefined,
+      externalUserId:
+        groupCallback.customerExternalUserId ??
+        (groupCallback.isSelf === false ? (groupCallback.externalUserId ?? undefined) : undefined),
       coworker: groupCallback.coworker,
 
       // 群聊相关字段（小组级独有）
@@ -115,22 +121,22 @@ export class MessageCallbackAdapterService {
    * @param body 原始回调数据（可能是企业级或小组级）
    * @returns 统一的企业级格式数据
    */
-  normalizeCallback(body: unknown): InboundMessage {
+  normalizeCallback(body: unknown): InboundMessage | null {
     const callbackType = this.detectCallbackType(body);
 
     this.logger.log(`检测到回调类型: ${callbackType}`);
 
     switch (callbackType) {
-      case WECOM_API_TYPE.ENTERPRISE:
-        // 已经是企业级格式，但需要补充可能缺失的字段
-        // 注意：企业级格式没有 _apiType 字段，默认使用企业级 API
-        return this.normalizeEnterpriseCallback(
-          this.parseOrThrow(EnterpriseMessageCallbackInputSchema, body, callbackType),
-        );
-
+      case WECOM_API_TYPE.ENTERPRISE: {
+        const row = this.parseOrThrow(EnterpriseMessageCallbackInputSchema, body, callbackType);
+        if (row.imRoomId || row.roomName || !this.isExternal(row)) return null;
+        return this.normalizeEnterpriseCallback(row);
+      }
       case WECOM_API_TYPE.GROUP:
         // 小组级格式，需要转换
         const wrapper = this.parseOrThrow(GroupMessageCallbackWrapperSchema, body, callbackType);
+        if (wrapper.data.roomId || wrapper.data.roomTopic || !this.isExternal(wrapper.data))
+          return null;
         const converted = this.convertGroupToEnterprise(wrapper.data);
         this.logger.debug(`小组级回调：设置 _apiType='group'（将使用小组级 API）`);
         return converted;
@@ -150,6 +156,15 @@ export class MessageCallbackAdapterService {
     }
   }
 
+  private isExternal(row: EnterpriseMessageCallbackInput | GroupMessageCallbackInput): boolean {
+    return (
+      !row.coworker &&
+      !row.roomWecomChatId &&
+      (row.contactType === ContactType.PERSONAL_WECHAT ||
+        row.contactType === ContactType.ENTERPRISE_WECHAT)
+    );
+  }
+
   /**
    * 规范化企业级回调数据
    * 补充可能缺失的字段，确保数据完整性
@@ -159,9 +174,14 @@ export class MessageCallbackAdapterService {
   private normalizeEnterpriseCallback(body: EnterpriseMessageCallbackInput): InboundMessage {
     const normalized = {
       ...body,
+      externalUserId:
+        body.customerExternalUserId ?? (body.isSelf === false ? body.externalUserId : undefined),
       source: body.source,
       _sourceInferred: body.source == null,
     } as InboundMessage;
+    // 企业回调不能覆盖内部路由或服务端接收时间，小组路由只由包装格式转换得到。
+    delete normalized._apiType;
+    delete normalized._receivedAtMs;
 
     // 补充缺失的 source 字段
     // 企业级回调可能不包含 source 字段，需要根据 isSelf 推断

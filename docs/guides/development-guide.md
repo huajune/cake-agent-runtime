@@ -38,6 +38,7 @@ pnpm run start:dev
 | 质量指标 | `pnpm run quality-ledger:validate` 校验[指标台账](../quality-metrics-ledger.md)，指标名来自[评估口径](../architecture/agent-quality-evaluation.md)。 |
 | 数据库与查询 | 先读[查询与后台任务红线](../knowledge-base/15-数据库工程实践.md#查询与后台任务红线)。用 `pnpm run db:status:test` 核对测试库版本。迁移先在测试库验收，生产变更随对应代码版本发布。 |
 | 开发工具与权限 | `pnpm run tooling:test` 在临时仓库和模拟 MCP 服务中验证，不需要业务凭据。 |
+| PeaShot 企微桌面执行器 | [隔离网关与双进程联调](../../src/channels/README.md#本地联调-peashot)使用本机 Docker、虚构消息和模拟桌面，详见[本地复验](wecom-channels.md#本地复验)。 |
 | 本地综合检查 | `pnpm run ci:static` 包括 lint、工具测试、类型、地理、词表、质量和业务规则校验。`pnpm run ci:check` 在此基础上执行构建和单测。 |
 
 只读检查用 `lint:check`、`format:check`、`typecheck`。`lint` 和 `format` 会修改源文件。连接真实模型的评测、飞书回写和数据库迁移各自有外部影响，先核对脚本入口与目标。

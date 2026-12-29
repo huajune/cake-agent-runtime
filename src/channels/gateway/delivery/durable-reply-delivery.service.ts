@@ -1,3 +1,4 @@
+import { STRIDE_PRIMARY_CONNECTION } from '@/types/hosting-route';
 import { RUNTIME_RETRY_LIMITS } from '@infra/config/constants/runtime-retry.constants';
 import { sleep } from '@infra/utils/async.util';
 import {
@@ -64,13 +65,23 @@ export class DurableReplyDeliveryService implements OnModuleInit {
 
   /** Recovery walks the same immutable action identities. The executor returns accepted
    * segments without calling WeCom and holds the suffix behind any in-flight segment. */
-  async resumeSegments(turn: ReplyTurn, context: RecoveryDeliveryContext): Promise<ReplyTurn> {
+  async resumeSegments(
+    turn: ReplyTurn,
+    context: RecoveryDeliveryContext,
+    beforeSegment?: (text: string, index: number) => Promise<void>,
+  ): Promise<ReplyTurn> {
     const segments = turn.recovery.replySegments;
     if (!segments?.length) throw new ReplyDeferredError('missing_reply_segments');
     let accepted = 0;
     for (const segment of segments) {
       try {
-        await this.sendOrdinarySegment(turn, context, segment, accepted);
+        await this.sendOrdinarySegment(
+          turn,
+          context,
+          segment,
+          accepted,
+          beforeSegment && (() => beforeSegment(segment, accepted)),
+        );
       } catch (error) {
         if (!(error instanceof ReplySendError) || error.unknownResult)
           throw new ReplyDeliveryDeferredError(error, accepted);
@@ -100,6 +111,7 @@ export class DurableReplyDeliveryService implements OnModuleInit {
     context: DeliveryContext | RecoveryDeliveryContext,
     text: string,
     index: number,
+    beforeClaim?: () => Promise<void>,
   ): Promise<void> {
     if (turn.mode !== ACTION_MODE.EXECUTE)
       throw new ReplyDeferredError('ordinary_reply_not_executable');
@@ -122,11 +134,11 @@ export class DurableReplyDeliveryService implements OnModuleInit {
                 action: context.action ?? PERMITTED_ACTION.REPLY,
                 botImId: turn.accountId,
                 groupId: context.groupId,
-                candidateIds: [context.imContactId],
+                candidateIds: [context.imContactId, context.externalUserId],
               })
             ).allowed;
           },
-          dispatch: async (requestId) => {
+          dispatch: async (requestId, _mode, grant) => {
             // A slow final SQL response must not start a new HTTP request past the cutoff.
             if (turn.fence > 1 && !(Date.parse(turn.recovery.resumeUntil ?? '') >= Date.now())) {
               return {
@@ -141,6 +153,8 @@ export class DurableReplyDeliveryService implements OnModuleInit {
             }
             try {
               await this.router.sendText(context.connectionId, {
+                strideTarget: context.strideTarget,
+                acceptedScope: context.acceptedScope,
                 token,
                 imBotId: turn.accountId,
                 imContactId: context.imContactId,
@@ -148,6 +162,25 @@ export class DurableReplyDeliveryService implements OnModuleInit {
                 chatId: turn.chatId,
                 text,
                 externalRequestId: requestId,
+                ...(grant && {
+                  attempt: {
+                    ...grant,
+                    index,
+                    turn,
+                    recheck: async () => {
+                      await context.assertOwned?.();
+                      return (
+                        await this.permit.evaluate({
+                          chatId: turn.chatId,
+                          action: context.action ?? PERMITTED_ACTION.REPLY,
+                          botImId: turn.accountId,
+                          groupId: context.groupId,
+                          candidateIds: [context.imContactId, context.externalUserId],
+                        })
+                      ).allowed;
+                    },
+                  },
+                }),
                 _apiType: context._apiType,
               });
               return {
@@ -156,7 +189,10 @@ export class DurableReplyDeliveryService implements OnModuleInit {
                 evidence: {
                   kind: ACTION_EVIDENCE_KIND.ACCEPTED,
                   requestTerminated: true,
-                  detail: 'send_api_accepted; not_delivery_or_read_receipt',
+                  detail:
+                    context.connectionId && context.connectionId !== STRIDE_PRIMARY_CONNECTION
+                      ? 'desktop_ui_observed'
+                      : 'send_api_accepted; not_delivery_or_read_receipt',
                 },
               };
             } catch (error) {
@@ -181,12 +217,21 @@ export class DurableReplyDeliveryService implements OnModuleInit {
             turn,
             beforeClaim: async () => {
               if ('resolveToken' in context) token = await context.resolveToken();
+              await beforeClaim?.();
               await context.assertOwned?.();
             },
           },
         },
       );
       if (execution.status === ACTION_STATE.SUCCEEDED) return;
+      // 未收到可结算的桌面回执时保留原尝试，禁止继续后缀。
+      if (
+        turn.recovery.replySegments &&
+        context.connectionId &&
+        context.connectionId !== STRIDE_PRIMARY_CONNECTION &&
+        (execution.status === ACTION_STATE.UNKNOWN || execution.status === ACTION_STATE.EXECUTING)
+      )
+        throw new ReplyDeferredError('desktop_receipt_pending');
       if (
         turn.recovery.replySegments &&
         (execution.evidence?.detail === REPLY_SEGMENT_PRECHECK_PENDING ||

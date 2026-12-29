@@ -1,42 +1,51 @@
 @use '@/assets/styles/account-controls' as controls;
 
 .dialog {
-  --dialog-inset: clamp(18px, 4vw, 28px);
+  --dialog-inset: clamp(20px, 4vw, 28px);
   width: min(calc(100% - 24px), 400px);
   max-height: calc(100dvh - 24px);
   margin: auto;
   padding: 0;
   overflow: auto;
   border: 0;
-  border-radius: $radius-xl;
+  border-radius: 20px;
   background: $bg-card;
   color: $text-body;
-  box-shadow: $shadow-xl;
+  box-shadow:
+    0 0 0 1px $border,
+    0 24px 48px -12px rgba($text-primary, 0.14),
+    0 8px 20px -4px rgba($primary, 0.1);
+  @include custom-scrollbar(6px, transparent, $primary-15);
 
+  &:focus {
+    outline: none;
+  }
   &[data-action='open'] {
     width: min(calc(100% - 24px), 500px);
   }
   &::backdrop {
-    background: rgba($text-primary, 0.36);
+    background: rgba($text-primary, 0.3);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
   }
 
   form {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: $spacing-md;
-    padding: var(--dialog-inset) var(--dialog-inset) 0;
+    gap: 16px;
+    padding: 0 var(--dialog-inset);
   }
   h2 {
     @include dashboard-heading;
-    margin: 0 0 2px;
-    color: $text-primary;
-    font-weight: $font-weight-semibold;
+    margin: 0;
+    color: $text-heading;
+    font-weight: $font-weight-medium;
   }
   label {
     display: grid;
     gap: 6px;
     min-width: 0;
-    color: $text-heading;
+    color: $text-body;
     font-size: $font-size-sm;
     font-weight: $font-weight-medium;
   }
@@ -65,6 +74,7 @@
       }
       &:open {
         border-color: $border-focus;
+        box-shadow: 0 0 0 3px $primary-10;
       }
       &::picker-icon {
         content: '';
@@ -72,12 +82,19 @@
         width: 7px;
         height: 7px;
         margin: -3px 3px 0 auto;
-        border: solid $text-secondary;
+        border: solid $text-muted;
         border-width: 0 1.5px 1.5px 0;
         transform: rotate(45deg);
+        transition:
+          transform $transition-fast,
+          border-color $transition-fast;
+      }
+      &:hover::picker-icon {
+        border-color: $text-secondary;
       }
       &:open::picker-icon {
         margin-block-start: 3px;
+        border-color: $primary-dark;
         transform: rotate(225deg);
       }
       &::picker(select) {
@@ -86,7 +103,7 @@
         max-block-size: min(16rem, 50dvh);
         overflow: auto;
         overscroll-behavior: contain;
-        margin-block: 4px;
+        margin-block: 6px;
         padding: 4px;
         border: 1px solid $border;
         border-radius: $radius-lg;
@@ -105,6 +122,7 @@
         white-space: normal;
         overflow-wrap: anywhere;
         cursor: pointer;
+        transition: background-color $transition-fast;
       }
       option:disabled {
         display: none;
@@ -135,14 +153,18 @@
     }
   }
   footer {
+    position: sticky;
+    bottom: 0;
     display: flex;
     align-items: center;
     justify-content: flex-end;
-    gap: $spacing-sm;
-    margin: $spacing-xs calc(-1 * var(--dialog-inset)) 0;
-    padding: $spacing-md var(--dialog-inset);
+    gap: 10px;
+    margin: 4px calc(-1 * var(--dialog-inset)) 0;
+    padding: 14px var(--dialog-inset) 18px;
     border-top: 1px solid $border;
-    background: $bg-page;
+    background: rgba($bg-card, 0.96);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
 
     button {
       @include controls.action;
@@ -151,12 +173,24 @@
   &:not([data-action='disable'], [data-action='deleteTenant'], [data-action='deleteLogin'])
     .primary {
     @include button-accent;
+    min-height: 38px;
+    padding: 0 20px;
+    box-shadow: 0 3px 10px $accent-25;
+
+    &:hover:not(:disabled) {
+      transform: translateY(-1px);
+      box-shadow: 0 5px 16px $accent-35;
+    }
   }
   .danger {
+    margin: 0;
     color: $danger-text;
-    padding: 10px 12px;
-    border-radius: $radius-md;
+    padding: 10px 14px;
+    border: 1px solid rgba($danger, 0.25);
+    border-radius: 10px;
     background: $danger-bg;
+    font-size: $font-size-xs;
+    line-height: 1.5;
   }
   &:is([data-action='disable'], [data-action='deleteTenant'], [data-action='deleteLogin'])
     .primary {
@@ -170,4 +204,253 @@
       box-shadow: none;
     }
   }
+}
+
+.dialog:is([data-action='open'], [data-action='bind']) {
+  width: min(556px, calc(100% - 24px));
+}
+
+.title {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 calc(-1 * var(--dialog-inset));
+  padding: 18px var(--dialog-inset) 16px;
+  border-bottom: 1px solid $border;
+  background: rgba($bg-card, 0.96);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.closeButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: $radius-full;
+  background: $primary-05;
+  color: $text-muted;
+  cursor: pointer;
+  transition:
+    background-color $transition-fast,
+    color $transition-fast;
+
+  &:hover:not(:disabled) {
+    background: $primary-10;
+    color: $text-primary;
+  }
+
+  &:focus-visible {
+    outline: 2px solid $primary;
+    outline-offset: 2px;
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+}
+
+.basic {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.basic label,
+.dialog[data-action='open'] form > label {
+  position: relative;
+}
+
+.basic label::before,
+.dialog[data-action='open'] form > label::before {
+  content: '*';
+  color: $danger-text;
+  position: absolute;
+  left: 3.3em;
+}
+
+.basic label:is(:first-child, :last-child)::before {
+  left: 2.3em;
+}
+
+.basic label:nth-child(3)::before,
+.dialog[data-action='open'] form > label::before {
+  left: 4.3em;
+}
+
+.accountLine {
+  margin: 0;
+}
+
+.identity {
+  margin: 0;
+  padding: 13px 16px;
+  border: 1px solid $border;
+  border-radius: $radius-lg;
+  background: $gradient-dream;
+  line-height: 1.5;
+}
+
+.identityPrimary {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.identityName {
+  color: $text-heading;
+  font-size: 14.5px;
+  font-weight: $font-weight-medium;
+}
+
+.identitySep {
+  color: $border-hover;
+}
+
+.identityLogin {
+  color: $text-secondary;
+  font-size: $font-size-sm;
+  font-variant-numeric: tabular-nums;
+}
+
+.identityMeta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin-top: 6px;
+  color: $text-data;
+  font-size: $font-size-xs;
+  font-weight: $font-weight-medium;
+
+  > span {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 6px;
+  }
+}
+
+.metaLabel {
+  color: $text-muted;
+  font-weight: $font-weight-normal;
+}
+
+.binding {
+  display: grid;
+  gap: 12px;
+  padding-top: 16px;
+  border-top: 1px solid $border;
+  min-width: 0;
+
+  .identity + & {
+    padding-top: 2px;
+    border-top: 0;
+  }
+
+  h3 {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: $spacing-sm;
+    margin: 0;
+    color: $text-heading;
+    font-size: $font-size-base;
+    font-weight: $font-weight-medium;
+    letter-spacing: -0.01em;
+  }
+
+  > p {
+    margin: 0;
+    color: $text-muted;
+    font-size: $font-size-xs;
+    line-height: 1.5;
+  }
+}
+
+.channelTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+
+  &::before {
+    content: '';
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: $primary;
+  }
+}
+
+.binding[data-channel='stride'] .channelTitle::before {
+  background: $info;
+}
+
+.binding[data-channel='peashot'] .channelTitle::before {
+  background: $primary;
+}
+
+.statusPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 10px;
+  border-radius: $radius-full;
+  font-size: $font-size-xs;
+  font-weight: $font-weight-medium;
+  line-height: 1.5;
+  white-space: nowrap;
+
+  &[data-state='bound'] {
+    background: $success-soft;
+    color: $success-text;
+
+    &::before {
+      content: '';
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: $success;
+    }
+  }
+
+  &[data-state='unbound'] {
+    background: $bg-secondary;
+    color: $text-muted;
+    box-shadow: inset 0 0 0 1px $border;
+  }
+
+  &[data-state='optional'] {
+    background: $bg-secondary;
+    color: $text-secondary;
+    box-shadow: inset 0 0 0 1px $border;
+  }
+}
+
+.reminder {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid $border;
+  border-radius: 10px;
+  background: $bg-secondary;
+  color: $text-secondary;
+  font-size: $font-size-xs;
+  line-height: 1.55;
+}
+
+.reminderIcon {
+  flex: none;
+  margin-top: 2px;
+  color: $primary;
 }

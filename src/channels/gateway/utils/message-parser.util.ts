@@ -45,6 +45,8 @@ export class MessageParser {
 
     return {
       connectionId: messageData.connectionId,
+      strideTarget: messageData.strideTarget,
+      acceptedScope: messageData.acceptedScope,
       token: messageData.token,
       messageId: messageData.messageId,
       messageType: messageData.messageType,
@@ -215,14 +217,16 @@ export class MessageParser {
    */
   static formatFileAsText(payload: FilePayload): string {
     const name = payload.name?.trim() || '未命名文件';
-    const fileUrl = payload.fileUrl.trim();
+    const fileUrl = payload.fileUrl?.trim();
     const sizeText =
       Number.isFinite(payload.size) && payload.size > 0
         ? `；文件大小：${this.formatFileSize(payload.size)}`
         : '';
-    const lines = [`[文件消息] 文件名：${name}；文件地址：${fileUrl}${sizeText}`];
+    const lines = [
+      `[文件消息] 文件名：${name}${fileUrl ? '；文件地址：' + fileUrl : ''}${sizeText}`,
+    ];
 
-    if (this.isLikelyResumeFile(name)) {
+    if (fileUrl && this.isLikelyResumeFile(name)) {
       lines.push(`简历附件：${fileUrl}`);
     }
 

@@ -35,13 +35,13 @@ BEGIN
     RAISE EXCEPTION 'cross-tenant group claimed';
   EXCEPTION WHEN check_violation THEN NULL; END;
   PERFORM bind_dashboard_hosting_group(conn,second_member,'henan','source',NULL,member,admin_id);
-  IF (SELECT hosting_group_id FROM tenant_members WHERE id=member) IS NOT NULL OR
-     (SELECT hosting_group_id FROM tenant_members WHERE id=second_member) IS DISTINCT FROM 'source'
+  IF (SELECT hosting_group_id FROM dashboard_member_bindings WHERE id=member) IS NOT NULL OR
+     (SELECT hosting_group_id FROM dashboard_member_bindings WHERE id=second_member) IS DISTINCT FROM 'source'
     THEN RAISE EXCEPTION 'same-tenant owner handoff was not atomic'; END IF;
   opened:=jsonb_build_object('cake_dashboard_account',jsonb_build_object('organization','headquarters','name','新同事',
     'hosting_binding',jsonb_build_object('groupId','empty','previousGroupId',NULL,'previousOwnerId',NULL,'actor',admin_id)));
   INSERT INTO auth.users(id,phone,raw_app_meta_data) VALUES(auth_id,'12025550113',opened);
-  IF NOT EXISTS(SELECT FROM tenant_members WHERE user_id=auth_id AND hosting_group_id='empty')
+  IF NOT EXISTS(SELECT FROM dashboard_member_bindings WHERE user_id=auth_id AND hosting_group_id='empty')
     THEN RAISE EXCEPTION 'opening did not bind an empty group'; END IF;
   BEGIN
     INSERT INTO auth.users(id,phone,raw_app_meta_data) VALUES(blocked_id,'12025550114',opened);

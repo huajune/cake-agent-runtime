@@ -72,19 +72,47 @@ export class SimpleMergeService implements OnModuleInit {
   async addMessage(messageData: InboundMessage): Promise<void> {
     await this.runtimeConfig.syncSnapshot();
 
-    const chatId = messageData.chatId;
+    const chatId = messageData.acceptedScope?.queueKey ?? messageData.chatId;
     const pendingKey = RedisKeyBuilder.pending(chatId);
     const lastMessageAt = Date.now();
     const mergeDelayMs = this.runtimeConfig.getMergeDelayMs();
 
-    // 1. 将消息追加到 Redis List
-    await this.redisService.rpush(pendingKey, JSON.stringify(messageData));
-    await this.redisService.expire(pendingKey, this.PENDING_TTL_SECONDS);
-    await this.redisService.setex(
-      RedisKeyBuilder.lastMessageAt(chatId),
-      this.PENDING_TTL_SECONDS,
-      String(lastMessageAt),
-    );
+    // 写入 pending 和静默窗口后可能还没创建 Bull job 就中断。重领时只补调度，
+    // 不能重复追加、改变输入顺序或把静默窗口推迟到重放时间。
+    if (messageData.acceptedScope) {
+      const stored = await this.redisService.eval(
+        `
+        for _, raw in ipairs(redis.call('LRANGE', KEYS[1], 0, -1)) do
+          local ok, row = pcall(cjson.decode, raw)
+          if ok and type(row) == 'table' and row.messageId == ARGV[1] then
+            redis.call('EXPIRE', KEYS[1], ARGV[3])
+            redis.call('EXPIRE', KEYS[2], ARGV[3])
+            return 1
+          end
+        end
+        redis.call('RPUSH', KEYS[1], ARGV[2])
+        redis.call('EXPIRE', KEYS[1], ARGV[3])
+        redis.call('SETEX', KEYS[2], ARGV[3], ARGV[4])
+        return 1
+        `,
+        [pendingKey, RedisKeyBuilder.lastMessageAt(chatId)],
+        [
+          messageData.messageId,
+          JSON.stringify(messageData),
+          this.PENDING_TTL_SECONDS,
+          String(lastMessageAt),
+        ],
+      );
+      if (Number(stored) !== 1) throw new Error('pending_write_unconfirmed');
+    } else {
+      await this.redisService.rpush(pendingKey, JSON.stringify(messageData));
+      await this.redisService.expire(pendingKey, this.PENDING_TTL_SECONDS);
+      await this.redisService.setex(
+        RedisKeyBuilder.lastMessageAt(chatId),
+        this.PENDING_TTL_SECONDS,
+        String(lastMessageAt),
+      );
+    }
 
     // 2. 仅用于观测当前待处理队列长度
     const queueLength = await this.redisService.llen(pendingKey);

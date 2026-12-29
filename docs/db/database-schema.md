@@ -18,6 +18,19 @@
 
 中心员工的服务端查询以当前成员档案确定组织。消息处理的 `source_occurred_at` 与处理接收时间分别保存。幂等活动事件写入 `user_activity_events`，业务报表按 Bot 所属组织汇总，同一活动重放只计一次。[可回滚的测试库验收](../../tests/supabase/business-tenant-ownership.sql)
 
+### 企微主体与托管账号
+
+[单号托管迁移](../../supabase/migrations/20261229090000_hosting_accounts.sql)接在 12 月 28 日的两份绑定迁移之后。已在隔离库验证。[部署前核对和回退](../guides/hosting-acceptance.md)
+
+| 表 | 关联与限制 |
+| --- | --- |
+| `tenant_members` | `hosting_group_id` 表示负责的 Stride 小组，非空唯一，空组也可绑定 |
+| `hosting_accounts` | 主键 `bot_im_id` 稳定，`(corp_id, wecom_user_id)` 唯一。`member_id` 指向同组织成员，只对 PeaShot 非空绑定唯一。Stride 保存真实组号，PeaShot 组号为空。被动回复读取 `hosting_enabled`，PeaShot 还校验 `execution_expires_at` |
+| `system_config` | `group_blacklist` 保留组级开关。`wecom_corp:<CorpID>` 只对服务端开放，保存名称、连接、版本及凭据文件引用。旧停用引用仅封存 |
+| `chat_messages` | 按组织、稳定账号和外部联系人复用业务会话。官方消息保留 `upstream_msgid / archive_seq`，Stride 记录平台地址。双来源同一原始消息号可共用一行。组织待核实的行隔离，不进入租户可见视图 |
+
+`dashboard_member_bindings` 供回显，`wecom_bound_accounts` 投影当前授权，`wecom_archive_connections` 供服务端读取。旧 `hosting_bindings` 和 `wecom_corporations` 已由迁移移除。重复执行不会恢复已解除的绑定。原账本保留旧任务和未决尝试。
+
 ## 消息存储切换记录
 
 2026 年 11 月 26 日 16:16（北京时间），新加坡生产库完成五份迁移，本批末版为 `20261125100000`。处理详情先用主流水定位处理尝试，再按需读取回合快照和模型 HTTP 原文。[迁移顺序](#消息存储迁移顺序) · [验收与回滚](#验收与回滚) · [v11.22.1 发布记录](https://github.com/huajune/cake-agent-runtime/releases/tag/v11.22.1)

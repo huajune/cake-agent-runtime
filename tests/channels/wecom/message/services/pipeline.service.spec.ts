@@ -1,6 +1,10 @@
+import { WecomDirectoryService } from '@biz/hosting-config/services/wecom-directory.service';
 import { ChannelRouter } from '@channels/gateway/routing/channel-router';
 import { BusinessTenantResolver } from '@infra/supabase/business-tenant';
-import { PendingSourceResolver } from '@channels/gateway/contracts/channel-capabilities';
+import {
+  ArchiveMedia,
+  PendingSourceResolver,
+} from '@channels/gateway/contracts/channel-capabilities';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { LlmExecutorService } from '@/llm/llm-executor.service';
@@ -103,6 +107,8 @@ describe('MessagePipelineService', () => {
   };
 
   const mockRuntimeConfigService = {
+    syncSnapshot: async () => {},
+    isAiReplyEnabled: () => true,
     resolveWecomChatModelSelection: jest.fn().mockResolvedValue({
       overrideModelId: undefined,
     }),
@@ -198,7 +204,8 @@ describe('MessagePipelineService', () => {
     chatId: 'chat-123',
     messageType: MessageType.TEXT,
     messageId: 'msg-123',
-    timestamp: '1700000000000',
+    timestamp: String(Date.now()),
+    connectionId: 'stride-primary',
     isSelf: false,
     source: MessageSource.MOBILE_PUSH,
     contactType: ContactType.PERSONAL_WECHAT,
@@ -210,6 +217,52 @@ describe('MessagePipelineService', () => {
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
+        {
+          provide: ArchiveMedia,
+          useValue: { image: jest.fn().mockResolvedValue('data:image/png;base64,AQID') },
+        },
+        {
+          provide: WecomDirectoryService,
+          useValue: {
+            read: async () => ({
+              accounts: [
+                {
+                  imBotId: 'wb_personal',
+                  employeeUserId: 'hr',
+                  corpId: 'org-123',
+                  channel: 'wecom-peashot',
+                  memberId: 'member',
+                  memberActive: true,
+                  archiveVerified: true,
+                  hostingEnabled: true,
+                  tenantId: 'qa-tenant',
+                  revision: 1,
+                  effectiveAt: new Date(0).toISOString(),
+                },
+                {
+                  imBotId: 'wxid-bot-123',
+                  groupId: 'g',
+                  employeeUserId: 'manager-bob',
+                  corpId: 'org-123',
+                  channel: 'wecom-stride',
+                  strideVerified: true,
+                  hostingEnabled: true,
+                  tenantId: 'qa-tenant',
+                  revision: 1,
+                  effectiveAt: new Date(0).toISOString(),
+                },
+              ],
+              corps: [
+                {
+                  corpId: 'org-123',
+                  archiveConnectionId: 'archive',
+                  revision: 1,
+                  credentialRef: 'fixture',
+                },
+              ],
+            }),
+          },
+        },
         MessagePipelineService,
         { provide: PendingSourceResolver, useValue: pendingSource },
         { provide: BusinessTenantResolver, useValue: tenants },
@@ -438,7 +491,7 @@ describe('MessagePipelineService', () => {
       expect(mockChatSessionService.saveMessage).toHaveBeenCalledWith(
         expect.objectContaining({
           role: 'assistant',
-          timestamp: 1700000000000,
+          timestamp: Number(validMessageData.timestamp),
         }),
       );
       expect(mockDeduplicationService.markMessageAsProcessedAsync).toHaveBeenCalledWith('msg-123');
@@ -462,7 +515,7 @@ describe('MessagePipelineService', () => {
         expect.objectContaining({
           role: 'user',
           content: 'History only message',
-          timestamp: 1700000000000,
+          timestamp: Number(validMessageData.timestamp),
         }),
       );
       expect(mockDeduplicationService.markMessageAsProcessedAsync).toHaveBeenCalledWith('msg-123');
@@ -485,6 +538,29 @@ describe('MessagePipelineService', () => {
   });
 
   describe('processSingleMessage', () => {
+    it('官方先入库时按 Stride 原号复核来信归属，换组织后不派发', async () => {
+      const message = {
+        ...validMessageData,
+        messageId: 'wa_archived',
+        acceptedScope: {
+          tenantId: 'qa-tenant',
+          queueKey: 'shared-chat',
+          revision: 1,
+          corpRevision: 0,
+          sourceMessageId: 'stride-input',
+        },
+      };
+      tenants.resolve.mockResolvedValueOnce(['qa-tenant', 'new-tenant']);
+      await service.processSingleMessage(message);
+      expect(tenants.resolve).toHaveBeenCalledWith([
+        expect.objectContaining({ connectionId: 'stride-primary', messageId: 'stride-input' }),
+        expect.objectContaining({ connectionId: 'stride-primary', botId: message.imBotId }),
+      ]);
+      expect(message.messageId).toBe('wa_archived');
+      expect(mockRunnerService.runInboundTurn).not.toHaveBeenCalled();
+      expect(mockDeliveryService.deliverReply).not.toHaveBeenCalled();
+    });
+
     it('should invoke agent with tenant and user context, then mark success', async () => {
       await service.processSingleMessage(validMessageData);
 
@@ -504,6 +580,35 @@ describe('MessagePipelineService', () => {
         }),
       );
       expect(mockDeduplicationService.markMessageAsProcessedAsync).toHaveBeenCalledWith('msg-123');
+    });
+
+    it('只将解密图片交给模型，原始消息保留媒体引用', async () => {
+      const m = {
+        ...validMessageData,
+        messageType: MessageType.IMAGE,
+        imBotId: 'wb_personal',
+        botUserId: 'hr',
+        connectionId: 'archive',
+        source: MessageSource.UNKNOWN,
+        payload: { sdkFileId: 'media' },
+        archive: {
+          corpId: 'org-123',
+          employeeUserId: 'hr',
+          msgid: 'upstream',
+          seq: '1',
+          historyOnly: false,
+          blocker: false,
+        },
+      };
+      await service.processSingleMessage(m);
+      expect(mockRunnerService.invoke).toHaveBeenCalledWith(
+        expect.objectContaining({
+          imageUrls: ['data:image/png;base64,AQID'],
+          imageMessageIds: [m.messageId],
+          visualMessageTypes: { [m.messageId]: MessageType.IMAGE },
+        }),
+      );
+      expect(m.payload).toEqual({ sdkFileId: 'media' });
     });
 
     it('should still complete message processing when booking tool is used', async () => {

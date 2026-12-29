@@ -1,4 +1,6 @@
 import { parseShanghaiTimestamp } from '@infra/utils/date.util';
+import { StrideSenders } from '@biz/hosting-config/services/stride-senders.service';
+import { StrideAddresses } from '@channels/gateway/contracts/channel-capabilities';
 import { BusinessTenantResolver, runForTenant } from '@infra/supabase/business-tenant';
 import {
   captureReplyGeneration,
@@ -186,6 +188,8 @@ export class FollowUpProcessor implements OnModuleInit {
     private readonly candidateProgress: CandidateProgressService,
     private readonly hostingRecovery: ReengagementHostingRecoveryService,
     private readonly tenants: BusinessTenantResolver,
+    private readonly senders: StrideSenders,
+    private readonly addresses: StrideAddresses,
     @Optional()
     @Inject(REENGAGEMENT_DELIVERY_PORT)
     private readonly delivery?: ReengagementDeliveryPort<TurnOutcome>,
@@ -204,10 +208,12 @@ export class FollowUpProcessor implements OnModuleInit {
     const { anchorAt } = job.data;
     if (!Number.isFinite(anchorAt) || anchorAt <= 0) return;
     const botId =
+      job.data.strideScope?.imBotId ||
       job.data.channelIdentity?.botImId ||
       (await this.tenants.historicalBot(job.data.sessionRef.sessionId, anchorAt));
     if (!botId) return;
-    const [owner] = await this.tenants.resolve([{ botId, at: anchorAt }]);
+    const owner =
+      job.data.strideScope?.tenantId ?? (await this.tenants.resolve([{ botId, at: anchorAt }]))[0];
     if (owner) await runForTenant(owner, () => this.processOwned(job, botId));
   }
 
@@ -259,6 +265,18 @@ export class FollowUpProcessor implements OnModuleInit {
       return;
     }
 
+    const stillAllowed = async () => {
+      if (await this.senders.resolve(botImId, job.data.strideScope)) return true;
+      if (job.data.hostingRecovery)
+        await this.touchLedger.cancelWaitingForHosting(
+          ReengagementTrackingService.touchKey(identity),
+          job.data.hostingRecovery.attempt,
+        );
+      this.tracking.trackStopped(identity, 'stride_sender_unavailable');
+      return false;
+    };
+    if (!job.data.onboardingCheck && !job.data.interviewSlotCheck && !(await stillAllowed()))
+      return;
     if (await this.hostingRecovery.continuePending(job, identity)) return;
 
     const now = Date.now();
@@ -615,6 +633,7 @@ export class FollowUpProcessor implements OnModuleInit {
     const effectiveJobData: FollowUpJob = inviteRolloutEnabled
       ? job.data
       : { ...job.data, escalateToGroupInvite: false };
+    if (!(await stillAllowed())) return;
     const shadow = !this.delivery || runtime.reengagementShadow;
     if (shadow || !rolloutEnabled || !this.delivery) {
       const batchId = `batch_${sessionRef.sessionId}_${now}`;
@@ -672,6 +691,7 @@ export class FollowUpProcessor implements OnModuleInit {
     // 与 Bull job / 追踪底账共用稳定锚点。anchorAt 可能在两个并发工单解析时落在同一
     // 毫秒，不能作为多面试场景的幂等身份，否则第二场提醒会被误判成重复触达。
     if (await this.hostingRecovery.deferIfUnavailable(job, identity)) return;
+    if (!(await stillAllowed())) return;
     const key = ReengagementTrackingService.touchKey(identity);
     const slot = job.data.hostingRecovery
       ? await this.touchLedger.reserve(key, job.data.hostingRecovery.attempt)
@@ -1146,13 +1166,39 @@ export class FollowUpProcessor implements OnModuleInit {
     let deliveryStartAt = 0;
     let confirmedResult: ProactiveDeliveryResult | undefined;
     let touchRecorded = false;
+    const bot = identity.botImId ?? '';
+    const sender = await this.senders.resolve(bot, jobData.strideScope).catch(() => undefined);
+    const history =
+      sender && (!identity.imContactId || !identity.externalUserId)
+        ? await this.tracking.resolveChannelIdentity(sessionId, bot).catch(() => undefined)
+        : undefined;
+    const contact = identity.imContactId ?? history?.imContactId ?? identity.userId;
+    const external = identity.externalUserId ?? history?.externalUserId ?? '';
+    const strideTarget =
+      sender &&
+      (await this.addresses.target(
+        sender,
+        sessionId,
+        contact,
+        external,
+        WECOM_API_TYPE.ENTERPRISE,
+      ));
+    if (!strideTarget || !(await this.senders.resolve(bot, sender).catch(() => undefined))) {
+      await this.touchLedger.releaseUnsent(key);
+      this.tracking.trackStopped(identity, 'stride_sender_or_target_unavailable');
+      return;
+    }
     try {
       await this.touchLedger.markDeliveryAttempted(key);
       this.tracking.trackDeliveryAttempted(identity);
       deliveryStartAt = Date.now();
       const deliveryResult = (await this.delivery!.deliver(outcome, {
         idempotencyKey: key,
-        context: this.buildDeliveryContext(identity, sessionId, batchId),
+        context: {
+          ...this.buildDeliveryContext(identity, sessionId, batchId),
+          imContactId: contact,
+          strideTarget: { ...strideTarget, revision: sender.revision },
+        },
       })) as ProactiveDeliveryResult;
       const deliveryEndAt = Date.now();
       const deliveredSegments = deliveryResult.deliveredSegments ?? deliveryResult.segmentCount;

@@ -1,3 +1,5 @@
+import { StrideSenders } from './services/stride-senders.service';
+import { WecomDirectoryService } from './services/wecom-directory.service';
 import { Module } from '@nestjs/common';
 import { SystemConfigRepository } from './repositories/system-config.repository';
 import { GroupBlacklistRepository } from './repositories/group-blacklist.repository';
@@ -10,6 +12,8 @@ import { UserModule } from '../user/user.module';
 @Module({
   imports: [UserModule],
   providers: [
+    StrideSenders,
+    WecomDirectoryService,
     // repositories
     SystemConfigRepository,
     GroupBlacklistRepository,
@@ -19,6 +23,6 @@ import { UserModule } from '../user/user.module';
     HostingConfigFacadeService,
   ],
   controllers: [HostingConfigController],
-  exports: [SystemConfigService, GroupBlacklistService],
+  exports: [StrideSenders, WecomDirectoryService, SystemConfigService, GroupBlacklistService],
 })
 export class HostingConfigModule {}

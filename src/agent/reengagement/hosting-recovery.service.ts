@@ -60,7 +60,7 @@ export class ReengagementHostingRecoveryService {
     job: Job<FollowUpJob>,
     identity: ReengagementTouchIdentity,
   ): Promise<boolean> {
-    const status = await this.readBotStatus(identity.botImId);
+    const status = await this.readBotStatus(job.data.strideScope?.platformId ?? identity.botImId);
     const unavailable = job.data.hostingRecovery
       ? status !== WECOM_BOT_STATUS.ONLINE
       : status === WECOM_BOT_STATUS.OFFLINE || status === WECOM_BOT_STATUS.ERROR_LOGOUT;

@@ -31,6 +31,8 @@ export interface ChatMessageInput {
   isRoom?: boolean;
   imBotId?: string;
   hostingRoute?: HostingRoute;
+  strideTarget?: import('@/types/wecom-channel').StrideTarget;
+  identityPending?: boolean;
   imContactId?: string;
   contactType?: number;
   isSelf?: boolean;

@@ -83,3 +83,7 @@ supabase/.env
 .claude/*.lock
 /.claude/settings.local.json
 .scratch/
+
+# 企微会话存档的私有挂载必须在仓库外
+libWeWorkFinanceSdk*
+sdk_*_v*.tgz

@@ -1,4 +1,7 @@
+@use 'sass:color';
 @use '@/assets/styles/tenant-list' as tenant-list;
+
+$stride-ink: color.mix($text-primary, $info-text, 28%);
 
 .panel {
   container-type: inline-size;
@@ -38,17 +41,24 @@
     overflow-wrap: anywhere;
   }
   small {
+    padding: 2px 10px;
+    border: 1px solid rgba($lilac, 0.55);
+    border-radius: $radius-full;
+    background: rgba($bg-card, 0.72);
     color: $text-secondary;
-    font-size: $font-size-xs;
+    font-size: 11.5px;
     font-weight: $font-weight-normal;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
 }
+
 .chevron {
   justify-self: end;
   color: $text-secondary;
+  transition: transform $transition-normal;
 }
+
 .empty {
   display: flex;
   align-items: center;
@@ -62,30 +72,81 @@
     }
   }
 }
-.panel table {
+
+.mainTable {
   @include tenant-list.table;
-  td:first-child {
-    font-weight: $font-weight-medium;
-    color: $text-heading;
+
+  > thead th {
+    border-bottom: 1px solid rgba($border, 0.85);
   }
-  td:nth-child(2) {
-    font-variant-numeric: tabular-nums;
-  }
-  td:last-child {
-    padding-block: 6px;
+
+  > tbody > tr.accountRow {
+    > td {
+      padding: 13px 12px;
+      transition: background-color $transition-fast;
+    }
+
+    > td:first-child {
+      font-weight: $font-weight-medium;
+      color: $text-heading;
+    }
+
+    > td:nth-child(2) {
+      font-variant-numeric: tabular-nums;
+    }
+
+    > td:last-child {
+      padding-block: 6px;
+    }
+
+    &:hover > td {
+      background: rgba(240, 239, 255, 0.52);
+    }
+
+    &:hover > td:first-child {
+      border-top-left-radius: 10px;
+      border-bottom-left-radius: 10px;
+    }
+
+    &:hover > td:last-child {
+      border-top-right-radius: 10px;
+      border-bottom-right-radius: 10px;
+    }
+
+    &[data-expanded='true'] {
+      > td {
+        background: $bg-secondary;
+      }
+
+      > td:first-child {
+        border-top-left-radius: 12px;
+        border-bottom-left-radius: 0;
+      }
+
+      > td:last-child {
+        border-top-right-radius: 12px;
+        border-bottom-right-radius: 0;
+      }
+    }
   }
 }
+
+.mutedText {
+  color: $text-muted;
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0 4px;
+  gap: 2px 4px;
   &:has(button) {
-    margin-inline-start: -4px;
+    margin-inline-start: -6px;
   }
   button {
-    min-height: 36px;
-    padding-inline: 4px;
+    min-height: 32px;
+    padding: 4px 8px;
+    border-radius: 7px;
     font-size: $font-size-control;
     white-space: nowrap;
   }
@@ -96,86 +157,350 @@
     }
   }
 }
+
 .active,
 .disabled {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
+  gap: 5px;
+  padding: 2px 10px;
   border-radius: $radius-full;
   font-size: $font-size-xs;
   font-weight: $font-weight-medium;
-  line-height: 1.6;
+  line-height: 1.55;
   white-space: nowrap;
+
+  &::before {
+    content: '';
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
 }
+
 .active {
   color: $success-text;
   background: $success-soft;
+
+  &::before {
+    background: $success;
+  }
 }
+
 .disabled {
   color: $text-muted;
   background: $bg-secondary;
+
+  &::before {
+    background: $text-muted;
+  }
 }
+
 .mobileLabel {
   display: none;
 }
 
+.tags {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.stride,
+.pea {
+  display: inline-flex;
+  align-items: center;
+  border-radius: $radius-full;
+  padding: 2px 10px;
+  font-size: $font-size-xs;
+  font-weight: $font-weight-medium;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.stride {
+  background: $info-bg;
+  color: $stride-ink;
+  box-shadow: inset 0 0 0 1px rgba($info, 0.3);
+}
+
+.pea {
+  background: $primary-08;
+  color: $primary-dark;
+  box-shadow: inset 0 0 0 1px rgba($primary, 0.22);
+}
+
+.view {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  margin-inline-start: -10px;
+  padding: 2px 10px;
+  border-radius: $radius-full;
+  color: $primary-dark;
+  font-size: $font-size-xs;
+  font-weight: $font-weight-medium;
+  white-space: nowrap;
+  transition:
+    background-color $transition-fast,
+    color $transition-fast,
+    box-shadow $transition-fast;
+
+  &:hover {
+    background: $primary-08;
+  }
+
+  &[aria-expanded='true'] {
+    background: $primary-10;
+    color: $primary-dark;
+    box-shadow: inset 0 0 0 1px rgba($primary, 0.22);
+
+    .viewChevron {
+      transform: rotate(180deg);
+    }
+  }
+}
+
+.viewChevron {
+  flex-shrink: 0;
+  transition: transform $transition-normal;
+}
+
+.detail {
+  > td {
+    padding: 2px 14px 14px;
+    border-radius: 0 0 12px 12px;
+    background: $bg-secondary;
+    font-weight: $font-weight-normal;
+  }
+}
+
+.detailEmpty {
+  margin: 0 0 8px;
+  padding: 9px 14px;
+  border: 1px dashed $border-strong;
+  border-radius: 10px;
+  background: rgba($bg-card, 0.72);
+  color: $text-secondary;
+  font-size: $font-size-xs;
+  line-height: 1.5;
+
+  &:last-child {
+    margin-bottom: 0;
+  }
+}
+
+.detailTableWrap {
+  overflow-x: auto;
+  border: 1px solid $border;
+  border-radius: 10px;
+  background: $bg-card;
+  box-shadow: 0 2px 10px rgba($primary, 0.05);
+  @include custom-scrollbar(6px, transparent, $primary-15);
+}
+
+.detailTable {
+  width: 100%;
+  table-layout: auto;
+  border-collapse: separate;
+  border-spacing: 0;
+  background: transparent;
+
+  thead th {
+    height: 34px;
+    padding: 0 16px;
+    border: 0;
+    border-bottom: 1px solid $border;
+    background: linear-gradient(
+      90deg,
+      rgba(240, 239, 255, 0.72) 0%,
+      rgba(250, 244, 254, 0.62) 50%,
+      rgba(242, 247, 255, 0.62) 100%
+    );
+    color: $text-secondary;
+    font-size: 11.5px;
+    font-weight: $font-weight-medium;
+    letter-spacing: 0.02em;
+    text-align: start;
+    vertical-align: middle;
+    white-space: nowrap;
+  }
+
+  tbody td {
+    padding: 11px 16px;
+    border: 0;
+    border-bottom: 1px solid rgba($border, 0.65);
+    background: transparent;
+    color: $text-data;
+    font-size: $font-size-sm;
+    text-align: start;
+    vertical-align: middle;
+    white-space: nowrap;
+    transition: background-color $transition-fast;
+  }
+
+  tbody tr:last-child td {
+    border-bottom: 0;
+  }
+
+  tbody tr:hover td {
+    background: $primary-03;
+  }
+}
+
+.detailName {
+  color: $text-heading;
+  font-weight: $font-weight-medium;
+}
+
+.detailId {
+  color: $text-secondary;
+  font-family: $font-family-mono;
+  font-size: $font-size-xs;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+}
+
+.channelCell {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+}
+
+.detailGroup {
+  color: $text-secondary;
+  font-size: $font-size-xs;
+  font-weight: $font-weight-normal;
+}
+
+.hostingOn,
+.hostingOff {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: $font-size-xs;
+  font-weight: $font-weight-medium;
+  white-space: nowrap;
+
+  &::before {
+    content: '';
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+}
+
+.hostingOn {
+  color: $success-text;
+
+  &::before {
+    background: $success;
+  }
+}
+
+.hostingOff {
+  color: $text-muted;
+
+  &::before {
+    background: $text-muted;
+  }
+}
+
 @container (width > 45rem) {
-  .panel table th:last-child {
+  .mainTable > thead th:last-child {
     width: max(calc(100cqw / 6), 13rem);
   }
 }
 
 @container (max-width: 45rem) {
-  .panel table {
+  .mainTable {
     display: block;
-    tbody {
+
+    > tbody {
       display: block;
     }
-    thead {
+
+    > thead {
       position: absolute;
       inline-size: 1px;
       block-size: 1px;
       overflow: hidden;
       clip-path: inset(50%);
     }
-    tbody tr {
+
+    > tbody > tr.accountRow {
       display: grid;
       grid-template-columns: minmax(0, 1fr) auto;
       align-items: baseline;
       gap: 4px 8px;
       padding: 12px $spacing-md;
       border-top: 1px solid $border;
+
+      > td,
+      > td:first-child,
+      > td:last-child {
+        grid-column: 1 / -1;
+        min-width: 0;
+        padding: 0;
+        border: 0;
+      }
+
+      > td:first-child,
+      > td:nth-child(5) {
+        grid-row: 1;
+        margin-bottom: 4px;
+      }
+
+      > td:first-child {
+        grid-column: 1;
+      }
+
+      > td:nth-child(5) {
+        grid-column: 2;
+      }
+
+      > td:is(:nth-child(2), :nth-child(3), :nth-child(4)) {
+        display: grid;
+        grid-template-columns: 5.5em minmax(0, 1fr);
+        gap: 6px;
+        font-size: $font-size-sm;
+      }
+
+      &[data-expanded='true'] {
+        background: $bg-secondary;
+        border-radius: 12px 12px 0 0;
+
+        > td {
+          background: transparent;
+        }
+      }
     }
-    td,
-    td:first-child,
-    td:last-child {
-      grid-column: 1 / -1;
-      min-width: 0;
-      padding: 0;
-      border: 0;
-    }
-    td:first-child,
-    td:nth-child(5) {
-      grid-row: 1;
-      margin-bottom: 4px;
-    }
-    td:first-child {
-      grid-column: 1;
-    }
-    td:nth-child(5) {
-      grid-column: 2;
-    }
-    td:is(:nth-child(2), :nth-child(3), :nth-child(4)) {
-      display: grid;
-      grid-template-columns: 4.5em minmax(0, 1fr);
-      gap: 6px;
-      font-size: $font-size-sm;
+
+    > tbody > tr.detail {
+      display: block;
+
+      > td {
+        display: block;
+        padding: 4px $spacing-md 14px;
+      }
     }
   }
+
   .mobileLabel {
     display: inline;
     color: $text-secondary;
   }
+
+  .view {
+    margin-inline-start: 0;
+  }
+
   .actions button {
     min-height: 44px;
   }

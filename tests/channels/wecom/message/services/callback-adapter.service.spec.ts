@@ -50,7 +50,7 @@ describe('MessageCallbackAdapterService', () => {
     expect(service).toBeDefined();
   });
 
-  it('accepts room system events without inventing a personal contact or send receipt', () => {
+  it('drops room system events before constructing a private message', () => {
     const result = service.normalizeCallback({
       ...validEnterpriseBody,
       messageType: MessageType.WECOM_SYSTEM,
@@ -59,10 +59,15 @@ describe('MessageCallbackAdapterService', () => {
       isSelf: undefined,
       payload: { subPayload: {}, wechatSystemPayloadType: 1 },
     });
-    expect(result.contactType).toBe(ContactType.UNKNOWN);
-    expect(result.messageType).toBe(MessageType.WECOM_SYSTEM);
-    expect(result.source).toBe(MessageSource.MOBILE_PUSH);
-    expect(result.externalRequestId).toBeUndefined();
+    expect(result).toBeNull();
+  });
+  it.each([
+    { coworker: true },
+    { roomName: 'external' },
+    { roomWecomChatId: 'room' },
+    { imRoomId: 'room' },
+  ])('excludes non-customer conversation %j', (extra) => {
+    expect(service.normalizeCallback({ ...validEnterpriseBody, ...extra })).toBeNull();
   });
 
   it.each([MessageType.TEXT, MessageType.ROOM_INVITE])(

@@ -221,10 +221,14 @@ export class ReplyTurnsService {
     // Capture the verified tenant and route so recovery can finish the original input.
     const keys = [
       'connectionId',
+      'strideTarget',
+      'memoryCorpId',
+      'acceptedScope',
       'orgId',
       'imBotId',
       'chatId',
       'imContactId',
+      'externalUserId',
       'imRoomId',
       'groupId',
       '_apiType',

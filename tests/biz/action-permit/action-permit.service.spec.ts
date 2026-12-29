@@ -10,7 +10,19 @@ describe('ActionPermitService', () => {
   };
   const hosting = { getChatPause: jest.fn() };
   const config = { getAiReplyEnabled: jest.fn(), getAgentReplyConfig: jest.fn() };
-  const groups = { isGroupBlacklisted: jest.fn() };
+  const account = {
+    imBotId: 'bot-b',
+    corpId: 'org',
+    groupId: 'group',
+    employeeUserId: 'user',
+    tenantId: 'henan',
+    channel: 'wecom-stride',
+    strideVerified: true,
+    revision: 1,
+    strideRevision: 123,
+    hostingEnabled: true,
+  };
+  const directory = { read: async () => ({ accounts: [account], corps: [] }) };
   const blacklist = { matchBlacklisted: jest.fn() };
   const bots = { getConfiguredBotList: jest.fn() };
   let service: ActionPermitService;
@@ -18,9 +30,9 @@ describe('ActionPermitService', () => {
     new ActionPermitService(
       hosting as never,
       config as never,
-      groups as never,
       blacklist as never,
       bots as never,
+      directory as never,
     );
   beforeEach(() => {
     jest.resetAllMocks();
@@ -28,9 +40,11 @@ describe('ActionPermitService', () => {
     hosting.getChatPause.mockResolvedValue({ paused: false });
     config.getAiReplyEnabled.mockResolvedValue(true);
     config.getAgentReplyConfig.mockResolvedValue({ reengagementEnabled: true });
-    groups.isGroupBlacklisted.mockResolvedValue(false);
+    account.hostingEnabled = true;
     blacklist.matchBlacklisted.mockResolvedValue(null);
-    bots.getConfiguredBotList.mockResolvedValue([{ id: 'bot-b' }]);
+    bots.getConfiguredBotList.mockResolvedValue([
+      { wxid: 'bot-b', groupId: 'group', corpId: 'org', wecomUserId: 'user' },
+    ]);
   });
   it('isolates handoff by chat while sharing the person blacklist', async () => {
     hosting.getChatPause.mockImplementation(async (chatId: string) => ({
@@ -56,7 +70,7 @@ describe('ActionPermitService', () => {
     expect(await service.evaluate(input)).toMatchObject({ pauseExpiresAt: null });
   });
   it('keeps proactive reminders enabled for a blocked group', async () => {
-    groups.isGroupBlacklisted.mockResolvedValue(true);
+    account.hostingEnabled = false;
     expect(await service.evaluate(input)).toMatchObject({ reason: 'group_blacklisted' });
     expect(await service.evaluate({ ...input, action: 'tool' })).toMatchObject({
       reason: 'group_blacklisted',

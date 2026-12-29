@@ -1,3 +1,4 @@
+export { WECOM_BOT_STATUS } from '../../../src/types/wecom-api.types';
 import { api } from './client';
 import type {
   HostingManagementDirectory,
@@ -45,6 +46,7 @@ export const deleteEmptyTenant = (id: string) =>
 export const openAccount = (input: {
   memberId?: string;
   hostingBinding?: HostingGroupSelection;
+  peaShotBinding?: { corpId: string; employeeUserId: string };
   name: string;
   phone: string;
   organization: string;
@@ -62,8 +64,18 @@ export const loadHostingDirectory = async () =>
   (await api.get<HostingManagementDirectory>(bindingsPath)).data;
 export const syncHostingDirectory = async () =>
   (await api.post<HostingManagementDirectory>(bindingsPath + '/sync')).data;
-export const bindHostingGroup = (
+type PersonalEdit = {
+  corpId: string | null;
+  employeeUserId: string | null;
+  previousBotId: string | null;
+};
+export const saveHostingBindings = (
   memberId: string,
   organization: string,
-  selection: HostingGroupSelection,
-) => api.post(bindingsPath + '/members/' + memberId, { organization, ...selection });
+  stride: (Omit<HostingGroupSelection, 'groupId'> & { groupId: string | null }) | undefined,
+  peaShotBinding?: PersonalEdit,
+) => {
+  const path = bindingsPath + '/members/' + memberId;
+  if (stride) return api.post(path, { organization, ...stride, peaShotBinding });
+  if (peaShotBinding) return api.post(path + '/peashot', { organization, ...peaShotBinding });
+};
