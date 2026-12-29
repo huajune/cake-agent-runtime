@@ -1,3 +1,7 @@
+import {
+  StrideSenders,
+  type StrideScope,
+} from '@biz/hosting-config/services/stride-senders.service';
 import { retainedJobs, FOLLOW_UP_JOB_OPTIONS } from '@infra/queue/queue-policy';
 import { toErrorMessage } from '@infra/utils/error.util';
 import { Injectable, Logger } from '@nestjs/common';
@@ -40,6 +44,7 @@ export interface ReengagementChannelIdentity {
 
 /** Bull job payload。 */
 export interface FollowUpJob {
+  strideScope?: StrideScope;
   /** 掉线恢复只保留任务身份；不冻结已过时的文案。retryAt 存在时只补入队。 */
   hostingRecovery?: {
     firstDeferredAt: number;
@@ -186,6 +191,7 @@ export class FollowUpSchedulerService {
     private readonly systemConfig: SystemConfigService,
     private readonly tracking: ReengagementTrackingService,
     private readonly ledger: TouchLedgerService,
+    private readonly senders: StrideSenders,
   ) {}
 
   /**
@@ -204,6 +210,8 @@ export class FollowUpSchedulerService {
     const scenario = getScenario(input.scenarioCode);
     if (!scenario) return { scheduled: false, reason: 'unknown_scenario' };
 
+    const strideScope = await this.senders.forSchedule(input);
+    if (!strideScope) return { scheduled: false, reason: 'stride_sender_unavailable' };
     const state = input.state ?? createEmptyState();
 
     const identity: ReengagementTouchIdentity = {
@@ -286,6 +294,7 @@ export class FollowUpSchedulerService {
       await this.queue.add(
         REENGAGEMENT_JOB_NAME,
         {
+          strideScope,
           sessionRef: input.sessionRef,
           scenarioCode: input.scenarioCode,
           anchorEventId: input.anchorEventId,
@@ -426,6 +435,8 @@ export class FollowUpSchedulerService {
     input: ScheduleBookingResolutionInput,
   ): Promise<ScheduleFollowUpResult> {
     if (!(await this.isEnabled())) return { scheduled: false, reason: 'disabled' };
+    const strideScope = await this.senders.forSchedule(input);
+    if (!strideScope) return { scheduled: false, reason: 'stride_sender_unavailable' };
     // anchorEventId 必须进幂等键：同一工单后续改约会产生新锚点，需要重新查询并按新时间排程；
     // 若只按 workOrderId 去重，已完成的首次解析任务会吞掉改约后的解析任务。
     const jobId = `${input.sessionRef.sessionId}:${input.scenarioCode}:${input.anchorEventId}:resolve`;
@@ -433,6 +444,7 @@ export class FollowUpSchedulerService {
       await this.queue.add(
         REENGAGEMENT_JOB_NAME,
         {
+          strideScope,
           sessionRef: input.sessionRef,
           scenarioCode: input.scenarioCode,
           workOrderId: input.workOrderId,

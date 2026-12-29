@@ -26,6 +26,8 @@ export class CenterDashboardInterceptor implements NestInterceptor {
       route !== 'access' &&
       route !== 'events' &&
       route !== 'user-switch' &&
+      // 取票、核验、退出必须到达 DesktopController，由本人绑定逐次授权。
+      route !== 'desktop-self' &&
       requiresTenantScope(actor, route)
         ? from(this.center.handle(route, request, actor.organization)).pipe(
             map((data) => createSuccessResponse(data)),

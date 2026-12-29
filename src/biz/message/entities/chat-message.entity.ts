@@ -21,9 +21,14 @@ export interface ChatMessageRecord {
   is_room?: boolean;
   im_bot_id?: string;
   hosting_connection_id?: string;
+  channel_type?: import('@/types/wecom-channel').WecomChannel | null;
+  upstream_msgid?: string | null;
+  archive_seq?: string | null;
   hosting_group_id?: string;
   hosting_observed_group_id?: string;
   tenant_id?: string | null;
+  stride_chat_id?: string;
+  stride_im_contact_id?: string;
   im_contact_id?: string;
   contact_type?: StorageContactType;
   is_self?: boolean;

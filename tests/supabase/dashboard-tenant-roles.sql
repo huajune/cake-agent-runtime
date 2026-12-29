@@ -19,11 +19,11 @@ BEGIN
 
   roster := jsonb_build_array(staff||jsonb_build_object('hosting_group_id',tenant||'-group'));
   PERFORM public.import_dashboard_staff_roster(roster,false);
-  SELECT id INTO STRICT member_id FROM public.tenant_members WHERE hosting_group_id=tenant||'-group';
+  SELECT id INTO STRICT member_id FROM public.dashboard_member_bindings WHERE hosting_group_id=tenant||'-group';
   INSERT INTO auth.users(id,phone,raw_app_meta_data) VALUES (invited,phone_prefix||'3',
     jsonb_build_object('cake_dashboard_account',staff||jsonb_build_object('member_id',member_id,'tenant_role','tenant_admin')));
   PERFORM public.import_dashboard_staff_roster(roster,false);
-  IF NOT EXISTS (SELECT FROM public.tenant_members WHERE id=member_id AND user_id=invited
+  IF NOT EXISTS (SELECT FROM public.dashboard_member_bindings WHERE id=member_id AND user_id=invited
     AND tenant_role='tenant_admin' AND hosting_group_id=tenant||'-group') THEN RAISE EXCEPTION 'pending activation or re-import lost role'; END IF;
 
   -- A role in the roster also survives an activation by phone from a client that omits the role.
@@ -40,7 +40,7 @@ BEGIN
   EXCEPTION WHEN check_violation THEN NULL; END;
   IF EXISTS (SELECT FROM auth.users WHERE id=invalid_user) THEN RAISE EXCEPTION 'failed opening left an Auth identity'; END IF;
   UPDATE public.tenant_members SET organization=other_tenant WHERE id=member_id;
-  IF NOT EXISTS (SELECT FROM public.tenant_members WHERE id=member_id AND tenant_role='group_leader' AND hosting_group_id IS NULL)
+  IF NOT EXISTS (SELECT FROM public.dashboard_member_bindings WHERE id=member_id AND tenant_role='group_leader' AND hosting_group_id IS NULL)
     THEN RAISE EXCEPTION 'old tenant appointment followed an organization change'; END IF;
   IF EXISTS (SELECT FROM public.tenant_members WHERE login_name='cakeadmin' AND tenant_role IS NOT NULL)
     THEN RAISE EXCEPTION 'platform identity has a tenant role'; END IF;

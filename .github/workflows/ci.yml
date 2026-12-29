@@ -187,7 +187,9 @@ jobs:
 
       - name: Build
         if: steps.ci_scope.outputs.full_ci == 'true'
-        run: pnpm run build:ci
+        run: |
+          pnpm run build:ci
+          node -e "require('koffi'); require('node:fs').accessSync('dist/channels/adapters/wecom-peashot/finance-worker.js')"
 
       - name: Unit tests with coverage and isolated Bull queue
         if: steps.ci_scope.outputs.full_ci == 'true'

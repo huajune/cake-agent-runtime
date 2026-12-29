@@ -24,6 +24,8 @@ describe('MessageCallbackAdapterService', () => {
       imContactId: 'contact_1',
       messageType: MessageType.TEXT,
       messageId: 'msg_enterprise_1',
+      _apiType: 'group',
+      _receivedAtMs: 1,
       timestamp: '1712044800000',
       contactType: ContactType.PERSONAL_WECHAT,
       payload: {
@@ -37,6 +39,7 @@ describe('MessageCallbackAdapterService', () => {
     expect(normalized.messageId).toBe('msg_enterprise_1');
     expect(normalized.source).toBe(MessageSource.MOBILE_PUSH);
     expect(normalized._apiType).toBeUndefined();
+    expect(normalized._receivedAtMs).toBeUndefined();
   });
 
   it('should convert group callback into enterprise callback with group api marker', () => {

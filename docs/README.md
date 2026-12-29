@@ -11,7 +11,8 @@
 | 核实报名、改约、拉群有没有成功 | [收资与预约](knowledge-base/19-收资与预约事务状态机.md) | [动作记录与核实](architecture/runtime-capabilities.md#外部动作与恢复) · [重试边界](architecture/runtime-retry-boundaries.md) |
 | 修改招聘规则或排查误拦 | [七个业务主题](business-rules/README.md) | [Prompt 规则台账](prompt-rule-ledger.md) · [语义判定与 Jev](architecture/semantic-decision-taxonomy.md) · [回复修复](architecture/guardrail-quality-system.md) |
 | 把反馈变成回归用例 | [反馈、策展与验证](workflows/feedback-repair-test-validation-v2.md) | [测试套件操作](guides/test-suite-guide.md) · [记忆与追踪字段](workflows/badcase-trace-memory-evaluation.md) |
-| 配置成员、账号或查看权限 | [组织、成员和业务账号](product/organization-members-and-business-accounts.md) | [租户数据归属](db/tenant-schema.md) · [账号初始化](../src/biz/center-dashboard/README.md#环境初始化) |
+| 核对 Stride 和 PeaShot 托管、会话接续与回退 | [Stride 升级核对](guides/wecom-channels.md#从-v11243-升级-stride) · [双渠道隔离验收](guides/hosting-acceptance.md) | [渠道接入与 WSS](guides/wecom-channels.md) |
+| 管理账号、企微主体和查看权限 | [组织、成员和业务账号](product/organization-members-and-business-accounts.md) | [租户数据归属](db/tenant-schema.md) · [账号初始化](../src/biz/center-dashboard/README.md#环境初始化) |
 | 改查询、建表或排查慢任务 | [数据库工程实践](knowledge-base/15-数据库工程实践.md) | [表与 RPC](db/database-schema.md) · [Redis 键与队列](db/redis-schema.md) · [后台任务](infrastructure/bull-queue-guide.md#定时任务与租约) |
 | 提交改动、发版或回滚 | [开发与检查](guides/development-guide.md) | [评审与批准](infrastructure/codex-review-approval.md) · [版本发布](workflows/version-release-guide.md) · [部署与回滚](workflows/deploy-guide.md) |
 
@@ -25,6 +26,7 @@
 
 | 主题 | 实现与约束 |
 | --- | --- |
+| 企微渠道 | [Finance v4 读取与禁网验证](../src/channels/adapters/wecom-peashot/official-read.md) · [企微渠道接入与回退](guides/wecom-channels.md) · [渠道模块](../src/channels/README.md) · [关系迁移](../supabase/migrations/20261223090000_wecom_relations.sql) · [独立进程联调](guides/wecom-channels.md#本地复验) |
 | 主聊 | [Agent 运行时](architecture/agent-runtime-architecture.md) · [企微数据流](workflows/wecom-message-dataflow.md) · [生产与测试入口差异](workflows/agent-call-chain-comparison.md) |
 | 岗位与收资 | [品牌](architecture/brand-resolution.md) · [地理](architecture/geo-resolution.md) · [班次](architecture/shift-matching.md) · [图片证据](architecture/visual-fact-pipeline.md) · [表单状态机](architecture/collection-form-machine.md) |
 | 记忆 | [设计图解](architecture/memory-candidate-state-design.md) · [模块接口](../src/memory/README.md) · [候选人进度](../src/biz/candidate-progress/README.md) |

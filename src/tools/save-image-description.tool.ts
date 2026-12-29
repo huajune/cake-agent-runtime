@@ -127,9 +127,13 @@ export function buildSaveImageDescriptionTool(
             `[visual-fact] resume 判定分歧 [${messageId}]: legacy=${legacyResume} sheet=${sheet.kind}`,
           );
         }
+        // 存档图片只在当前模型请求中解密使用，不得把内联原图作为简历附件回写或返回给工具调用方。
+        const imageUrl = imageUrlsByMessageId?.[messageId];
         const resumeUrl =
-          prefix === IMAGE_MESSAGE_PREFIX && (legacyResume || sheetResume)
-            ? imageUrlsByMessageId?.[messageId]
+          prefix === IMAGE_MESSAGE_PREFIX &&
+          (legacyResume || sheetResume) &&
+          !imageUrl?.startsWith('data:')
+            ? imageUrl
             : undefined;
         const content = resumeUrl
           ? appendResumeAttachmentLine(`${prefix} ${safeDescription}`, resumeUrl)

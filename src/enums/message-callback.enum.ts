@@ -45,6 +45,7 @@ export enum ContactType {
  * 定义企微机器人托管平台消息回调中的 source 字段取值
  */
 export enum MessageSource {
+  UNKNOWN = -1,
   /** 手机推送过来的消息 */
   MOBILE_PUSH = 0,
 

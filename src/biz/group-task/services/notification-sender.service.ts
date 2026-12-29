@@ -1,3 +1,4 @@
+import { StrideSenders } from '@biz/hosting-config/services/stride-senders.service';
 import { toErrorMessage } from '@infra/utils/error.util';
 import { sleep } from '@infra/utils/async.util';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
@@ -47,6 +48,7 @@ export class NotificationSenderService {
     private readonly configService: ConfigService,
     @Inject(GROUP_MESSAGE_SENDER) private readonly messageSenderService: GroupMessageSender,
     private readonly opsNotifier: OpsNotifierService,
+    private readonly senders: StrideSenders,
     @Optional()
     private readonly exceptionNotifier?: IncidentReporterService,
   ) {
@@ -277,6 +279,10 @@ export class NotificationSenderService {
       await this.delay(delayBeforeMs);
     }
 
+    if (
+      (await this.senders.resolve(group.imBotId, group.strideScope))?.platformId !== group.imBotId
+    )
+      throw new Error('stride_sender_revoked');
     await this.messageSenderService.sendMessage({
       token: this.enterpriseToken,
       imBotId: group.imBotId,

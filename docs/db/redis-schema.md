@@ -103,6 +103,18 @@
 
 ---
 
+## 企业会话存档
+
+[读取租约与进度](../../src/channels/adapters/wecom-peashot/archive-cursor.ts)在同一主体的 Redis 键使用相同哈希标签。下表省略环境前缀。切换发送渠道不清理存档进度。
+
+| 键 | 用途与时效 |
+| --- | --- |
+| `wecom:archive:seq:{corpId}` | 最后完整页的十进制字符串，无 TTL，比较前不转 Number |
+| `wecom:archive:lease:{corpId}` | 唯一持有者，60 秒，校验所有者后续租、提交或释放 |
+| `wecom:archive:bootstrap:{corpId}`、`anchor`、`initialized` | 补历史、待核实的序号和原消息号、已初始化标志。覆盖锚点和整页推进在同一 Lua 脚本提交，核实完成前不得派发 |
+| `wecom:archive:fresh:{corpId}` | 追平进度和主体版本，格式为 `seq/revision`，有效期 5 秒。版本变化、处理新页或出现错误后停派 |
+| `wecom:archive:retry:{corpId}`、`failures` | 退避至多 60 秒，连续失败计数 600 秒，提交成功清除失败计数 |
+
 ## 消息管道（wecom:message:\*）
 
 **Key 构造器**：[src/channels/gateway/runtime/redis-key.util.ts](../../src/channels/gateway/runtime/redis-key.util.ts) — `RedisKeyBuilder`

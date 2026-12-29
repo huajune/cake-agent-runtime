@@ -8,7 +8,6 @@ import {
   getMessageSourceDescription,
 } from '@enums/message-callback.enum';
 import { MessageParser } from '../../utils/message-parser.util';
-import { GroupBlacklistService } from '@biz/hosting-config/services/group-blacklist.service';
 import { CandidateBlacklistService } from '@biz/candidate-blacklist/services/candidate-blacklist.service';
 import { CandidateBlacklistRecord } from '@biz/candidate-blacklist/entities/candidate-blacklist.entity';
 import { UserHostingService } from '@biz/user/services/user-hosting.service';
@@ -44,7 +43,10 @@ export class SourceMessageFilterRule implements MessageFilterRule {
   private readonly logger = new Logger(SourceMessageFilterRule.name);
 
   evaluate(messageData: InboundMessage): FilterResult | null {
-    if (messageData.source === MessageSource.MOBILE_PUSH) {
+    if (
+      messageData.source === MessageSource.MOBILE_PUSH ||
+      (messageData.archive && messageData.acceptedScope)
+    ) {
       return null;
     }
 
@@ -260,75 +262,21 @@ export class CandidateBlacklistFilterRule implements MessageFilterRule {
   }
 }
 
-@Injectable()
-export class GroupBlacklistFilterRule implements MessageFilterRule {
-  private readonly logger = new Logger(GroupBlacklistFilterRule.name);
-
-  constructor(private readonly groupBlacklistService: GroupBlacklistService) {}
-
-  async evaluate(messageData: InboundMessage): Promise<FilterResult | null> {
-    if (
-      !messageData.groupId ||
-      !(await this.groupBlacklistService.isGroupBlacklisted(messageData.groupId))
-    ) {
-      return null;
-    }
-
-    const content = MessageParser.extractContent(messageData);
-    this.logger.log(
-      `[过滤-小组黑名单] 小组在黑名单中，仅记录历史 [${messageData.messageId}], groupId=${messageData.groupId}`,
-    );
-    return {
-      pass: true,
-      content,
-      historyOnly: true,
-      reason: FilterReason.GROUP_BLACKLISTED,
-      details: {
-        groupId: messageData.groupId,
-        orgId: messageData.orgId,
-      },
-    };
-  }
-}
-
-@Injectable()
-export class RoomMessageFilterRule implements MessageFilterRule {
-  private readonly logger = new Logger(RoomMessageFilterRule.name);
-
-  evaluate(messageData: InboundMessage): FilterResult | null {
-    if (!messageData.imRoomId) {
-      return null;
-    }
-
-    this.logger.log(
-      `[过滤-群聊] 暂时跳过群聊消息 [${messageData.messageId}], roomId=${messageData.imRoomId}`,
-    );
-    return {
-      pass: false,
-      reason: FilterReason.ROOM_MESSAGE,
-      details: {
-        roomId: messageData.imRoomId,
-        roomName: messageData.roomName,
-      },
-    };
-  }
-}
+export const replyMessageTypes = [
+  MessageType.FILE,
+  MessageType.TEXT,
+  MessageType.LOCATION,
+  MessageType.VOICE,
+  MessageType.EMOTION,
+  MessageType.IMAGE,
+  MessageType.MINI_PROGRAM,
+];
 
 @Injectable()
 export class SupportedMessageTypeFilterRule implements MessageFilterRule {
   private readonly logger = new Logger(SupportedMessageTypeFilterRule.name);
-  private readonly supportedMessageTypes = [
-    MessageType.FILE,
-    MessageType.TEXT,
-    MessageType.LOCATION,
-    MessageType.VOICE,
-    MessageType.EMOTION,
-    MessageType.IMAGE,
-    MessageType.MINI_PROGRAM,
-  ];
-
   evaluate(messageData: InboundMessage): FilterResult | null {
-    if (this.supportedMessageTypes.includes(messageData.messageType)) {
+    if (replyMessageTypes.includes(messageData.messageType)) {
       return null;
     }
 
@@ -340,7 +288,7 @@ export class SupportedMessageTypeFilterRule implements MessageFilterRule {
       reason: FilterReason.UNSUPPORTED_MESSAGE_TYPE,
       details: {
         messageType: messageData.messageType,
-        supportedTypes: this.supportedMessageTypes,
+        supportedTypes: replyMessageTypes,
       },
     };
   }

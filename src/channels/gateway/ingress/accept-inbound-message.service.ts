@@ -28,7 +28,8 @@ import { SessionStateService } from '@memory/short-term/session-state.service';
 import { OpsEventsRecorderService } from '@biz/ops-events/services/ops-events-recorder.service';
 import { UserHostingService } from '@biz/user/services/user-hosting.service';
 import { GeneralHandoffNotifierService } from '@notification/services/general-handoff-notifier.service';
-import { GroupBlacklistService } from '@biz/hosting-config/services/group-blacklist.service';
+import { WecomDirectoryService } from '@biz/hosting-config/services/wecom-directory.service';
+import { canHandle } from './channel-intake.service';
 
 /** source_channel 暂不可用，统一写 'unknown'（上游接入后再带真实渠道）。 */
 const UNKNOWN_SOURCE_CHANNEL = 'unknown';
@@ -87,21 +88,25 @@ export class AcceptInboundMessageService {
     private readonly opsEventsRecorder: OpsEventsRecorderService,
     private readonly userHostingService: UserHostingService,
     private readonly generalHandoffNotifier: GeneralHandoffNotifierService,
-    private readonly groupBlacklistService: GroupBlacklistService,
+    private readonly directory: WecomDirectoryService,
   ) {}
 
-  async execute(messageData: InboundMessage): Promise<AcceptInboundMessageResult> {
+  async execute(
+    messageData: InboundMessage,
+    checked?: FilterResult,
+  ): Promise<AcceptInboundMessageResult> {
     if (messageData.isSelf === true) {
       await this.handleSelfMessage(messageData);
       await this.deduplicationService.markMessageAsProcessedAsync(messageData.messageId);
       return { shouldDispatch: false, response: { success: true, message: 'Self message stored' } };
     }
 
-    const filterResult = await this.filterService.validate(messageData);
+    const filterResult = checked ?? (await this.filterService.validate(messageData));
 
     if (!filterResult.pass) {
       // pass=false is a terminal filtered path; historyOnly is only handled for pass=true below.
-      await this.recordFilteredInboundMessageToHistory(messageData, filterResult);
+      if (!messageData.acceptedScope)
+        await this.recordFilteredInboundMessageToHistory(messageData, filterResult);
       return {
         shouldDispatch: false,
         response: { success: true, message: `${filterResult.reason} ignored` },
@@ -111,9 +116,9 @@ export class AcceptInboundMessageService {
     // 入站即 claim：企微超时/网络抖动可能在本轮 Agent 尚未结束时补推同一 messageId。
     // 如果只在投递完成后标记 processed，重复回调会再次进入 pending list，聚合后重复回复。
     // 这里用 Redis SET NX 抢占 messageId，失败说明已有同进程/前序回调接手处理。
-    const claimed = await this.deduplicationService.markMessageAsProcessedAsync(
-      messageData.messageId,
-    );
+    const claimed =
+      !!messageData.acceptedScope ||
+      (await this.deduplicationService.markMessageAsProcessedAsync(messageData.messageId));
     if (!claimed) {
       this.logger.log(`[消息去重] 消息 [${messageData.messageId}] 已处理过，跳过重复处理`);
       return {
@@ -180,16 +185,20 @@ export class AcceptInboundMessageService {
   ): Promise<AcceptInboundMessageResult> {
     if (filterResult.historyOnly) {
       // 记下「转给真人处理」的原因：这类消息没有处理记录，复聊据此区分于主链丢消息。
-      await this.recordUserMessageToHistory(
-        messageData,
-        filterResult.content,
-        isHistoryOnlyReason(filterResult.reason) ? filterResult.reason : undefined,
-      );
-      const parsed = MessageParser.parse(messageData);
+      if (messageData.acceptedScope)
+        messageData.historyReason = isHistoryOnlyReason(filterResult.reason)
+          ? filterResult.reason
+          : undefined;
+      else
+        await this.recordUserMessageToHistory(
+          messageData,
+          filterResult.content,
+          isHistoryOnlyReason(filterResult.reason) ? filterResult.reason : undefined,
+        );
       await this.deduplicationService.markMessageAsProcessedAsync(messageData.messageId);
       this.logger.log(
         `[historyOnly] 消息已记录到历史但不触发AI回复 [${messageData.messageId}], ` +
-          `chatId=${parsed.chatId}, contact=${parsed.contactName}, reason=${filterResult.reason}`,
+          `reason=${filterResult.reason}`,
       );
       return {
         shouldDispatch: false,
@@ -212,18 +221,12 @@ export class AcceptInboundMessageService {
       });
     }
 
-    // 图片消息：先同步获取原图 URL 写入 payload，再存记录（一次 INSERT 到位）
-    await this.enrichImagePayload(messageData);
-
-    // 历史记录异步化：chat_messages INSERT（Supabase）+ short-term cache（Redis）总计
-    // 约 500ms-2s，阻塞了 PreDispatch。Agent 在静默窗口（initialMergeWindowMs，DB 可调）之后才读历史，
-    // 异步写入有充裕时间完成。失败降级：下一轮看不到本轮 user 消息。
-    void this.recordUserMessageToHistory(messageData, filterResult.content)
-      .then(() => this.wecomObservability.markHistoryStored(messageData.messageId))
-      .catch((error) => {
-        const errorMessage = toErrorMessage(error);
-        this.logger.warn(`[异步历史记录] 写入失败 [${messageData.messageId}]: ${errorMessage}`);
-      });
+    if (!messageData.archive) await this.enrichImagePayload(messageData);
+    if (!messageData.acceptedScope) {
+      await this.recordUserMessageToHistory(messageData, filterResult.content);
+    }
+    if (!messageData.acceptedScope)
+      await this.wecomObservability.markHistoryStored(messageData.messageId);
 
     return {
       shouldDispatch: true,
@@ -243,7 +246,7 @@ export class AcceptInboundMessageService {
     const timestamp = Number(messageData.timestamp);
     if (!Number.isFinite(timestamp)) return;
 
-    const corpId = messageData.orgId || 'default';
+    const corpId = messageData.memoryCorpId || messageData.orgId || 'default';
     try {
       await this.session.recordCandidateActivity(
         corpId,
@@ -284,7 +287,7 @@ export class AcceptInboundMessageService {
     const userId = this.resolveLongTermUserId(messageData);
     if (!userId) return;
 
-    const corpId = messageData.orgId || 'default';
+    const corpId = messageData.memoryCorpId || messageData.orgId || 'default';
     const botImId = messageData.imBotId;
     const isGreeting = isPureFriendAddGreeting(content);
 
@@ -353,6 +356,10 @@ export class AcceptInboundMessageService {
     const parsed = MessageParser.parse(messageData);
     const { chatId } = parsed;
     await this.pauseHostingForHumanInterventionIfNeeded(messageData, chatId);
+    if (messageData.acceptedScope) {
+      if (!messageData.archive) this.triggerSelfMessageVisionIfNeeded(messageData);
+      return;
+    }
 
     // 入群邀请卡片（invite_to_group 拉群 / 经理手动发卡）没有可提取文本，
     // 补占位内容让卡片在聊天记录页可见；其余类型保持原行为（空内容跳过）。
@@ -405,9 +412,7 @@ export class AcceptInboundMessageService {
     };
     await this.chatSession.saveMessage(assistantMsg);
 
-    this.logger.log(
-      `[自发消息] 已存储为 assistant 历史 [${messageData.messageId}]: "${content.substring(0, 50)}${content.length > 50 ? '...' : ''}"`,
-    );
+    this.logger.log(`[自发消息] 已存储为 assistant 历史 [${messageData.messageId}]`);
 
     // 招募经理（真人）发的图片/表情也需要 vision 描述：assistant 角色历史不会作为
     // image part 注入下一轮 Agent，模型只能从 text content 读图。这里 fire-and-forget
@@ -424,45 +429,38 @@ export class AcceptInboundMessageService {
       return;
     }
 
-    // 仅对"托管中"的小组才暂停+告警。与 Dashboard「小组托管状态」同源：
-    // 小组在 group_blacklist（已屏蔽 = 关闭托管）里时，本就不触发 AI 回复，
-    // 招募经理在该小组真人回复属正常操作，不应误暂停 + 误告警。
-    if (
-      messageData.groupId &&
-      (await this.groupBlacklistService.isGroupBlacklisted(messageData.groupId))
-    ) {
-      this.logger.debug(
-        `[真人介入] 小组未托管（已屏蔽），跳过暂停/告警 [${messageData.messageId}], groupId=${messageData.groupId}`,
-      );
+    const directory = await this.directory.read();
+    const account = directory.accounts.find((a) => a.imBotId === messageData.imBotId);
+    if (!account || !canHandle(directory, messageData, businessTenant() ?? account.tenantId))
       return;
-    }
 
     try {
-      const hit = await this.userHostingService.isAnyPaused([
-        chatId,
-        messageData.imContactId,
-        messageData.externalUserId,
-      ]);
+      const hit = await this.userHostingService.isAnyPaused([chatId]);
+      const pause = {
+        source: 'human_intervention' as const,
+        reason: '检测到真人介入聊天自动暂停',
+      };
       if (hit.paused) {
-        this.logger.log(
-          `[真人介入] 会话已暂停托管，跳过重复暂停 [${messageData.messageId}], matchedId=${hit.matchedId}`,
-        );
+        // 上一轮可能只更新了当前进程的内存。重放前要核实其他工作进程也能看到暂停。
+        if (
+          messageData.acceptedScope &&
+          hit.matchedId === chatId &&
+          !(await this.userHostingService.confirmHandoffPause(chatId, pause))
+        )
+          throw new Error('pause_not_shared');
+        this.logger.log('[真人介入] 已暂停，跳过重复告警');
         return;
       }
 
-      await this.userHostingService.pauseUser(chatId, {
-        source: 'human_intervention',
-        reason: '检测到真人介入聊天自动暂停',
-      });
+      const shared = await this.userHostingService.pauseUser(chatId, pause);
+      if (messageData.acceptedScope && shared !== true) throw new Error('pause_not_shared');
       await this.sendHumanInterventionHandoffAlert(messageData, chatId);
       this.logger.warn(
         `[真人介入] 已自动暂停候选人托管 [${messageData.messageId}], chatId=${chatId}, source=${messageData.source}(${getMessageSourceDescription(messageData.source)})`,
       );
     } catch (error) {
-      const errorMessage = toErrorMessage(error);
-      this.logger.error(
-        `[真人介入] 自动暂停候选人托管失败 [${messageData.messageId}], chatId=${chatId}: ${errorMessage}`,
-      );
+      this.logger.error('[真人介入] 自动暂停候选人托管失败');
+      if (messageData.acceptedScope) throw error;
     }
   }
 
@@ -477,7 +475,11 @@ export class AcceptInboundMessageService {
     if (messageData.messageType !== HUMAN_INTERVENTION_MESSAGE_TYPE) {
       return false;
     }
-    if (!HUMAN_INTERVENTION_SOURCES.has(messageData.source)) {
+    if (
+      messageData.archive
+        ? messageData.archive.historyOnly || messageData.archive.blocker
+        : messageData._sourceInferred || !HUMAN_INTERVENTION_SOURCES.has(messageData.source)
+    ) {
       return false;
     }
     // 仅当真人手打消息内容恰好等于约定暗号「~」时才暂停托管，避免经理正常回复被误判。
@@ -487,8 +489,11 @@ export class AcceptInboundMessageService {
   }
 
   private normalizeHumanInterventionTriggerText(messageData: InboundMessage): string {
-    const text = this.extractDirectTextContent(messageData).trim().normalize('NFKC');
-    return HUMAN_INTERVENTION_TRIGGER_ALIASES.has(text) ? HUMAN_INTERVENTION_TRIGGER_TEXT : text;
+    const text = this.extractDirectTextContent(messageData).trim();
+    return HUMAN_INTERVENTION_TRIGGER_ALIASES.has(text) ||
+      HUMAN_INTERVENTION_TRIGGER_ALIASES.has(text.normalize('NFKC'))
+      ? HUMAN_INTERVENTION_TRIGGER_TEXT
+      : text;
   }
 
   private extractDirectTextContent(messageData: InboundMessage): string {
@@ -522,7 +527,9 @@ export class AcceptInboundMessageService {
         // 沿用原文案：仅把旧版写死的「聚合聊天」按真实来源动态填充。
         titleOverride: '🚨 真人介入聊天，已自动暂停托管',
         alertLabel: '真人介入自动暂停',
-        reason: `检测到真人通过${sourcePhrase}手动发送消息，系统已自动暂停该候选人托管`,
+        reason: messageData.archive
+          ? '检测到企微会话接管指令，已自动暂停当前会话托管'
+          : `检测到真人通过${sourcePhrase}手动发送消息，系统已自动暂停该候选人托管`,
         corpId: messageData.orgId,
         botImId: messageData.imBotId,
         botUserName: messageData.botUserId,

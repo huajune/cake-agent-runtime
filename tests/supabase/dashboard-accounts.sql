@@ -35,10 +35,10 @@ BEGIN
   IF (SELECT count(*) FROM public.tenant_members WHERE user_id IN (h,c) AND NOT disabled) <> 2
   THEN RAISE EXCEPTION 'missing account binding'; END IF;
   PERFORM public.import_dashboard_henan_roster('[{"phone":"+12025550117","name":"Fixture center","hosting_group_id":"test-group"}]');
-  IF NOT EXISTS (SELECT FROM public.tenant_members WHERE user_id=c AND hosting_group_id='test-group')
+  IF NOT EXISTS (SELECT FROM public.dashboard_member_bindings WHERE user_id=c AND hosting_group_id='test-group')
   THEN RAISE EXCEPTION 'lost owner when claiming a pending login'; END IF;
   UPDATE public.tenant_members SET organization='headquarters' WHERE user_id=c;
-  IF EXISTS (SELECT FROM public.tenant_members WHERE user_id=c AND hosting_group_id IS NOT NULL)
+  IF EXISTS (SELECT FROM public.dashboard_member_bindings WHERE user_id=c AND hosting_group_id IS NOT NULL)
   THEN RAISE EXCEPTION 'transferred account kept its old group'; END IF;
   UPDATE public.tenant_members SET organization='henan' WHERE user_id=c;
   BEGIN
@@ -68,7 +68,7 @@ BEGIN
   EXCEPTION WHEN check_violation THEN NULL; END;
   INSERT INTO auth.users(id,email,raw_app_meta_data)
     VALUES(admin_id,'cakeadmin@dashboard.cake.invalid',metadata);
-  IF NOT EXISTS (SELECT FROM public.tenant_members WHERE user_id=admin_id AND login_name='cakeadmin'
+  IF NOT EXISTS (SELECT FROM public.dashboard_member_bindings WHERE user_id=admin_id AND login_name='cakeadmin'
       AND phone IS NULL AND hosting_group_id IS NULL AND organization='headquarters') THEN
     RAISE EXCEPTION 'Missing dedicated administrator'; END IF;
   BEGIN
@@ -93,7 +93,7 @@ BEGIN
   INSERT INTO auth.users(id,phone,raw_app_meta_data) VALUES(uid,'12025550168',
     jsonb_build_object('cake_dashboard_account',jsonb_build_object('member_id',p,'organization','shanghai_recruitment','name','QA Shanghai')));
   PERFORM public.import_dashboard_staff_roster(members,false);
-  IF NOT EXISTS (SELECT FROM public.tenant_members WHERE id=p AND user_id=uid AND phone='+12025550168' AND hosting_group_id='qa-sh')
+  IF NOT EXISTS (SELECT FROM public.dashboard_member_bindings WHERE id=p AND user_id=uid AND phone='+12025550168' AND hosting_group_id='qa-sh')
     THEN RAISE EXCEPTION 'opening a pending member lost the original identity'; END IF;
   BEGIN
     PERFORM public.import_dashboard_staff_roster(jsonb_set(members,'{0,organization}','"headquarters"'),false);

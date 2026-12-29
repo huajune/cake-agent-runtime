@@ -166,15 +166,13 @@ describe('buildSaveImageDescriptionTool', () => {
 
   it('should include imageMessageIds in tool description', () => {
     const builder = buildSaveImageDescriptionTool(mockChatSession as never, ['id-a', 'id-b']);
-    const builtTool = builder(createToolContext());
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    expect((builtTool as any).description).toContain('id-a, id-b');
-    expect((builtTool as any).description).toContain('4-12 个字');
-    expect((builtTool as any).description).toContain('不要描述角色外观');
-    expect((builtTool as any).description).toContain('"品牌ID：" 加原始标题中的实际数字');
-    expect((builtTool as any).description).toContain('薪资及阶梯规则');
-    expect((builtTool as any).description).toContain('班次时间');
+    const { description } = builder(createToolContext());
+    expect(description).toContain('id-a, id-b');
+    expect(description).toContain('4-12 个字');
+    expect(description).toContain('不要描述角色外观');
+    expect(description).toContain('"品牌ID：" 加原始标题中的实际数字');
+    expect(description).toContain('薪资及阶梯规则');
+    expect(description).toContain('班次时间');
   });
 
   it('should handle multiple images independently', async () => {
@@ -282,25 +280,32 @@ describe('buildSaveImageDescriptionTool', () => {
     );
   });
 
-  it('should not append 简历附件 line when image URL is unknown', async () => {
-    const builder = buildSaveImageDescriptionTool(mockChatSession as never, imageMessageIds, {
-      'msg-img-1': MessageType.IMAGE,
-    });
-    const builtTool = builder(createToolContext());
+  it.each([undefined, 'data:image/png;base64,AQID'])(
+    '图片缺少外部链接或仅有内联数据时，简历只保存描述 %#',
+    async (url) => {
+      const builder = buildSaveImageDescriptionTool(
+        mockChatSession as never,
+        imageMessageIds,
+        {
+          'msg-img-1': MessageType.IMAGE,
+        },
+        url ? { 'msg-img-1': url } : undefined,
+      );
+      const builtTool = builder(createToolContext());
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const result = await (builtTool as any).execute({
-      messageId: 'msg-img-1',
-      description: '手写简历，包含姓名与电话',
-    });
+      const result = await builtTool.execute!(
+        { messageId: 'msg-img-1', description: '手写简历，包含姓名与电话' },
+        {} as never,
+      );
 
-    expect(result).toEqual({ success: true });
-    expect(mockChatSession.updateMessageContent).toHaveBeenCalledWith(
-      'msg-img-1',
-      '[图片消息] 手写简历，包含姓名与电话',
-      null,
-    );
-  });
+      expect(result).toEqual({ success: true });
+      expect(mockChatSession.updateMessageContent).toHaveBeenCalledWith(
+        'msg-img-1',
+        '[图片消息] 手写简历，包含姓名与电话',
+        null,
+      );
+    },
+  );
 
   it('should fall back to [图片消息] prefix when messageId is missing from visualMessageTypes', async () => {
     const builder = buildSaveImageDescriptionTool(

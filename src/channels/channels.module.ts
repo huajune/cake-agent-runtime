@@ -1,7 +1,24 @@
+import { StrideAddressService } from './adapters/wecom-stride/stride-addresses.service';
+import { StrideAddresses } from './gateway/contracts/channel-capabilities';
+import { WecomDirectoryController } from './gateway/routing/wecom-directory.controller';
+import { DesktopHost } from './adapters/wecom-peashot/desktop-host.service';
+import { DesktopController } from './adapters/wecom-peashot/desktop.controller';
+import { DesktopLedger } from './adapters/wecom-peashot/desktop-ledger';
+import { PeashotAdapter } from './adapters/wecom-peashot/peashot.adapter';
+import { WecomDelivery } from './gateway/routing/wecom-delivery.service';
+import { ArchiveCursor } from './adapters/wecom-peashot/archive-cursor';
+import { ArchiveSync } from './adapters/wecom-peashot/archive-sync.service';
+import { ArchiveSource } from './adapters/wecom-peashot/archive-source';
+import { ArchiveNotifyController } from './adapters/wecom-peashot/archive-notify.controller';
+import { ChannelIntakeService } from './gateway/ingress/channel-intake.service';
 import {
+  StrideOwnership,
+  DesktopVerification,
   ChannelBotDirectory,
   PendingSourceResolver,
   ArtworkProvider,
+  ArchiveMedia,
+  ArchiveProgress,
 } from './gateway/contracts/channel-capabilities';
 import { BotService } from './adapters/wecom-stride/bot/bot.service';
 import { StrideArtworkService } from './adapters/wecom-stride/stride-artwork.service';
@@ -27,6 +44,7 @@ import { AgentModule } from '@agent/agent.module';
 import { StrideAdapterModule } from './adapters/wecom-stride/stride-adapter.module';
 import { ChannelGatewayService } from './gateway/ingress/channel-gateway.service';
 import { BizMessageModule } from '@biz/message/message.module';
+import { WecomDirectoryService } from '@biz/hosting-config/services/wecom-directory.service';
 import { HostingConfigModule } from '@biz/hosting-config/hosting-config.module';
 import { CandidateBlacklistModule } from '@biz/candidate-blacklist/candidate-blacklist.module';
 import { UserModule } from '@biz/user/user.module';
@@ -59,9 +77,7 @@ import {
   CandidateBlacklistFilterRule,
   ContactTypeFilterRule,
   EmptyContentFilterRule,
-  GroupBlacklistFilterRule,
   PausedUserFilterRule,
-  RoomMessageFilterRule,
   SelfMessageFilterRule,
   SourceMessageFilterRule,
   SupportedMessageTypeFilterRule,
@@ -94,8 +110,46 @@ import {
       defaultJobOptions: MESSAGE_MERGE_JOB_OPTIONS,
     }),
   ],
-  controllers: [MessageIngressController, MessageOpsController],
+  controllers: [
+    WecomDirectoryController,
+    DesktopController,
+    ArchiveNotifyController,
+    MessageIngressController,
+    MessageOpsController,
+  ],
   providers: [
+    DesktopHost,
+    DesktopLedger,
+    PeashotAdapter,
+    WecomDelivery,
+    ArchiveSource,
+    {
+      provide: ArchiveMedia,
+      inject: [ArchiveSource, WecomDirectoryService],
+      useFactory: (source: ArchiveSource, directory: WecomDirectoryService): ArchiveMedia => ({
+        async image(message, id) {
+          const corp = (await directory.read()).corps.find(
+            (c) =>
+              c.corpId === message.archive?.corpId &&
+              c.archiveConnectionId === message.connectionId &&
+              c.revision === message.acceptedScope?.corpRevision,
+          );
+          if (!corp) throw new Error('archive_scope_invalid');
+          return source.image(corp, id);
+        },
+      }),
+    },
+    {
+      provide: DesktopVerification,
+      inject: [DesktopHost],
+      useFactory: (host: DesktopHost): DesktopVerification => ({
+        invalidate: (kind, id) => host.invalidate(kind, id),
+      }),
+    },
+    ArchiveCursor,
+    { provide: ArchiveProgress, useExisting: ArchiveCursor },
+    ArchiveSync,
+    ChannelIntakeService,
     // 主服务
     MessageRuntimeConfigService,
     MessageTraceStoreService,
@@ -103,8 +157,11 @@ import {
     StrideAdapter,
     {
       provide: ChannelRouter,
-      inject: [StrideAdapter],
-      useFactory: (stride: StrideAdapter) => new ChannelRouter([stride], STRIDE_PRIMARY_CONNECTION),
+      inject: [StrideAdapter, WecomDelivery, PeashotAdapter],
+      useFactory: (stride: StrideAdapter, routing: WecomDelivery, desktop: PeashotAdapter) =>
+        new ChannelRouter([stride], STRIDE_PRIMARY_CONNECTION, routing, (id, d) =>
+          desktop.forConnection(id, d),
+        ),
     },
     StrideWebhookService,
     ChannelGatewayService,
@@ -120,14 +177,14 @@ import {
     ContactTypeFilterRule,
     PausedUserFilterRule,
     CandidateBlacklistFilterRule,
-    GroupBlacklistFilterRule,
-    RoomMessageFilterRule,
     SupportedMessageTypeFilterRule,
     EmptyContentFilterRule,
     SimpleMergeService, // 简化版消息聚合（使用 Bull Queue 原生能力）
     DurableReplyDeliveryService,
     ReplyRecoveryService,
     GroupRouteCredentialsService,
+    { provide: StrideAddresses, useClass: StrideAddressService },
+    { provide: StrideOwnership, useExisting: GroupRouteCredentialsService },
     MessageDeliveryService, // 消息发送（统一分段发送和监控）
     TypingPolicyService, // 发送策略（分段/打字延迟）
     MessageCallbackAdapterService, // 消息回调适配器（支持小组级和企业级格式）
@@ -139,6 +196,12 @@ import {
     ReplyWorkflowService, // 回复工作流（调用 Agent → 发送回复）
     MessageProcessingFailureService, // 失败兜底（告警、降级回复）
   ],
-  exports: [ChannelGatewayService, MessageFilterService, MessageProcessor, MessageDeliveryService],
+  exports: [
+    StrideAddresses,
+    ChannelGatewayService,
+    MessageFilterService,
+    MessageProcessor,
+    MessageDeliveryService,
+  ],
 })
 export class ChannelsModule {}

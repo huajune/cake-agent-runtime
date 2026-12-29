@@ -46,6 +46,7 @@ export interface ParsedGroupTag {
 
 /** 群上下文（编排流程中传递） */
 export interface GroupContext {
+  strideScope?: import('@biz/hosting-config/services/stride-senders.service').StrideScope;
   /** 群 wxid（小组级 API 的群 ID） */
   imRoomId: string;
   /** 群名称 */

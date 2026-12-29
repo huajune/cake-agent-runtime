@@ -11,6 +11,7 @@ import { execSync } from 'child_process';
 import * as net from 'net';
 import { createGlobalValidationPipe } from '@infra/server/validation/global-validation-pipe';
 import { sleep } from '@infra/utils/async.util';
+import { HostingBindingsService } from '@biz/center-dashboard/hosting-bindings.service';
 
 /** 应用创建前即可用（Nest Logger 未接管时回落 ConsoleLogger），端口清理阶段共用。 */
 const bootstrapLogger = new Logger('Bootstrap');
@@ -110,6 +111,7 @@ async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { bodyParser: false });
   const bodyLimit = process.env.HTTP_JSON_LIMIT || '20mb';
   app.useBodyParser('json', { limit: bodyLimit });
+  app.useBodyParser('text', { type: ['text/xml', 'application/xml'], limit: '64kb' });
   app.useBodyParser('urlencoded', { limit: bodyLimit, extended: true });
 
   // 启用 CORS
@@ -139,6 +141,10 @@ async function bootstrap() {
   // 从配置服务获取运行环境（端口已在 bootstrap 开头直接读 process.env）
   const configService = app.get(ConfigService);
   const nodeEnv = configService.get<string>('NODE_ENV')!;
+
+  // listen 会初始化 Bull 消费者。旧名册补齐前，不接收或消费 Stride 消息。
+  if (nodeEnv === 'production' && configService.get<string>('READ_ONLY_PREVIEW') !== 'true')
+    await app.get(HostingBindingsService).prepareStride();
 
   await app.listen(port);
 

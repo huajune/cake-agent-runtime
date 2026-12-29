@@ -1,22 +1,31 @@
 .picker {
   display: grid;
-  gap: 6px;
+  gap: 8px;
+
   p {
     margin: 0;
-    font-size: $font-size-sm;
+    padding-inline: 2px;
+    color: $text-muted;
+    font-size: $font-size-xs;
+    line-height: 1.5;
     overflow-wrap: anywhere;
   }
+
   .consent {
     display: flex;
     align-items: flex-start;
     gap: 8px;
     padding: 10px 12px;
-    border-radius: $radius-md;
-    background: $warning-bg;
-    font-size: $font-size-sm;
-    line-height: $line-height-normal;
+    border: 1px solid rgba($warning, 0.25);
+    border-radius: 10px;
+    background: rgba($warning, 0.07);
+    color: $text-body;
+    font-size: $font-size-xs;
+    font-weight: $font-weight-normal;
+    line-height: 1.55;
+
     input {
-      margin-top: 3px;
+      margin-top: 2px;
       accent-color: $primary-dark;
       flex: none;
     }

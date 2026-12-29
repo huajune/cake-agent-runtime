@@ -7,14 +7,12 @@ export default function HostingGroupPicker({
   account,
   selectedId,
   onSelect,
-  required,
 }: {
   groups: ManagedHostingGroup[];
   organization: string;
   account?: DashboardAccount;
   selectedId: string;
   onSelect: (id: string) => void;
-  required: boolean;
 }) {
   const options = groups.filter((g) => !g.tenantId || g.tenantId === organization);
   const selected = options.find((g) => g.id === selectedId);
@@ -26,15 +24,17 @@ export default function HostingGroupPicker({
         <select
           name="groupId"
           aria-label="负责小组"
-          required={required}
           value={selectedId}
           onChange={(e) => onSelect(e.target.value)}
           disabled={!organization}
         >
-          <option value="">{required ? '请选择 Stride 小组' : '暂不绑定'}</option>
+          <option value="">暂不绑定</option>
+          {!selected && selectedId && (
+            <option value={selectedId}>{account?.hostingGroupName || selectedId}（原绑定）</option>
+          )}
           {options.map((g) => (
             <option key={g.id} value={g.id}>
-              {g.name} · {g.bots.length} 个托管号{g.ownerName ? ' · ' + g.ownerName : ''}
+              {g.name}（{g.bots.length} 个企微号）{g.ownerName ? ' · ' + g.ownerName : ''}
             </option>
           ))}
         </select>

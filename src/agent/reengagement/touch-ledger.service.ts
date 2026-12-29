@@ -145,6 +145,19 @@ return 0
     );
   }
 
+  /** 只释放确定未投递的预占。保留终态防止同一锚点再投，不修改已尝试或未知状态。 */
+  async releaseUnsent(key: string): Promise<void> {
+    await this.redis.eval(
+      `if redis.call('GET', KEYS[1]) == '${TOUCH_SLOT_STATE.RESERVED}' then
+         redis.call('SETEX', KEYS[1], ARGV[1], '${TOUCH_SLOT_STATE.FAILED}')
+         return 1
+       end
+       return 0`,
+      [this.slotKey(key)],
+      [this.SLOT_TTL_S],
+    );
+  }
+
   async markSent(key: string, sessionId: string, now: number): Promise<void> {
     // 频控与 session 冷却只数 confirmed sent，避免 shadow/失败投递压制后续真发。
     await this.redis.eval(

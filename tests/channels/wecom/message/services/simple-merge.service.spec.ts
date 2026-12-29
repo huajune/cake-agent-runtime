@@ -34,6 +34,7 @@ describe('SimpleMergeService', () => {
   };
 
   const mockRuntimeConfigService = {
+    isMessageMergeEnabled: jest.fn().mockReturnValue(true),
     getMergeDelayMs: jest.fn(),
     syncSnapshot: jest.fn().mockResolvedValue(undefined),
   };
@@ -107,6 +108,28 @@ describe('SimpleMergeService', () => {
   });
 
   describe('addMessage', () => {
+    it('关闭聚合的存档输入不等静默窗口，重领时也只取一条', async () => {
+      mockRuntimeConfigService.isMessageMergeEnabled.mockReturnValueOnce(false);
+      await service.addMessage({
+        ...validMessageData,
+        archive: { corpId: 'corp', employeeUserId: 'u', msgid: 'm1', seq: '1', historyOnly: false },
+        acceptedScope: { tenantId: 'tenant', queueKey: 'q', revision: 2, corpRevision: 3 },
+      });
+      const [, raw, , time] = mockRedisService.eval.mock.calls[0][2];
+      expect(time).toBe('0');
+      expect(mockMessageQueue.add).toHaveBeenCalledWith(
+        'process',
+        { chatId: 'q' },
+        expect.objectContaining({ delay: 0 }),
+      );
+      mockRedisService.lrange.mockResolvedValueOnce([
+        raw,
+        { ...validMessageData, messageId: 'next' },
+      ]);
+      const { messages } = await service.claimPendingSnapshot('q');
+      expect(messages.map((m) => m.messageId)).toEqual([validMessageData.messageId]);
+    });
+
     it('should push message to Redis and create delayed job', async () => {
       mockRedisService.llen.mockResolvedValue(1);
 

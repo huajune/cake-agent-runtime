@@ -84,7 +84,9 @@ describe('MessageDeliveryService', () => {
     mockTypingPolicyService.calculateDelay.mockReturnValue(0);
     mockActionPermitService.evaluate.mockResolvedValue({ allowed: true });
 
-    jest.spyOn(service as any, 'sleep').mockImplementation(async () => undefined);
+    jest
+      .spyOn(service as unknown as { sleep(ms: number): Promise<void> }, 'sleep')
+      .mockImplementation(async () => undefined);
   });
 
   afterEach(() => {
@@ -93,6 +95,24 @@ describe('MessageDeliveryService', () => {
 
   it('should be defined', () => {
     expect(service).toBeDefined();
+  });
+
+  it('最终许可复查外部联系人黑名单，拒绝后无渠道调用', async () => {
+    mockActionPermitService.evaluate.mockImplementationOnce(async ({ candidateIds }) =>
+      candidateIds.includes('blocked-external')
+        ? { allowed: false, reason: 'candidate_blacklisted' }
+        : { allowed: true },
+    );
+    const result = await service.deliverReply(
+      { content: '样例' },
+      { ...deliveryContext, externalUserId: 'blocked-external' },
+      false,
+    );
+    expect(mockActionPermitService.evaluate).toHaveBeenCalledWith(
+      expect.objectContaining({ candidateIds: [deliveryContext.imContactId, 'blocked-external'] }),
+    );
+    expect(result.skipped).toBe(true);
+    expect(mockMessageSenderService.sendMessage).not.toHaveBeenCalled();
   });
 
   it.each(['提醒面试', '提醒面试\n\n请准时到场'])(
@@ -496,7 +516,7 @@ describe('MessageDeliveryService', () => {
 
       await service.onModuleInit();
 
-      expect((service as any).calculateDelay('第一段消息', true)).toBe(0);
+      expect(service['calculateDelay']('第一段消息', true)).toBe(0);
     });
 
     it('should respect paragraphGapMs as the minimum delay for non-first segments', async () => {
@@ -509,7 +529,7 @@ describe('MessageDeliveryService', () => {
 
       await service.onModuleInit();
 
-      expect((service as any).calculateDelay('短句', false)).toBe(2500);
+      expect(service['calculateDelay']('短句', false)).toBe(2500);
     });
   });
   it.each([undefined, {}, { errcode: '0' }, { success: true }])(

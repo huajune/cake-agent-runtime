@@ -1,3 +1,4 @@
+import { randomUUID, createHash } from 'node:crypto';
 import type { ChatHistoryReadOptions, MemoryChatHistoryMessage } from '@memory/memory.ports';
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -177,6 +178,58 @@ export class ChatSessionService {
    * 返回值：DB 真正新插入了行 → true；否则（被过滤、UNIQUE 冲突、写入失败）→ false。
    * 只有真正新插入时才镜像到短期记忆缓存，消除"重复 messageId 写两遍 list"的竞态。
    */
+  conversation(...args: Parameters<ChatMessageRepository['conversation']>) {
+    return this.chatMessageRepository.conversation(...args);
+  }
+  // 仅串行化相同的消息号。历史表负责跨重启去重，不能用短租约作为游标完成凭证。
+  async withInboundLock(id: string, work: () => Promise<void>): Promise<void> {
+    if (!this.redisService) return work();
+    const key = 'wecom:ingress:' + createHash('sha256').update(id).digest('hex');
+    const owner = randomUUID();
+    if (
+      !(await this.redisService.eval(
+        "return redis.call('SET',KEYS[1],ARGV[1],'NX','EX',120) and 1 or 0",
+        [key],
+        [owner],
+      ))
+    )
+      throw new Error('inbound_claim_pending');
+    try {
+      await work();
+    } finally {
+      await this.redisService.eval(
+        "if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0",
+        [key],
+        [owner],
+      );
+    }
+  }
+  linkStride(message: ChatMessageInput, id: string) {
+    return this.chatMessageRepository.linkStride(message, id);
+  }
+  inboundState(...args: Parameters<ChatMessageRepository['inboundState']>) {
+    return this.chatMessageRepository.inboundState(...args);
+  }
+  async receive(
+    message: ChatMessageInput,
+    version: string,
+    allowReply: boolean,
+    raw?: { msgid: string; seq: string },
+  ) {
+    const receipt = await this.chatMessageRepository.receive(message, version, allowReply, raw);
+    // 写库后进程可能在镜像前中断。仅新行或重新取得入站租约的消息可补齐热缓存。
+    if (!message.identityPending && (receipt.inserted || receipt.claim))
+      await this.appendToShortTermCache(message).catch(async () => {
+        this.logger.warn('入站已持久化，短期记忆写入失败，作废缓存待回填');
+        await this.redisService?.del(buildChatHistoryCacheKey(message.chatId)).catch(() => {});
+      });
+    return receipt;
+  }
+
+  async settleInbound(...args: Parameters<ChatMessageRepository['settleInbound']>): Promise<void> {
+    await this.chatMessageRepository.settleInbound(...args);
+  }
+
   async saveMessage(message: ChatMessageInput): Promise<boolean> {
     const { inserted } = await this.chatMessageRepository.saveChatMessage(message);
     if (inserted) {
@@ -309,21 +362,13 @@ export class ChatSessionService {
 
   private shouldMirrorToShortTermCache(message: ChatMessageInput): boolean {
     if (message.isRoom === true) return false;
-    if (
-      message.role !== 'assistant' &&
-      message.contactType !== undefined &&
-      message.contactType !== 1
-    ) {
-      return false;
-    }
     return Boolean(message.chatId && message.messageId && message.content);
   }
 
   /**
    * 将消息追加到短期记忆 list 缓存。
    *
-   * 幂等性由 DB 的 `chat_messages.message_id` UNIQUE 约束兜底：调用方只在
-   * `saveChatMessage` 返回 `inserted=true` 时才调这里，所以不需要额外去重 key。
+   * 唯一键保证数据库只落一行，Lua 按 messageId 合并并发回填和中断重放。
    *
    * 只追加、不建 key（RPUSHX）：list 只能由 MessageWindowService 的 DB 完整回填创建。
    * key 不存在（新会话 / 刚被 updateMessageContent 作废）时本条不进缓存，下次读取
@@ -353,7 +398,7 @@ export class ChatSessionService {
       { maxMessages: this.shortTermCacheMaxMessages, ttlSeconds: this.shortTermCacheTtlSeconds },
     );
     if (!appended) {
-      this.logger.debug(`短期记忆缓存不存在，跳过追加，待下次读取回填 [${message.messageId}]`);
+      this.logger.debug('短期记忆缓存不存在或已经包含此消息，跳过追加');
     }
   }
 

@@ -90,6 +90,8 @@ const EVENT_LABELS: Record<string, string> = {
 };
 
 const DETAIL_REASON_LABELS: Record<string, string> = {
+  stride_sender_unavailable: '发件企微未通过 Stride 托管或授权检查',
+  stride_sender_or_target_unavailable: '无法核实 Stride 发件企微或客户发送地址',
   sent: '复聊消息已成功发出',
   no_delivery_port: '没有实际投递通道',
   shadow_mode: 'Shadow 模式只生成不发送',

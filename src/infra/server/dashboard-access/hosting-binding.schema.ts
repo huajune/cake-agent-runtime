@@ -1,3 +1,4 @@
+import { corpIdSchema, wecomId } from '@/types/wecom-channel';
 import { z } from 'zod';
 import type { HostingGroupSelection } from '@/types/hosting-binding';
 
@@ -19,3 +20,18 @@ export function readHostingSelection(
     previousOwnerId: value.previousOwnerId ?? null,
   };
 }
+
+export const personalBinding = z.strictObject({
+  corpId: corpIdSchema,
+  employeeUserId: wecomId,
+  previousBotId: wecomId.nullable().optional(),
+});
+export const personalEdit = z.union([
+  personalBinding,
+  z.strictObject({
+    corpId: z.null(),
+    employeeUserId: z.null(),
+    previousBotId: wecomId,
+  }),
+]);
+export type PersonalEdit = z.infer<typeof personalEdit>;

@@ -45,7 +45,7 @@ export class StrideAdapter implements ChannelAdapter {
       try {
         const route = await this.groupCredentials.resolveForRecovery({
           corpId: corpId,
-          accountId: accountId,
+          accountId: primary.strideTarget?.imBotId ?? accountId,
           groupId: primary.groupId,
         });
         if (route) return route;

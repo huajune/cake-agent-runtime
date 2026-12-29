@@ -1,3 +1,4 @@
+import { HostingRevocations } from './hosting-revocations';
 import {
   BadRequestException,
   ConflictException,
@@ -22,13 +23,16 @@ import {
 import type { HostingGroupSelection } from '@/types/hosting-binding';
 
 const ACCOUNT_COLUMNS =
-  'memberId:id,userId:user_id,loginName:login_name,name,organization,tenantRole:tenant_role,tenant:tenants!tenant_members_tenant_fk!inner(name,readsAllTenants:reads_all_tenants),phone,disabled,hostingGroupId:hosting_group_id';
-const TABLE = 'tenant_members';
+  'memberId:id,userId:user_id,loginName:login_name,name,organization,tenantRole:tenant_role,tenant:tenant_summary,phone,disabled,hostingGroupId:hosting_group_id,hostingGroupName:hosting_group_name,peaShotBotId:peashot_bot_im_id,peaShotCorpId:peashot_corp_id,peaShotEmployeeId:peashot_employee_id,wecomDetails:wecom_details';
+const TABLE = 'dashboard_member_bindings';
 
 @Injectable()
 export class DashboardAccountsService {
   private readonly logger = new Logger(DashboardAccountsService.name);
-  constructor(private readonly supabase: SupabaseService) {}
+  constructor(
+    private readonly supabase: SupabaseService,
+    private readonly revocations?: HostingRevocations,
+  ) {}
 
   private get client(): SupabaseClient {
     const client = this.supabase.getSupabaseClient();
@@ -124,6 +128,7 @@ export class DashboardAccountsService {
       password: string;
       memberId?: string;
       hostingBinding?: HostingGroupSelection;
+      peaShotBinding?: { corpId: string; employeeUserId: string };
     },
     actor: string,
   ): Promise<void> {
@@ -147,6 +152,8 @@ export class DashboardAccountsService {
       (input.tenantRole ?? existing?.tenantRole) === TenantRole.TenantAdmin
         ? undefined
         : input.hostingBinding;
+    const personal =
+      (input.tenantRole ?? existing?.tenantRole) !== TenantRole.TenantAdmin && input.peaShotBinding;
     const { data, error } = await this.client.auth.admin.createUser({
       phone: input.phone,
       password: input.password,
@@ -157,10 +164,12 @@ export class DashboardAccountsService {
           organization: input.organization,
           ...(input.tenantRole && { tenant_role: input.tenantRole }),
           ...(memberId && { member_id: memberId }),
+          ...(personal && { peashot_binding: { ...personal, actor } }),
           ...(hostingBinding && { hosting_binding: { ...hostingBinding, actor } }),
         },
       },
     });
+    if (error && personal) throw new ConflictException('开户结果未确认，请刷新名单并核对企微归属');
     if (error && hostingBinding && error.code === 'unexpected_failure')
       throw new ConflictException('开户未完成，请同步 Stride 并核对组织和小组负责人后重试');
     if (error) this.throwAdminError(error);
@@ -198,6 +207,7 @@ export class DashboardAccountsService {
       ban_duration: disabled ? '876000h' : 'none',
     });
     if (error) this.throwAdminError(error);
+    if (disabled && account.memberId) this.revocations?.next(account.memberId);
     if ((await this.find('user_id', userId))?.disabled !== disabled)
       throw new ServiceUnavailableException('暂时无法确认账号状态，请刷新名单后重试');
     this.logger.log(`更新后台账号 actor=${actor} user=${userId} disabled=${disabled}`);

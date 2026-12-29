@@ -128,9 +128,7 @@ export class ImageDescriptionService {
     }
 
     const label = this.kindLabel(kind);
-    this.logger.log(
-      `[触发] 开始${label}描述(异步) [${messageId}], url=${imageUrl.substring(0, 80)}...`,
-    );
+    this.logger.log(`[触发] 开始${label}描述(异步) [${messageId}]`);
 
     const task = this.inTraceContext(messageId, () =>
       this.describeAndUpdate(messageId, imageUrl, kind),
@@ -262,7 +260,7 @@ export class ImageDescriptionService {
     try {
       parsedUrl = new URL(imageUrl);
     } catch {
-      this.logger.warn(`无效的${this.kindLabel(kind)} URL [${messageId}]: ${imageUrl}`);
+      this.logger.warn(`无效的${this.kindLabel(kind)} URL [${messageId}]`);
       return null;
     }
 
@@ -353,9 +351,10 @@ export class ImageDescriptionService {
       );
     }
     const isResumeImage = legacyResume || (kind === MessageType.IMAGE && sheetResume);
-    const content = isResumeImage
-      ? appendResumeAttachmentLine(formatDescription(kind, description), imageUrl)
-      : formatDescription(kind, description);
+    const content =
+      isResumeImage && !imageUrl.startsWith('data:')
+        ? appendResumeAttachmentLine(formatDescription(kind, description), imageUrl)
+        : formatDescription(kind, description);
 
     await this.writeBackDescription(messageId, content, kind, sheet ?? undefined);
 

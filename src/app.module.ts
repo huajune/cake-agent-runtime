@@ -50,6 +50,7 @@ import { CenterDashboardModule } from '@biz/center-dashboard/center-dashboard.mo
     // ==================== 全局配置 ====================
     ConfigModule.forRoot({
       isGlobal: true,
+      ignoreEnvFile: process.env.NODE_ENV === 'test',
       envFilePath: [
         ...(process.env.AGENT_ENV === 'local' ? ['.env.agent.local'] : []),
         '.env.local',

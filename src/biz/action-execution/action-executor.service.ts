@@ -251,15 +251,27 @@ export class ActionExecutorService {
       await this.recordUnsentReply(record);
       return blocked(REPLY_SEGMENT_PRECHECK_PENDING);
     }
-    return this.dispatchAndSettle(record, callbacks, true);
+    return this.dispatchAndSettle(record, callbacks, true, grant.dispatchUntil);
   }
 
   private async dispatchAndSettle<T>(
     claimed: ActionRecord,
     callbacks: ActionCallbacks<T>,
     enforce: boolean,
+    dispatchUntil?: string,
   ): Promise<ActionExecution<T>> {
-    const completion = await this.dispatch(claimed.requestId, callbacks, claimed.mode);
+    const completion = await this.dispatch(
+      claimed.requestId,
+      callbacks,
+      claimed.mode,
+      dispatchUntil && claimed.dispatchAttemptId
+        ? {
+            dispatchUntil,
+            actionId: claimed.actionId,
+            dispatchAttemptId: claimed.dispatchAttemptId,
+          }
+        : undefined,
+    );
     const saved = await this.save(claimed, completion);
     if (completion.status === ACTION_STATE.SUCCEEDED) {
       // A real external success survives both settlement and projection failures.
@@ -342,10 +354,13 @@ export class ActionExecutorService {
     requestId: string,
     callbacks: ActionCallbacks<T>,
     mode: ActionMode,
+    grant?: Parameters<ActionCallbacks<T>['dispatch']>[2],
   ): Promise<ActionCompletion<T>> {
     const startedAt = Date.now();
     try {
-      const result = await callbacks.dispatch(requestId, mode);
+      const result = await (grant
+        ? callbacks.dispatch(requestId, mode, grant)
+        : callbacks.dispatch(requestId, mode));
       if (result.status === ACTION_STATE.SUCCEEDED && !result.evidence.requestTerminated)
         return { ...result, status: ACTION_STATE.UNKNOWN };
       if (

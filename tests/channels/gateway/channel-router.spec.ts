@@ -79,3 +79,17 @@ describe('ChannelRouter', () => {
     expect(() => router.forRecovery(route)).toThrow(ReplyDeferredError);
   });
 });
+
+it.each(['enterprise', 'group'] as const)('业务地址永不替代 %s 原生发送地址', async (api) => {
+  const stride = adapter('stride-primary');
+  const route = new ChannelRouter([stride], stride.connectionId);
+  const business = { ...command, chatId: 'wc_002', imContactId: 'wx_002', _apiType: api };
+  const target = { imBotId: 'platform-B', imContactId: 'SU666', chatId: 'SC888' };
+  await route.sendText(undefined, { ...business, strideTarget: target });
+  expect(stride.sendText).toHaveBeenCalledWith(expect.objectContaining(target));
+  expect(business.chatId).toBe('wc_002');
+  await expect(
+    route.sendText(undefined, { ...business, strideTarget: { imBotId: 'platform-B' } }),
+  ).rejects.toThrow('stride_address_unverified');
+  expect(stride.sendText).toHaveBeenCalledTimes(1);
+});

@@ -6,10 +6,8 @@ import {
   CandidateBlacklistFilterRule,
   ContactTypeFilterRule,
   EmptyContentFilterRule,
-  GroupBlacklistFilterRule,
   MessageFilterRule,
   PausedUserFilterRule,
-  RoomMessageFilterRule,
   SelfMessageFilterRule,
   SourceMessageFilterRule,
   SupportedMessageTypeFilterRule,
@@ -33,8 +31,6 @@ export class MessageFilterService {
     contactTypeFilterRule: ContactTypeFilterRule,
     pausedUserFilterRule: PausedUserFilterRule,
     candidateBlacklistFilterRule: CandidateBlacklistFilterRule,
-    groupBlacklistFilterRule: GroupBlacklistFilterRule,
-    roomMessageFilterRule: RoomMessageFilterRule,
     supportedMessageTypeFilterRule: SupportedMessageTypeFilterRule,
     emptyContentFilterRule: EmptyContentFilterRule,
   ) {
@@ -46,8 +42,6 @@ export class MessageFilterService {
       contactTypeFilterRule,
       pausedUserFilterRule,
       candidateBlacklistFilterRule,
-      groupBlacklistFilterRule,
-      roomMessageFilterRule,
       supportedMessageTypeFilterRule,
       emptyContentFilterRule,
     ];

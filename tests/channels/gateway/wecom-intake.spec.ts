@@ -1,0 +1,702 @@
+import { WecomDirectoryService } from '@biz/hosting-config/services/wecom-directory.service';
+import { randomUUID } from 'node:crypto';
+import { BusinessTenantResolver, runForTenant } from '@infra/supabase/business-tenant';
+import { ChannelIntakeService, canReply } from '@channels/gateway/ingress/channel-intake.service';
+import { ChannelGatewayService } from '@channels/gateway/ingress/channel-gateway.service';
+import { ChatMessageRepository } from '@biz/message/repositories/chat-message.repository';
+import { ChatSessionService } from '@biz/message/services/chat-session.service';
+import { identify, officialMessage } from '@channels/adapters/wecom-peashot/archive-message';
+import {
+  directorySchema,
+  observationFor,
+  deliveryFor,
+  type WecomDirectory,
+} from '@/types/wecom-channel';
+import { STRIDE_PRIMARY_CONNECTION, VERIFIED_HOSTING_ROUTE } from '@/types/hosting-route';
+import { WecomDelivery } from '@channels/gateway/routing/wecom-delivery.service';
+import { ChannelRouter } from '@channels/gateway/routing/channel-router';
+import { archivePage } from '@channels/adapters/wecom-peashot/finance-sdk.types';
+import { MessageCallbackAdapterService } from '@channels/adapters/wecom-stride/ingress/callback-adapter.service';
+import { MessageParser } from '@channels/gateway/utils/message-parser.util';
+import {
+  ContactType,
+  MessageType,
+  MessageSource,
+  type InboundMessage,
+} from '@channels/gateway/contracts/inbound-message';
+import { ActionPermitService } from '@biz/action-permit/services/action-permit.service';
+import { PERMITTED_ACTION } from '@/types/action-permit.types';
+import type { TextCommand } from '@channels/gateway/contracts/channel-adapter';
+import { StrideWebhookService } from '@channels/adapters/wecom-stride/ingress/stride-webhook.service';
+import {
+  ContactTypeFilterRule,
+  SupportedMessageTypeFilterRule,
+  EmptyContentFilterRule,
+  SourceMessageFilterRule,
+} from '@channels/gateway/session/filter-rules/message-filter.rules';
+
+function directory() {
+  const corps = [1, 2, 3].map((i) => ({
+    corpId: 'org' + i,
+    name: 'test',
+    archiveConnectionId: 'archive' + i,
+    revision: 1,
+    credentialRef: 'key' + i,
+  }));
+  return directorySchema.parse({
+    corps,
+    accounts: corps.map((c, i) => ({
+      corpId: c.corpId,
+      imBotId: 'bot' + i,
+      employeeUserId: 'hr01',
+      memberId: randomUUID(),
+      channel: i === 2 ? 'wecom-stride' : 'wecom-peashot',
+      hostingEnabled: i !== 1,
+      memberActive: true,
+      archiveVerified: true,
+      strideVerified: true,
+      tenantId: 'shared',
+      ...(i === 2 && { groupId: 'group' }),
+      revision: 1,
+      effectiveAt: new Date(Date.now() - 3600000).toISOString(),
+    })),
+  });
+}
+function official(d: WecomDirectory, i = 0, msgid = 'same', action = 'send', self = false) {
+  const [from, to] = self ? ['hr01', 'ext'] : ['ext', 'hr01'];
+  const row = {
+    seq: '9007199254740995',
+    msgid,
+    msgtype: action === 'recall' ? 'revoke' : 'text',
+    action,
+    msgtime: Date.now(),
+    roomid: '',
+    from,
+    tolist: [to],
+    text: action === 'recall' ? undefined : { content: 'demo' },
+  };
+  return officialMessage(
+    row,
+    identify(
+      d.corps[i],
+      d.accounts.map((a) => ({ ...a, channel: 'wecom-peashot' as const })),
+      row,
+    ),
+    {
+      external_contact: {
+        name: 'Same',
+        type: 1,
+        external_userid: 'ext',
+        avatar: 'https://example.invalid/a',
+      },
+      follow_user: [{ userid: 'hr01' }],
+    },
+    false,
+  );
+}
+function services() {
+  const d = directory();
+  const db = new Map<string, Record<string, unknown>>();
+  let fail = false;
+  const client = {
+    rpc: (_name: string, p: Record<string, string>) => ({
+      abortSignal: async () => ({
+        data: { chatId: p.p_chat, imContactId: p.p_contact ?? db.get('original')?.im_contact_id },
+      }),
+    }),
+    from: () => {
+      let id: string, values: Record<string, unknown>, operation: string;
+      const q = {
+        upsert: (v: Record<string, unknown>) => {
+          operation = 'insert';
+          values = v;
+          id = String(v.message_id);
+          return q;
+        },
+        select: () => q,
+        update: (v: Record<string, unknown>) => {
+          operation = 'update';
+          values = v;
+          return q;
+        },
+        eq: (key: string, value: string) => {
+          if (key === 'message_id') id = value;
+          return q;
+        },
+        is: () => q,
+        lt: () => q,
+        then: (done: (v: unknown) => void) => void q.maybeSingle().then(done),
+        maybeSingle: async () => {
+          if (fail) return { error: { message: 'offline' } };
+          if (operation === 'insert') {
+            if (db.has(id)) return { data: null };
+            db.set(id, values);
+          }
+          if (operation === 'update') Object.assign(db.get(id), values);
+          return { data: db.get(id) };
+        },
+      };
+      return q;
+    },
+  };
+  const repo = new ChatMessageRepository({ getSupabaseClient: () => client } as never);
+  const history = new ChatSessionService(repo);
+  const append = jest.spyOn(
+    history as unknown as { appendToShortTermCache: () => Promise<void> },
+    'appendToShortTermCache',
+  );
+  const runtime = {
+    isAiReplyEnabled: jest.fn(() => true),
+    syncSnapshot: async () => {},
+    isMessageMergeEnabled: () => true,
+  };
+  const intake = new ChannelIntakeService(
+    { read: async () => d } as never,
+    { resolve: async () => ['shared'] } as never,
+    history,
+    runtime as never,
+    {
+      validate: async (m: InboundMessage) =>
+        new SourceMessageFilterRule().evaluate(m) ??
+        new ContactTypeFilterRule().evaluate(m) ??
+        new SupportedMessageTypeFilterRule().evaluate(m) ??
+        new EmptyContentFilterRule().evaluate(m) ?? { pass: true },
+    } as never,
+  );
+  const enqueue = jest.fn(async (_m: InboundMessage) => {});
+  const filter = new SourceMessageFilterRule();
+  const pipeline = {
+    execute: async (m: InboundMessage, checked?: { historyOnly?: boolean }) => {
+      return { shouldDispatch: !checked?.historyOnly && !m.isSelf && !filter.evaluate(m) };
+    },
+  };
+  const markHistoryStored = jest.fn(async () => {});
+  const gateway = new ChannelGatewayService(
+    { addMessage: enqueue } as never,
+    {} as never,
+    pipeline as never,
+    { markHistoryStored } as never,
+    {} as never,
+    runtime as never,
+    intake,
+  );
+  return {
+    d,
+    history,
+    db,
+    append,
+    markHistoryStored,
+    enqueue,
+    runtime,
+    gateway,
+    intake,
+    fail: (v: boolean) => {
+      fail = v;
+    },
+  };
+}
+
+it('同租户、同员工、同外部 ID、同 msgid 各自入库一次。关闭托管、己方、补历史和媒体只写历史', async () => {
+  const { d, db, gateway, append, enqueue, runtime } = services();
+  const a = official(d),
+    b = official(d, 1);
+  expect(a.chatId).not.toBe(b.chatId);
+  for (const m of [
+    a,
+    b,
+    a,
+    b,
+    official(d, 0, 'self', 'send', true),
+    official(d, 0, 'revoked', 'recall'),
+  ])
+    await gateway.accept(m);
+  const old = official(d, 0, 'backfill');
+  old.archive.historyOnly = true;
+  await gateway.accept(old);
+  const expired = official(d, 0, 'expired');
+  expired.timestamp = String(Date.now() - 600000);
+  await gateway.accept(expired);
+  runtime.isAiReplyEnabled.mockReturnValue(false);
+  const muted = official(d, 0, 'off');
+  await gateway.accept(muted);
+  runtime.isAiReplyEnabled.mockReturnValue(true);
+  d.accounts[1].hostingEnabled = true;
+  await gateway.accept(b);
+  await gateway.accept(muted);
+  expect(db.size).toBe(7);
+  expect(append).toHaveBeenCalledTimes(7);
+  expect(enqueue).toHaveBeenCalledTimes(1);
+  expect(db.get(a.messageId)).toMatchObject({
+    upstream_msgid: 'same',
+    archive_seq: '9007199254740995',
+    source: 'UNKNOWN',
+    tenant_id: 'shared',
+  });
+  d.accounts[0].revision++;
+  expect(canReply(d, a, 'shared')).toBe(false);
+});
+it('写库失败、入队前中断可重放。身份冲突、正文冲突或跨连接时阻断', async () => {
+  const { d, fail, db, append, enqueue, gateway, intake } = services();
+  const m = official(d);
+  fail(true);
+  await expect(gateway.accept(m)).rejects.toThrow('lookup_failed');
+  expect(enqueue).not.toHaveBeenCalled();
+  fail(false);
+  await expect(
+    intake.receive(m, async () => {
+      throw new Error('crash');
+    }),
+  ).rejects.toThrow('crash');
+  await gateway.accept(m);
+  await gateway.accept(m);
+  // 重领时重试热缓存镜像，实际 Redis 列表中的唯一性由 local-stack 验证。
+  expect(append).toHaveBeenCalledTimes(2);
+  expect(enqueue).toHaveBeenCalledTimes(1);
+  await expect(gateway.accept({ ...m, payload: { text: 'changed' } })).rejects.toThrow('conflict');
+  await expect(gateway.accept({ ...m, imContactId: 'wrong' })).rejects.toThrow('conflict');
+  await expect(gateway.accept({ ...m, connectionId: 'archive2' })).rejects.toThrow('untrusted');
+  expect(db.size).toBe(1);
+  expect(db.get(m.messageId).ingress_pending).toBe(false);
+});
+it('Stride 回调保持原 ID，清理伪造属性，关闭托管和己方不派发', async () => {
+  const { d, db, append, enqueue, gateway } = services();
+  const hook = new StrideWebhookService(gateway, undefined, {
+    get: () => 'fixture-token',
+  } as never);
+  const event = {
+    ...official(d, 2),
+    messageId: 'original',
+    botUserId: 'untrusted',
+    token: 'fixture-token',
+    source: MessageSource.MOBILE_PUSH,
+  };
+  await hook.handleMessage({ ...event });
+  await hook.handleMessage({ ...event });
+  await hook.handleMessage({ ...event, messageId: 'manual', isSelf: true });
+  d.accounts[2].hostingEnabled = false;
+  await hook.handleMessage({ ...event, messageId: 'disabled' });
+  expect(db.get('original').hosting_connection_id).toBe('stride-primary');
+  expect(append).toHaveBeenCalledTimes(3);
+  expect(enqueue).toHaveBeenCalledTimes(1);
+  expect(enqueue.mock.calls[0][0].archive).toBeUndefined();
+  expect(enqueue.mock.calls[0][0].botUserId).toBe(d.accounts[2].employeeUserId);
+  expect(enqueue.mock.calls[0][0][VERIFIED_HOSTING_ROUTE].connectionId).toBe('stride-primary');
+});
+it('己方入站中断后重领，成功后不再重复触发人工接管', async () => {
+  const { d, db, intake, append } = services();
+  const m = official(d, 0, 'paused', 'send', true);
+  const pause = jest
+    .fn()
+    .mockRejectedValueOnce(new Error('pause_unavailable'))
+    .mockResolvedValue(undefined);
+  await expect(intake.receive(m, pause)).rejects.toThrow('pause_unavailable');
+  expect(db.get(m.messageId).ingress_pending).toBe(true);
+  await intake.receive(m, pause);
+  await intake.receive(m, pause);
+  expect(pause).toHaveBeenCalledTimes(2);
+  expect(append).toHaveBeenCalledTimes(2);
+  expect(db.get(m.messageId).ingress_pending).toBe(false);
+});
+it('首次为存档补录，即使换实时入口重领也不能追发', async () => {
+  const { d, db, gateway, enqueue } = services();
+  const m = official(d);
+  m.archive.historyOnly = true;
+  await gateway.accept(m);
+  const record = db.get(m.messageId);
+  expect(record.ingress_version).toMatch(/^history\//);
+  Object.assign(record, { ingress_pending: true, ingress_claim: null });
+  m.archive.historyOnly = false;
+  await gateway.accept(m);
+  expect(record.ingress_pending).toBe(false);
+  expect(enqueue).not.toHaveBeenCalled();
+});
+it('按连接分组查询租户后恢复输入顺序', async () => {
+  const rpc = jest.fn((_fn: string, p: { p_connection_id: string; p_events: unknown[] }) => ({
+    abortSignal: async () => ({
+      data: p.p_events.map(() => (p.p_connection_id === 'archive1' ? 'a' : 'b')),
+    }),
+  }));
+  const tenants = new BusinessTenantResolver({ getSupabaseClient: () => ({ rpc }) } as never);
+  expect(
+    await tenants.resolve([
+      { connectionId: 'archive1', at: 1 },
+      { at: 1 },
+      { connectionId: 'archive1', at: 2 },
+    ]),
+  ).toEqual(['a', 'b', 'a']);
+  expect(rpc).toHaveBeenCalledTimes(2);
+});
+it('已登记账号拒绝方向不明的消息，不能用嵌套字段冒充原回执号', async () => {
+  const { d, db, gateway, enqueue } = services();
+  const hook = new StrideWebhookService(gateway, undefined, { get: () => 'test' } as never);
+  const callback = {
+    ...official(d, 2),
+    token: 'test',
+    source: MessageSource.MOBILE_PUSH,
+    payload: { text: 'sample', externalRequestId: 'cake_fake', channelMessageId: 'fake' },
+  };
+  await expect(hook.handleMessage({ ...callback, isSelf: undefined })).rejects.toThrow(
+    'unverified_sender_direction',
+  );
+  expect(db.size).toBe(0);
+  await hook.handleMessage({ ...callback, isSelf: true });
+  expect(db.get(callback.messageId).payload).toEqual({ text: 'sample' });
+  expect(enqueue).not.toHaveBeenCalled();
+  expect(canReply(d, { ...callback, isSelf: true }, 'shared')).toBe(false);
+});
+it('正式账号无需出现在 Stride 名单，成员停用、暂停仍拦截', async () => {
+  const d = directory();
+  const pause = jest.fn(async () => ({ paused: false }));
+  const roster = jest.fn();
+  const gate = new ActionPermitService(
+    { getChatPause: pause } as never,
+    { getAiReplyEnabled: async () => true } as never,
+    { matchBlacklisted: async () => false } as never,
+    { getConfiguredBotList: roster } as never,
+    { read: async () => d } as never,
+  );
+  const check = async () =>
+    (await gate.evaluate({ botImId: 'bot0', chatId: 'chat', action: PERMITTED_ACTION.REPLY }))
+      .allowed;
+  expect(await check()).toBe(true);
+  expect(roster).not.toHaveBeenCalled();
+  pause.mockResolvedValueOnce({ paused: true });
+  expect(await check()).toBe(false);
+  d.accounts[0].memberActive = false;
+  expect(await check()).toBe(false);
+});
+it('同文按账号唯一选路，变更后拦截旧投递，桌面正常返回也不能当作受理', async () => {
+  const d = directory();
+  const stride = jest.fn(),
+    desktop = jest.fn();
+  let frozen = deliveryFor(d, 'bot0', 'shared');
+  const query = {
+    eq: () => query,
+    select: () => query,
+    abortSignal: () => query,
+    single: async () => ({ data: { wecom_route: frozen } }),
+  };
+  const verifyOwnership = jest.fn(async () => true);
+  const routing = new WecomDelivery(
+    { read: async () => d } as never,
+    { getSupabaseClient: () => ({ from: () => query }) } as never,
+    { verifyOwnership },
+  );
+  const router = new ChannelRouter(
+    [{ connectionId: STRIDE_PRIMARY_CONNECTION, sendText: stride } as never],
+    STRIDE_PRIMARY_CONNECTION,
+    routing,
+    () => ({ sendText: desktop }) as never,
+  );
+  const send = (i: number) =>
+    runForTenant('shared', () =>
+      router.sendText(i === 0 ? d.corps[0].archiveConnectionId : STRIDE_PRIMARY_CONNECTION, {
+        ...(i === 2 && { strideTarget: { imBotId: 'bot2', imContactId: 'verified-native' } }),
+        imBotId: d.accounts[i].imBotId,
+        text: 'same',
+        attempt: {
+          turn: { corpId: d.corps[i].corpId, recovery: { tenantId: 'shared' } },
+          recheck: async () => true,
+          dispatchUntil: new Date(Date.now() + 10000).toISOString(),
+        },
+      } as unknown as TextCommand),
+    );
+  await expect(send(0)).rejects.toMatchObject({ unknownResult: true });
+  d.accounts[0].channel = 'wecom-stride';
+  d.accounts[0].revision++;
+  await expect(send(0)).rejects.toThrow('unverified');
+  frozen = deliveryFor(d, 'bot2', 'shared');
+  await send(2);
+  verifyOwnership.mockResolvedValueOnce(false);
+  await expect(send(2)).rejects.toThrow('unverified');
+  verifyOwnership.mockImplementationOnce(async () => {
+    d.accounts[2].hostingEnabled = false;
+    return true;
+  });
+  await expect(send(2)).rejects.toThrow('unverified');
+  expect(stride).toHaveBeenCalledTimes(1);
+  expect(stride).toHaveBeenCalledWith(expect.objectContaining({ imContactId: 'verified-native' }));
+  expect(desktop).toHaveBeenCalledTimes(1);
+});
+
+it('关闭托管仍可先核验只读目标，不能领写任务。撤销成员后读写都停止', () => {
+  const d = directory(),
+    a = d.accounts[1];
+  expect(observationFor(d, a.imBotId, a.tenantId)?.channel).toBe('wecom-peashot');
+  expect(() => deliveryFor(d, a.imBotId, a.tenantId)).toThrow('disabled');
+  a.memberActive = false;
+  expect(() => observationFor(d, a.imBotId, a.tenantId)).toThrow('disabled');
+});
+
+it('开关读取失败仍保存，恢复后不追发。已迁移的小组回调严格核验目录主体', async () => {
+  const { gateway, db, runtime, d, enqueue } = services();
+  const m = official(d);
+  const sync = jest.spyOn(runtime, 'syncSnapshot').mockRejectedValueOnce(new Error('fixture'));
+  await gateway.accept(m);
+  sync.mockRestore();
+  await gateway.accept(m);
+  expect(db.get(m.messageId).ingress_pending).toBe(false);
+  expect(enqueue).not.toHaveBeenCalled();
+  const group = {
+    ...official(d, 2),
+    archive: undefined,
+    orgId: 'group_callback_org',
+    connectionId: STRIDE_PRIMARY_CONNECTION,
+    source: MessageSource.MOBILE_PUSH,
+    [VERIFIED_HOSTING_ROUTE]: { connectionId: STRIDE_PRIMARY_CONNECTION, verifiedCorpId: 'wrong' },
+  };
+  await expect(gateway.accept(group)).rejects.toThrow('invalid_stride_corp');
+  group[VERIFIED_HOSTING_ROUTE].verifiedCorpId = d.corps[2].corpId;
+  await gateway.accept(group);
+  expect(enqueue.mock.calls[0][0].orgId).toBe(d.corps[2].corpId);
+});
+
+it.each(['table', 'bot', 'credential', 'member', 'corp'])(
+  '目录缺失或关系冲突时不回落未迁移路径 %s',
+  async (kind) => {
+    const d = directory();
+    if (kind === 'bot') d.accounts[1].imBotId = d.accounts[0].imBotId;
+    if (kind === 'credential') d.corps[1].credentialRef = d.corps[0].credentialRef;
+    if (kind === 'member') d.accounts[1].memberId = d.accounts[0].memberId;
+    if (kind === 'corp') d.corps.pop();
+    const rpc = jest.fn(() => ({
+      abortSignal: async () => (kind === 'table' ? { error: { code: '42P01' } } : { data: d }),
+    }));
+    const db = { getSupabaseClient: () => ({ rpc }) } as never;
+    const read = new WecomDirectoryService(db);
+    const route = new WecomDelivery(read, db, { verifyOwnership: async () => false });
+    await expect(
+      runForTenant('shared', () =>
+        route.choose(STRIDE_PRIMARY_CONNECTION, { imBotId: 'unregistered' } as TextCommand),
+      ),
+    ).rejects.toThrow('wecom_route_unverified');
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(rpc).toHaveBeenCalledWith('wecom_channel_directory');
+  },
+);
+
+it.each([true, false])(
+  '双来源的独立消息号保留历史，只有选定渠道能触发，官方先到=%s',
+  async (archiveFirst) => {
+    const { d, gateway, db, append, enqueue } = services();
+    const hook = new StrideWebhookService(gateway, undefined, { get: () => 'test' } as never);
+    for (const i of [0, 2]) {
+      const original = official(d, i, 'archive-' + i);
+      const callback = () =>
+        hook.handleMessage({
+          ...original,
+          messageId: 'platform-' + i,
+          token: 'test',
+          source: MessageSource.MOBILE_PUSH,
+        });
+      const archive = () => gateway.accept({ ...original });
+      for (const read of archiveFirst
+        ? [archive, callback, archive, callback]
+        : [callback, archive, callback, archive])
+        await read();
+      expect(db.has(original.messageId)).toBe(true);
+      expect(db.has('platform-' + i)).toBe(i === 2);
+    }
+    expect(db.size).toBe(3);
+    expect(append).toHaveBeenCalledTimes(3);
+    expect(enqueue).toHaveBeenCalledTimes(2);
+    const sameText = official(d, 0, 'different-id');
+    await gateway.accept(sameText);
+    expect(db.size).toBe(4);
+    const unbound = official(d, 0, 'not-bound');
+    d.accounts[0].memberId = undefined;
+    await gateway.accept(unbound);
+    await hook.handleMessage({ ...sameText, token: 'test', messageId: 'unbound-stride' });
+    expect(db.size).toBe(5);
+    expect(enqueue).toHaveBeenCalledTimes(3);
+  },
+);
+
+it('停托仍保存来信和己方，绑定前旧存档重放不重复、不追发', async () => {
+  const { d, gateway, db, enqueue } = services();
+  await gateway.accept(official(d, 1, 'off'));
+  await gateway.accept(official(d, 1, 'mine', 'send', true));
+  const old = official(d, 1, 'late');
+  d.accounts[1].effectiveAt = new Date(Date.now() + 1000).toISOString();
+  await gateway.accept(old);
+  await gateway.accept(old);
+  expect(db.size).toBe(3);
+  expect(enqueue).not.toHaveBeenCalled();
+});
+
+it.each([true, false])(
+  '两个入口提供同一上游消息号，历史与调度均一次，官方先到=%s',
+  async (first) => {
+    const { d, gateway, db, enqueue } = services();
+    const hook = new StrideWebhookService(gateway, undefined, { get: () => 'test' } as never);
+    const original = official(d, 2, 'shared-upstream');
+    const archive = () => gateway.accept({ ...original });
+    const stride = () =>
+      hook.handleMessage({
+        ...original,
+        messageId: 'shared-upstream',
+        token: 'test',
+        source: MessageSource.MOBILE_PUSH,
+      });
+    for (const read of first
+      ? [archive, stride, archive, stride]
+      : [stride, archive, stride, archive])
+      await read();
+    expect(db.size).toBe(1);
+    expect([...db.values()][0]).toMatchObject({
+      upstream_msgid: 'shared-upstream',
+      stride_chat_id: original.chatId,
+    });
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    const queued = enqueue.mock.calls[0][0];
+    expect(queued.messageId).toBe(first ? original.messageId : 'shared-upstream');
+    expect(queued.acceptedScope.sourceMessageId).toBe(first ? 'shared-upstream' : undefined);
+    expect(db.has(queued.messageId)).toBe(true);
+  },
+);
+
+it.each([
+  ['text', MessageType.TEXT, { content: '明天' }, { text: '明天' }],
+  ['image', MessageType.IMAGE, { sdkfileid: 'img' }, { url: 'https://example.invalid/image' }],
+  [
+    'voice',
+    MessageType.VOICE,
+    { sdkfileid: 'v', play_length: 4, text: '可以' },
+    { voiceUrl: 'https://example.invalid/voice', text: '可以', duration: 4 },
+  ],
+  [
+    'file',
+    MessageType.FILE,
+    { sdkfileid: 'f', filename: '简历.pdf', filesize: 42 },
+    { fileUrl: 'https://example.invalid/file', name: '简历.pdf', size: 42 },
+  ],
+  [
+    'location',
+    MessageType.LOCATION,
+    { title: '门店', address: '上海', latitude: 31, longitude: 121 },
+    { name: '门店', address: '上海', latitude: '31', longitude: '121' },
+  ],
+  [
+    'emotion',
+    MessageType.EMOTION,
+    { sdkfileid: 'emoji' },
+    { imageUrl: 'https://example.invalid/emotion' },
+  ],
+  [
+    'weapp',
+    MessageType.MINI_PROGRAM,
+    { title: '职位', description: '岗位' },
+    { title: '职位', description: '岗位' },
+  ],
+] as const)(
+  '两种 Stride 回调与官方 %s 的内容、历史和回复资格对齐',
+  async (kind, type, body, stridePayload) => {
+    const { d, gateway, db, enqueue } = services();
+    const c = d.corps[0];
+    const [row] = archivePage.parse([
+      {
+        seq: '9',
+        msgid: 'msg',
+        msgtime: Date.now(),
+        roomid: '',
+        action: 'send',
+        from: 'ext',
+        tolist: ['hr01'],
+        msgtype: kind,
+        [kind]: body,
+      },
+    ]);
+    const m = officialMessage(
+      row,
+      identify(c, d.accounts, row),
+      {
+        external_contact: {
+          name: 'demo',
+          external_userid: 'ext',
+          avatar: 'https://example.invalid/icon',
+          type: 1,
+        },
+        follow_user: [{ userid: 'hr01' }],
+      },
+      false,
+    );
+    const normalize = new MessageCallbackAdapterService();
+    const common = {
+      token: 'valid-token',
+      chatId: 'chat',
+      contactName: 'guest',
+      isSelf: false,
+      botId: 'bot',
+      source: MessageSource.MOBILE_PUSH,
+      contactType: ContactType.PERSONAL_WECHAT,
+      payload: stridePayload,
+      messageId: 'other',
+      externalUserId: 'ext',
+    };
+    const enterprise = normalize.normalizeCallback({
+      ...common,
+      orgId: c.corpId,
+      imBotId: 'bot2',
+      messageType: type,
+      timestamp: m.timestamp,
+      imContactId: 'guest',
+    });
+    const group = normalize.normalizeCallback({
+      data: {
+        ...common,
+        contactId: 'guest',
+        botWxid: 'bot2',
+        type,
+        timestamp: Number(m.timestamp),
+      },
+    });
+    for (const item of [m, enterprise, group]) {
+      expect(item).toMatchObject({ messageType: type, isSelf: false, timestamp: m.timestamp });
+      expect(MessageParser.extractContent(item).trim()).not.toEqual('');
+    }
+    if (type !== MessageType.FILE)
+      expect(MessageParser.extractContent(m)).toBe(MessageParser.extractContent(enterprise));
+    await gateway.accept(m);
+    expect(db.get(m.messageId)).toMatchObject({
+      message_type: MessageType[type],
+      content: MessageParser.extractContent(m),
+      upstream_msgid: 'msg',
+    });
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    expect(m.archive.blocker).toBe(false);
+  },
+);
+
+it.each([true, false])('历史未完成时调度仅限许可通过的新消息，允许回复=%s', async (allow) => {
+  const { d, gateway, history, enqueue, markHistoryStored } = services();
+  const save = history.receive.bind(history);
+  let release: () => void;
+  const barrier = new Promise<void>((r) => (release = r));
+  jest.spyOn(history, 'receive').mockImplementationOnce(async (...args) => {
+    await barrier;
+    return save(...args);
+  });
+  d.accounts[0].hostingEnabled = allow;
+  let complete = false;
+  const work = gateway.accept(official(d)).then(() => {
+    complete = true;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(history.receive).toHaveBeenCalled();
+  expect(enqueue).toHaveBeenCalledTimes(allow ? 1 : 0);
+  expect(complete).toBe(false);
+  expect(markHistoryStored).not.toHaveBeenCalled();
+  release();
+  await work;
+  expect(markHistoryStored).toHaveBeenCalledTimes(allow ? 1 : 0);
+  expect(complete).toBe(true);
+});
+
+it('外部企微客户保留历史，不触发回复', async () => {
+  const { d, gateway, db, enqueue } = services();
+  const m = official(d);
+  m.contactType = ContactType.ENTERPRISE_WECHAT;
+  await gateway.accept(m);
+  expect(db.size).toBe(1);
+  expect(enqueue).not.toHaveBeenCalled();
+});
