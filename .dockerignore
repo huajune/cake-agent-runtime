@@ -15,3 +15,16 @@ user_token_cache.json
 logs
 *.log
 .DS_Store
+.history
+.pnpm-store
+.tmp
+.scratch
+tmp
+output
+coverage
+**/.env*
+**/private
+**/*.pem
+**/*.key
+**/libWeWorkFinanceSdk*
+**/sdk_*_v*.tgz

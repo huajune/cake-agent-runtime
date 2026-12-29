@@ -1,3 +1,4 @@
+import { STRIDE_PRIMARY_CONNECTION } from '@/types/hosting-route';
 import {
   REPLY_DELIVERY_OUTCOME,
   REPLY_TURN_STATUS,
@@ -78,9 +79,54 @@ export class MessageDeliveryService implements OnModuleInit {
     // Proactive tasks own their lifecycle; ordinary replies first persist delivery ownership.
     const turn =
       context.action === PERMITTED_ACTION.PROACTIVE ? undefined : await this.beginDelivery(context);
-    context = { ...context, replyTurn: turn ?? context.replyTurn };
+    return this.inTurn(context.connectionId, turn, () =>
+      this.deliverOwned(
+        reply,
+        { ...context, replyTurn: turn ?? context.replyTurn },
+        recordMonitoring,
+        turn,
+      ),
+    );
+  }
+
+  // 在领取首段动作前排队，直至整轮结算。不同企微号不共享等待链。
+  private readonly queues = new Map<string, Map<string, Promise<void>>>();
+  private async inTurn<T>(
+    connection: string | undefined,
+    turn: ReplyTurn | undefined,
+    run: () => Promise<T>,
+  ): Promise<T> {
+    if (!turn || !connection || connection === STRIDE_PRIMARY_CONNECTION) return run();
+    const { accountId, logicalTurnId } = turn;
+    const queue = this.queues.get(accountId) ?? new Map<string, Promise<void>>();
+    if (queue.has(logicalTurnId)) throw new ReplyDeferredError('desktop_turn_pending');
+    const previous = Array.from(queue.values()).at(-1);
+    let release: () => void;
+    queue.set(
+      logicalTurnId,
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    this.queues.set(accountId, queue);
+    try {
+      await previous;
+      return await run();
+    } finally {
+      queue.delete(logicalTurnId);
+      if (!queue.size) this.queues.delete(accountId);
+      release();
+    }
+  }
+
+  private async deliverOwned(
+    reply: AgentReply,
+    context: DeliveryContext,
+    recordMonitoring: boolean,
+    turn?: ReplyTurn,
+  ): Promise<DeliveryResult> {
     const startTime = Date.now();
-    const { messageId, contactName } = context;
+    const { messageId } = context;
     let knownResult: DeliveryResult | undefined;
 
     try {
@@ -108,7 +154,7 @@ export class MessageDeliveryService implements OnModuleInit {
           await this.wecomObservability.markDeliveryEnd(messageId, skippedResult);
         }
         this.logger.warn(
-          `[${contactName}] 投递前行动许可拒绝（${denied}），${reply.content.length} 字符回复全部丢弃 (chatId=${context.chatId})`,
+          `投递前行动许可拒绝（${denied}），${reply.content.length} 字符回复全部丢弃 (chatId=${context.chatId})`,
         );
         await this.finishOrdinary(turn, skippedResult, context.onSettled);
         return skippedResult;
@@ -125,9 +171,7 @@ export class MessageDeliveryService implements OnModuleInit {
       if (recordMonitoring) {
         await this.wecomObservability.markDeliveryEnd(messageId, { ...result, totalTime });
       }
-      this.logger.log(
-        `[${contactName}] 消息发送完成，耗时 ${totalTime}ms，发送 ${result.segmentCount} 个片段`,
-      );
+      this.logger.log(`消息发送完成，耗时 ${totalTime}ms，发送 ${result.segmentCount} 个片段`);
 
       await this.finishOrdinary(turn, result, context.onSettled);
       return { ...result, totalTime };
@@ -162,7 +206,7 @@ export class MessageDeliveryService implements OnModuleInit {
         // Preserve accepted text even if its terminal summary still needs local acknowledgement repair.
         throw new DeliveryFailureError(toErrorMessage(settleError), failureResult);
       }
-      this.logger.error(`[${contactName}] 消息发送失败: ${errorMessage}`);
+      this.logger.error(`消息发送失败: ${errorMessage}`);
       throw new DeliveryFailureError(errorMessage, failureResult);
     }
   }
@@ -175,7 +219,15 @@ export class MessageDeliveryService implements OnModuleInit {
 
   async resumeDelivery(turn: ReplyTurn, context: RecoveryDeliveryContext): Promise<ReplyTurn> {
     if (!this.durable) throw new Error('reply_delivery_unavailable');
-    return this.durable.resumeSegments(turn, context);
+    return this.inTurn(context.connectionId, turn, () =>
+      this.durable.resumeSegments(
+        turn,
+        context,
+        context.connectionId && context.connectionId !== STRIDE_PRIMARY_CONNECTION
+          ? (text, i) => this.sleep(this.calculateDelay(text, i === 0))
+          : undefined,
+      ),
+    );
   }
 
   private async beginDelivery(context: DeliveryContext): Promise<ReplyTurn | undefined> {
@@ -190,8 +242,6 @@ export class MessageDeliveryService implements OnModuleInit {
     outboundContent: string,
     context: DeliveryContext,
   ): Promise<DeliveryResult> {
-    const { contactName } = context;
-
     try {
       await this.sendTextSegment(
         context,
@@ -202,7 +252,7 @@ export class MessageDeliveryService implements OnModuleInit {
         () => undefined,
       );
 
-      this.logger.log(`[${contactName}] 单条消息发送成功: "${this.truncate(outboundContent)}"`);
+      this.logger.log(`单条消息发送成功`);
       return {
         success: true,
         segmentCount: 1,
@@ -215,7 +265,7 @@ export class MessageDeliveryService implements OnModuleInit {
       if (error instanceof ReplyDeferredError && context.replyTurn?.recovery.replySegments)
         throw error;
       const errorMessage = toErrorMessage(error);
-      this.logger.error(`[${contactName}] 单条消息发送失败: ${errorMessage}`);
+      this.logger.error(`单条消息发送失败: ${errorMessage}`);
       throw new DeliveryFailureError(errorMessage, {
         success: false,
         segmentCount: 1,
@@ -233,10 +283,9 @@ export class MessageDeliveryService implements OnModuleInit {
     segments: string[],
     context: DeliveryContext,
   ): Promise<DeliveryResult> {
-    const { contactName, chatId } = context;
+    const { chatId } = context;
 
-    this.logger.log(`[${contactName}] 消息触发分段发送，拆分为 ${segments.length} 条消息发送`);
-    this.logger.debug(`[${contactName}] 拆分结果: ${JSON.stringify(segments)}`);
+    this.logger.log(`消息触发分段发送，拆分为 ${segments.length} 条消息发送`);
 
     let successCount = 0;
     const accepted: string[] = [];
@@ -251,9 +300,7 @@ export class MessageDeliveryService implements OnModuleInit {
       const isFirstSegment = i === 0;
 
       const delayMs = this.calculateDelay(segment, isFirstSegment);
-      this.logger.debug(
-        `[${contactName}] 等待 ${delayMs}ms 后发送第 ${i + 1}/${segments.length} 条消息`,
-      );
+      this.logger.debug(`等待 ${delayMs}ms 后发送第 ${i + 1}/${segments.length} 条消息`);
       await this.sleep(delayMs);
 
       // 段间打字延迟 + 段间 paragraph gap 加起来可达数秒，运营在分段过程中点
@@ -267,15 +314,13 @@ export class MessageDeliveryService implements OnModuleInit {
       if (denied) {
         pauseInterrupted = denied;
         this.logger.warn(
-          `[${contactName}] 分段投递期间行动许可拒绝（${denied}），` +
+          `分段投递期间行动许可拒绝（${denied}），` +
             `已发 ${successCount}/${segments.length} 段，丢弃剩余 ${segments.length - i} 段 (chatId=${chatId})`,
         );
         break;
       }
 
-      this.logger.log(
-        `[${contactName}] 发送第 ${i + 1}/${segments.length} 条消息: "${this.truncate(segment)}"`,
-      );
+      this.logger.log(`发送第 ${i + 1}/${segments.length} 条消息`);
 
       try {
         await this.sendTextSegment(
@@ -300,7 +345,7 @@ export class MessageDeliveryService implements OnModuleInit {
         failureReason = error instanceof ReplySendError ? error.failureReason : undefined;
         const errorMessage = toErrorMessage(error);
         this.logger.error(
-          `[${contactName}] 第 ${i + 1}/${segments.length} 条消息发送失败（含重试）: ${errorMessage}`,
+          `第 ${i + 1}/${segments.length} 条消息发送失败（含重试）: ${errorMessage}`,
         );
         break;
       }
@@ -311,7 +356,7 @@ export class MessageDeliveryService implements OnModuleInit {
     }
 
     this.logger.log(
-      `[${contactName}] 分段发送完成，成功 ${successCount}/${segments.length}，失败 ${failedCount}` +
+      `分段发送完成，成功 ${successCount}/${segments.length}，失败 ${failedCount}` +
         (pauseInterrupted ? '，因关托管中断' : ''),
     );
 
@@ -345,7 +390,7 @@ export class MessageDeliveryService implements OnModuleInit {
       action: context.action ?? PERMITTED_ACTION.REPLY,
       botImId: context.imBotId,
       groupId: context.groupId,
-      candidateIds: [context.imContactId],
+      candidateIds: [context.imContactId, context.externalUserId],
     });
     return permit.allowed ? undefined : permit.reason;
   }
@@ -392,6 +437,8 @@ export class MessageDeliveryService implements OnModuleInit {
     for (let attempt = 0; attempt <= SEGMENT_SEND_RETRIES; attempt += 1) {
       try {
         await this.router.sendText(context.connectionId, {
+          strideTarget: context.strideTarget,
+          acceptedScope: context.acceptedScope,
           token,
           imBotId,
           imContactId,
@@ -402,7 +449,7 @@ export class MessageDeliveryService implements OnModuleInit {
           _apiType,
         });
         if (attempt > 0) {
-          this.logger.log(`[${context.contactName}] 单段重试第 ${attempt} 次发送成功`);
+          this.logger.log(`单段重试第 ${attempt} 次发送成功`);
         }
         return;
       } catch (error) {
@@ -410,9 +457,7 @@ export class MessageDeliveryService implements OnModuleInit {
         if (lastError instanceof ReplySendError && !lastError.retryable) throw lastError;
         if (attempt < SEGMENT_SEND_RETRIES) {
           const errorMessage = toErrorMessage(error);
-          this.logger.warn(
-            `[${context.contactName}] 单段发送失败,${SEGMENT_SEND_RETRY_DELAY_MS}ms 后重试: ${errorMessage}`,
-          );
+          this.logger.warn(`单段发送失败,${SEGMENT_SEND_RETRY_DELAY_MS}ms 后重试: ${errorMessage}`);
           await this.sleep(SEGMENT_SEND_RETRY_DELAY_MS * 2 ** attempt);
         }
       }
@@ -449,9 +494,5 @@ export class MessageDeliveryService implements OnModuleInit {
     const base = context.externalRequestId?.trim();
     if (!base) return undefined;
     return segmentCount === 1 ? base : `${base}:segment:${segmentIndex + 1}`;
-  }
-
-  private truncate(text: string, maxLength: number = 50): string {
-    return text.length <= maxLength ? text : `${text.substring(0, maxLength)}...`;
   }
 }

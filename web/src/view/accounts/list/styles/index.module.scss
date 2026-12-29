@@ -25,17 +25,19 @@
     line-height: 1.6;
   }
   :where(a, button, input[type='checkbox']):focus-visible {
-    outline: 2px solid $primary-dark;
+    outline: 2px solid rgba($primary, 0.55);
     outline-offset: 2px;
   }
   > p[role] {
     font-size: $font-size-sm;
     padding: 10px 14px;
     margin-block: 0 $spacing-sm;
-    border-radius: $radius-md;
+    border: 1px solid $border;
+    border-radius: 10px;
     background: $bg-secondary;
   }
   > p[role='alert'] {
+    border-color: rgba($danger, 0.25);
     background: $danger-bg;
     color: $danger-text;
   }
@@ -48,12 +50,16 @@
   gap: 6px;
   padding: 5px 8px;
   border: 0;
-  border-radius: $radius-sm;
+  border-radius: $radius-md;
   background: transparent;
   color: $primary-dark;
   font: inherit;
+  transition:
+    background-color $transition-fast,
+    color $transition-fast,
+    border-color $transition-fast;
   &:where(:hover:not(:disabled)) {
-    background: $bg-secondary;
+    background: $primary-06;
   }
   &:disabled {
     color: $text-muted;
@@ -65,12 +71,20 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: $spacing-sm;
+  gap: 10px;
   button {
     @include controls.action;
   }
   .primary {
     @include button-accent;
+    min-height: 38px;
+    padding: 0 18px;
+    box-shadow: 0 3px 10px $accent-25;
+
+    &:hover:not(:disabled) {
+      transform: translateY(-1px);
+      box-shadow: 0 5px 16px $accent-35;
+    }
   }
 }
 
@@ -79,8 +93,8 @@
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 4px $spacing-md;
-  margin-bottom: $spacing-sm;
+  gap: 6px $spacing-md;
+  margin-bottom: 12px;
   color: $text-secondary;
   font-size: $font-size-xs;
 }
@@ -88,13 +102,17 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 34px;
+  min-height: 32px;
   color: $text-secondary;
   text-decoration: underline;
   text-underline-offset: 4px;
-  text-decoration-color: $border-hover;
+  text-decoration-color: $border-strong;
+  transition:
+    color $transition-fast,
+    text-decoration-color $transition-fast;
   svg {
     flex-shrink: 0;
+    color: $primary;
   }
   &:hover {
     color: $primary-dark;
@@ -105,10 +123,23 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 0 $spacing-sm;
+  gap: 6px 10px;
+  color: $text-muted;
   font-variant-numeric: tabular-nums;
   button {
-    min-height: 34px;
+    min-height: 30px;
+    padding: 0 12px;
+    border: 1px solid $border;
+    border-radius: $radius-full;
+    background: $bg-card;
+    color: $primary-dark;
+    font-size: $font-size-xs;
+    font-weight: $font-weight-medium;
+
+    &:hover:not(:disabled) {
+      background: $bg-secondary;
+      border-color: $border-hover;
+    }
   }
 }
 .organizations {

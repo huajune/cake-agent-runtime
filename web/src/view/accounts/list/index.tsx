@@ -75,7 +75,10 @@ export default function Accounts() {
       <header>
         <div>
           <h1 id="accounts-title">账号管理</h1>
-          <p>组织管理员负责整个组织。组长可绑定一个托管小组，管理组内的托管号。</p>
+          <p>
+            组织管理员负责整个组织。组长可绑定一个 Stride 小组和一个 PeaShot
+            企微号。同一企微号只能绑定一个渠道。
+          </p>
         </div>
         {canManage && (
           <div className={styles.headerActions}>

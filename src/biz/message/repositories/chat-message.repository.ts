@@ -1,3 +1,5 @@
+import { z } from 'zod';
+import { createHash, randomUUID } from 'node:crypto';
 import type { ChatHistoryReadOptions, MemoryChatHistoryMessage } from '@memory/memory.ports';
 import { businessTenant } from '@infra/supabase/business-tenant';
 import type { QueryModifier } from '@infra/supabase/base.repository';
@@ -58,6 +60,240 @@ export class ChatMessageRepository extends BaseRepository {
       const scoped = q.eq('tenant_id', tenant);
       return modifier ? modifier(scoped) : scoped;
     });
+  }
+
+  /** 以数据库唯一键为准。租约只保护保存到入队这段间隔，业务执行权仍由回复账本控制。 */
+  async conversation(
+    tenant: string,
+    bot: string,
+    external: string | null,
+    chat: string,
+    contact?: string,
+  ) {
+    const { data, error } = await this.getClient()
+      .rpc('wecom_conversation', {
+        p_tenant: tenant,
+        p_bot: bot,
+        p_external: external,
+        p_chat: chat,
+        p_contact: contact || null,
+      })
+      .abortSignal(AbortSignal.timeout(3000));
+    if (error) throw new Error('wecom_history_unavailable');
+    const id = z.string().min(1);
+    return z
+      .object({
+        chatId: id,
+        imContactId: id,
+        externalUserId: id.optional(),
+        memoryCorpId: id.optional(),
+      })
+      .nullable()
+      .parse(data);
+  }
+
+  /** 实时入站和已授权的测试历史导入共用同一格式及冲突判据。 */
+  prepareInbound(message: ChatMessageInput, raw?: { msgid: string; seq: string }) {
+    const record = this.toDbRecord(message);
+    const digest = createHash('sha256')
+      .update(
+        JSON.stringify([
+          record.chat_id,
+          record.im_bot_id,
+          record.im_contact_id ?? null,
+          record.role,
+          record.timestamp,
+          record.message_type,
+          record.content,
+          record.external_user_id ?? null,
+          raw?.msgid ?? null,
+          raw?.seq ?? null,
+          record.contact_type ?? null,
+        ]),
+      )
+      .digest('hex');
+    return { ...record, ingress_hash: digest, upstream_msgid: raw?.msgid, archive_seq: raw?.seq };
+  }
+
+  /** 先检查旧行，再并行写新历史和调度。两个来源只按可证实的上游消息号关联。 */
+  async inboundState(
+    message: ChatMessageInput,
+    raw?: { msgid: string; seq: string },
+    otherId?: string,
+  ) {
+    const db = this.getClient();
+    const lookup = async (id: string) => {
+      const { data, error } = await db
+        .from(this.tableName)
+        .select(
+          'message_id,tenant_id,im_bot_id,external_user_id,role,upstream_msgid,archive_seq,hosting_connection_id,stride_chat_id,ingress_pending',
+        )
+        .eq('message_id', id)
+        .maybeSingle();
+      if (error) throw new Error('inbound_lookup_failed');
+      return data;
+    };
+    const existing = await lookup(message.messageId);
+    if (existing) {
+      // 未分配组织时已隔离存档的消息在后续绑定时仍保持原归属，不补发。
+      if (
+        raw &&
+        existing.tenant_id === null &&
+        existing.upstream_msgid === raw.msgid &&
+        existing.hosting_connection_id === message.hostingRoute.connectionId &&
+        !existing.ingress_pending
+      )
+        return { duplicate: true };
+      return { duplicate: false };
+    }
+    if (!otherId || !message.externalUserId) return;
+    const other = await lookup(otherId);
+    if (
+      !other ||
+      other.im_bot_id !== message.imBotId ||
+      other.role !== message.role ||
+      other.tenant_id !== businessTenant() ||
+      other.external_user_id !== message.externalUserId
+    )
+      return;
+    if (raw && other.hosting_connection_id === 'stride-primary') {
+      const { error } = await db
+        .from(this.tableName)
+        .update({ upstream_msgid: raw.msgid, archive_seq: raw.seq })
+        .eq('message_id', otherId)
+        .eq('im_bot_id', message.imBotId);
+      if (error) throw new Error('archive_link_failed');
+      return { duplicate: true };
+    }
+    if (!raw && other.upstream_msgid === message.messageId) {
+      if (other.ingress_pending) throw new Error('inbound_claim_pending');
+      return { duplicate: !!other.stride_chat_id, archiveId: otherId };
+    }
+  }
+
+  async linkStride(message: ChatMessageInput, archiveId: string) {
+    const { error } = await this.getClient()
+      .from(this.tableName)
+      .update({
+        stride_chat_id: message.strideTarget.chatId,
+        stride_im_contact_id: message.strideTarget.imContactId,
+        history_only_reason: message.historyOnlyReason ?? null,
+      })
+      .eq('message_id', archiveId)
+      .eq('im_bot_id', message.imBotId);
+    if (error) throw new Error('stride_link_failed');
+  }
+
+  async receive(
+    message: ChatMessageInput,
+    version: string,
+    allowReply: boolean,
+    raw?: { msgid: string; seq: string },
+  ) {
+    const tenant = businessTenant();
+    if ((!tenant && !message.identityPending) || !message.hostingRoute || !message.imBotId)
+      throw new Error('unverified_message_owner');
+    const record = this.prepareInbound(message, raw);
+    const db = this.getClient();
+    const claim = randomUUID();
+    const deadline = new Date(Date.now() + 120000).toISOString();
+    if (!tenant && message.identityPending) {
+      const { data, error } = await db
+        .from(this.tableName)
+        .upsert(
+          {
+            ...record,
+            tenant_id: null,
+            ingress_pending: false,
+            ingress_version: 'history/' + version,
+          },
+          { onConflict: 'message_id', ignoreDuplicates: true },
+        )
+        .select('message_id')
+        .maybeSingle();
+      if (error) throw new Error('inbound_write_failed');
+      return { inserted: !!data, claim: null, dispatch: false };
+    }
+    const { data, error } = await db
+      .from(this.tableName)
+      .upsert(
+        {
+          ...record,
+          tenant_id: tenant,
+          // 己方消息和补录也可能在写库与镜像之间中断。领取只授予完成入站处理的权利。
+          // 固化首次只存历史的决定，不能因补录进程重启就转成可派发的新消息。
+          ingress_version: allowReply ? version : 'history/' + version,
+          ingress_pending: true,
+          ingress_claim: claim,
+          ingress_expires: deadline,
+        },
+        { onConflict: 'message_id', ignoreDuplicates: true },
+      )
+      .select('message_id')
+      .maybeSingle();
+    if (error) throw new Error('inbound_write_failed');
+    if (data) return { inserted: true, claim, dispatch: allowReply };
+    const { data: row, error: lookup } = await db
+      .from(this.tableName)
+      .select(
+        'ingress_hash,ingress_version,ingress_pending,ingress_claim,role,im_bot_id,chat_id,content,hosting_connection_id',
+      )
+      .eq('message_id', message.messageId)
+      .eq('tenant_id', tenant)
+      .maybeSingle();
+    if (
+      lookup ||
+      !row ||
+      row.hosting_connection_id !== record.hosting_connection_id ||
+      (row.ingress_hash
+        ? row.ingress_hash !== record.ingress_hash
+        : row.im_bot_id !== record.im_bot_id ||
+          row.chat_id !== record.chat_id ||
+          row.role !== record.role ||
+          row.content !== record.content)
+    ) {
+      this.logger.error('入站消息身份或内容冲突，暂停处理');
+      throw new Error('inbound_identity_conflict');
+    }
+    if (!row.ingress_pending) return { inserted: false, claim: null, dispatch: false };
+    const update = db
+      .from(this.tableName)
+      .update({ ingress_claim: claim, ingress_expires: deadline })
+      .eq('message_id', message.messageId)
+      .eq('tenant_id', tenant)
+      .eq('ingress_pending', true);
+    // PostgREST 会把 .or 过滤器再用于 UPDATE RETURNING。按读到的旧凭证做 CAS，
+    // 避免对已更新的新凭证重复应用旧条件，且并发重放只有一个领取人。
+    const condition = row.ingress_claim
+      ? update
+          .eq('ingress_claim', row.ingress_claim)
+          .lt('ingress_expires', new Date().toISOString())
+      : update.is('ingress_claim', null);
+    const { data: claimed, error: failed } = await condition.select('message_id').maybeSingle();
+    if (failed || !claimed) throw new Error('inbound_claim_pending');
+    return { inserted: false, claim, dispatch: allowReply && row.ingress_version === version };
+  }
+
+  async settleInbound(
+    messageId: string,
+    claim: string,
+    done: boolean,
+    reason?: HistoryOnlyReason,
+  ): Promise<void> {
+    const { data, error } = await this.getClient()
+      .from(this.tableName)
+      .update({
+        ingress_pending: !done,
+        ingress_claim: null,
+        ingress_expires: null,
+        ...(reason && { history_only_reason: reason }),
+      })
+      .eq('message_id', messageId)
+      .eq('tenant_id', businessTenant())
+      .eq('ingress_claim', claim)
+      .select('message_id')
+      .maybeSingle();
+    if (error || !data) throw new Error('inbound_receipt_lost');
   }
 
   // ==================== 消息保存 ====================
@@ -327,6 +563,7 @@ export class ChatMessageRepository extends BaseRepository {
       managerName?: string;
       messageType?: string;
       source?: string;
+      channelType?: ChatMessageRecord['channel_type'];
       contactType?: string;
       isSelf?: boolean;
       avatar?: string;
@@ -339,10 +576,15 @@ export class ChatMessageRepository extends BaseRepository {
     }
 
     try {
-      const results = await this.select<ChatMessageRecord>(
-        'message_id,role,content,timestamp,candidate_name,manager_name,message_type,source,contact_type,is_self,avatar,external_user_id,payload',
-        (q) => q.eq('chat_id', chatId).order('timestamp'),
-      );
+      const columns =
+        'message_id,role,content,timestamp,candidate_name,manager_name,message_type,source,contact_type,is_self,avatar,external_user_id,payload,hosting_connection_id';
+      const filter: QueryModifier = (q) => q.eq('chat_id', chatId).order('timestamp');
+      // 仅详情读取兼容旧视图。始终保留原租户范围，已确认的空结果不重查。
+      const results =
+        (await this.selectVisibleMessagesOrNull<ChatMessageRecord>(
+          columns + ',channel_type',
+          filter,
+        )) ?? (await this.select<ChatMessageRecord>(columns, filter));
 
       return results.map((m) => ({
         messageId: m.message_id,
@@ -353,6 +595,8 @@ export class ChatMessageRepository extends BaseRepository {
         managerName: m.manager_name,
         messageType: m.message_type,
         source: m.source,
+        channelType:
+          m.hosting_connection_id === 'stride-primary' ? 'wecom-stride' : (m.channel_type ?? null),
         contactType: m.contact_type,
         isSelf: m.is_self,
         avatar: m.avatar,
@@ -674,6 +918,7 @@ export class ChatMessageRepository extends BaseRepository {
     totalSessions: number;
     totalMessages: number;
     activeSessions: number;
+    byChannel?: Record<string, number>;
   }> {
     if (!this.isAvailable()) {
       return { totalSessions: 0, totalMessages: 0, activeSessions: 0 };
@@ -696,7 +941,13 @@ export class ChatMessageRepository extends BaseRepository {
       }
 
       const stats = result[0];
+      const byChannel = await this.rpc<Record<string, number>>('wecom_message_counts', {
+        p_start: startDate.toISOString(),
+        p_end: endDate.toISOString(),
+        p_tenant: businessTenant() ?? null,
+      }).catch(() => null);
       return {
+        ...(byChannel && !Array.isArray(byChannel) ? { byChannel } : {}),
         totalSessions: parseInt(stats.total_sessions, 10),
         totalMessages: parseInt(stats.total_messages, 10),
         activeSessions: parseInt(stats.active_sessions, 10),
@@ -949,6 +1200,9 @@ export class ChatMessageRepository extends BaseRepository {
         hosting_group_id: message.hostingRoute.groupId,
         hosting_observed_group_id: message.hostingRoute.observedGroupId,
       }),
+      stride_chat_id: message.strideTarget?.chatId,
+      stride_im_contact_id: message.strideTarget?.imContactId,
+      ...(message.identityPending && { history_only_reason: 'wecom_identity_pending' }),
       im_contact_id: message.imContactId,
       contact_type: toStorageContactType(message.contactType),
       is_self: message.isSelf,

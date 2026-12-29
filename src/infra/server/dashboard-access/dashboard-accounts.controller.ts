@@ -16,7 +16,7 @@ import {
 import type { Request } from 'express';
 import { z } from 'zod';
 import { dashboardPasswordSchema } from './dashboard-password.schema';
-import { hostingSelection, readHostingSelection } from './hosting-binding.schema';
+import { personalBinding, hostingSelection, readHostingSelection } from './hosting-binding.schema';
 import { normalizeDashboardPhone, TenantRole } from '@/types/dashboard-account';
 import { DashboardAccessService } from './dashboard-access.service';
 import { DashboardAccountsService } from './dashboard-accounts.service';
@@ -31,6 +31,7 @@ const createSchema = z
     tenantRole: z.enum(TenantRole).optional(),
     memberId: z.uuid().optional(),
     password: dashboardPasswordSchema,
+    peaShotBinding: personalBinding.omit({ previousBotId: true }).optional(),
     hostingBinding: hostingSelection.transform(readHostingSelection).optional(),
   })
   .strict();
@@ -81,8 +82,16 @@ export class DashboardAccountsController {
       throw new BadRequestException(
         '请检查姓名、手机号、所属组织、角色及密码（至少 8 个字符，最多 72 字节）',
       );
-    const { name, phone, password, organization, tenantRole, memberId, hostingBinding } =
-      parsed.data;
+    const {
+      name,
+      phone,
+      password,
+      organization,
+      tenantRole,
+      memberId,
+      hostingBinding,
+      peaShotBinding,
+    } = parsed.data;
     await this.accounts.create(
       {
         name,
@@ -92,6 +101,7 @@ export class DashboardAccountsController {
         ...(tenantRole && { tenantRole }),
         ...(memberId && { memberId }),
         ...(hostingBinding && { hostingBinding }),
+        ...(peaShotBinding && { peaShotBinding }),
       },
       actor,
     );

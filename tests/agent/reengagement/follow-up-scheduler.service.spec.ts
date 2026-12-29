@@ -25,6 +25,7 @@ describe('FollowUpSchedulerService', () => {
   let systemConfig: { getAgentReplyConfig: jest.Mock };
   let tracking: Record<string, jest.Mock>;
   let ledger: { cancelWaitingForHosting: jest.Mock };
+  const forSchedule = jest.fn();
   let service: FollowUpSchedulerService;
 
   beforeEach(() => {
@@ -44,11 +45,19 @@ describe('FollowUpSchedulerService', () => {
       trackStoppedBeforeFire: jest.fn(),
     };
     ledger = { cancelWaitingForHosting: jest.fn().mockResolvedValue(undefined) };
+    forSchedule.mockResolvedValue({
+      imBotId: 'qa-bot',
+      platformId: 'qa-bot',
+      tenantId: 'qa-tenant',
+      revision: 1,
+      groupId: 'group',
+    });
     service = new FollowUpSchedulerService(
       queue as never,
       systemConfig as never,
       tracking as never,
       ledger as never,
+      { forSchedule } as never,
     );
   });
 
@@ -71,6 +80,38 @@ describe('FollowUpSchedulerService', () => {
     return pending;
   };
 
+  it('A、C 进入队列，PeaShot、已停托或无授权的 B 没有触达或预约重排任务', async () => {
+    for (const botImId of ['A', 'B', 'C']) {
+      forSchedule.mockResolvedValueOnce(
+        botImId === 'B'
+          ? undefined
+          : {
+              imBotId: botImId,
+              platformId: botImId,
+              tenantId: 'qa-tenant',
+              groupId: 'g',
+              revision: 1,
+            },
+      );
+      await service.scheduleFollowUp({
+        sessionRef,
+        scenarioCode: 'opening_no_reply',
+        anchorEventId: 'evt-' + botImId,
+        anchorAt: Date.UTC(2026, 5, 24, 2),
+        channelIdentity: { botImId },
+      });
+    }
+    forSchedule.mockResolvedValueOnce(undefined);
+    await service.scheduleBookingResolution({
+      sessionRef,
+      scenarioCode: 'interview_reminder',
+      workOrderId: 1,
+      anchorEventId: 'book',
+      anchorAt: Date.now(),
+      channelIdentity: { botImId: 'B' },
+    });
+    expect(queue.add.mock.calls.map(([, data]) => data.strideScope.imBotId)).toEqual(['A', 'C']);
+  });
   it('does not schedule when reengagement is disabled', async () => {
     systemConfig.getAgentReplyConfig.mockResolvedValue({ reengagementEnabled: false });
 
@@ -113,7 +154,7 @@ describe('FollowUpSchedulerService', () => {
     expect(tracking.trackSuperseded).toHaveBeenCalled();
   });
 
-  it('does not schedule unknown scenarios', async () => {
+ it('does not schedule unknown scenarios', async () => {
     const result = await service.scheduleFollowUp({
       sessionRef,
       scenarioCode: 'not-real' as never,
@@ -219,7 +260,7 @@ describe('FollowUpSchedulerService', () => {
     expect(queue.add).not.toHaveBeenCalled();
   });
 
-  it('does not schedule post-booking follow-ups without an interview time', async () => {
+ it('does not schedule post-booking follow-ups without an interview time', async () => {
     const anchorAt = Date.UTC(2026, 5, 24, 2, 0, 0);
 
     const result = await service.scheduleFollowUp({
@@ -391,6 +432,7 @@ describe('FollowUpSchedulerService', () => {
     expect(queue.add).toHaveBeenCalledWith(
       REENGAGEMENT_JOB_NAME,
       {
+        strideScope: expect.objectContaining({ tenantId: 'qa-tenant', revision: 1 }),
         sessionRef,
         scenarioCode: 'opening_no_reply',
         anchorEventId: 'evt-1',
@@ -448,6 +490,7 @@ describe('FollowUpSchedulerService', () => {
     expect(queue.add).toHaveBeenCalledWith(
       REENGAGEMENT_JOB_NAME,
       {
+        strideScope: expect.objectContaining({ tenantId: 'qa-tenant', revision: 1 }),
         sessionRef,
         scenarioCode: 'interview_reminder',
         workOrderId: 555,

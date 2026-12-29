@@ -1,5 +1,6 @@
 import { StrideAdapter } from '@channels/adapters/wecom-stride/stride.adapter';
 import { ChannelRouter } from '@channels/gateway/routing/channel-router';
+import { ChannelIntakeService } from '@channels/gateway/ingress/channel-intake.service';
 import { ChannelGatewayService } from '@channels/gateway/ingress/channel-gateway.service';
 import { STRIDE_PRIMARY_CONNECTION } from '@/types/hosting-route';
 import { Test, type TestingModule } from '@nestjs/testing';
@@ -52,7 +53,10 @@ import type { RecommendedJobSummary } from '@resolution/job/types';
 import { SessionStateService } from '@memory/short-term/session-state.service';
 import { AlertNotifierService } from '@notification/services/alert-notifier.service';
 import { IncidentReporterService } from '@observability/incidents/incident-reporter.service';
-import { ChannelBotDirectory } from '@channels/gateway/contracts/channel-capabilities';
+import {
+  ArchiveMedia,
+  ChannelBotDirectory,
+} from '@channels/gateway/contracts/channel-capabilities';
 import { MessageSenderService } from '@channels/adapters/wecom-stride/message-sender/message-sender.service';
 import { GroupRouteCredentialsService } from '@channels/adapters/wecom-stride/credentials/group-route-credentials.service';
 import { StrideWebhookService } from '@channels/adapters/wecom-stride/ingress/stride-webhook.service';
@@ -259,6 +263,15 @@ isolated('reply chain with actual PostgreSQL (simulated provider)', () => {
         trackSuperseded: jest.fn(),
       } as never,
       undefined,
+      {
+        forSchedule: async () => ({
+          imBotId: accountId,
+          platformId: accountId,
+          groupId: 'fixture-group',
+          tenantId,
+          revision: 1,
+        }),
+      } as never,
     );
     const tenants = {
       historicalBot: async (id: string) => (id === chatId ? accountId : null),
@@ -305,8 +318,14 @@ isolated('reply chain with actual PostgreSQL (simulated provider)', () => {
         },
         ReplyRecoveryService,
         ReplyWorkflowService,
+        { provide: ArchiveMedia, useValue: { image: jest.fn() } },
         StrideWebhookService,
         ChannelGatewayService,
+        // 本套只装载回合和动作账本。入站持久化与真实 Redis 见 wecom-local-stack.spec.ts。
+        {
+          provide: ChannelIntakeService,
+          useValue: { receive: (_message: InboundMessage, next: () => Promise<void>) => next() },
+        },
         MessageCallbackAdapterService,
         GroupRouteCredentialsService,
         { provide: BusinessTenantResolver, useValue: tenants },
@@ -1018,38 +1037,44 @@ isolated('reply chain with actual PostgreSQL (simulated provider)', () => {
     expect(runInboundTurn).toHaveBeenCalledTimes(2);
   }, 30000);
 
-  it.each(['group chat', 'permission withdrawn'])(
-    'creates no private opening or follow-up after a restart for %s',
-    async (scenario) => {
-      await start();
-      runInboundTurn.mockResolvedValue({
-        kind: 'reply',
-        reply: { text: '你好，方便发一下定位吗' },
-        toolCalls: [],
-      });
-      interruptDelivery(0);
-      await submitInput(
-        'enterprise',
-        scenario === 'group chat' ? { imRoomId: 'fixture-room' } : {},
-      );
-      await restart('execute');
-      if (scenario === 'permission withdrawn') {
-        (module!.get(ActionPermitService).evaluate as jest.Mock).mockResolvedValue({
-          allowed: false,
-          reason: 'user_paused',
-        });
-      }
-      expireOwner();
-      await recoverStoredTurn();
-      expect(databaseState().turn.status).toBe('acked');
-      expect(sendCalls).toHaveLength(scenario === 'group chat' ? 1 : 0);
-      expect(runInboundTurn).toHaveBeenCalledTimes(1);
-      expect(replyEvents()).toEqual([]);
-      expect(queuedCommands.size).toBe(0);
-      expect(queuedFollowUps.size).toBe(0);
-    },
-    30000,
-  );
+  it('rejects a room callback before private processing and leaves nothing to recover', async () => {
+    await start();
+    await module!
+      .get(MessageIngressController)
+      .receiveMessage(incoming('enterprise', { imRoomId: 'fixture-room' }));
+    expect(processCalls).toHaveLength(0);
+    await restart('execute');
+    expect(databaseState()).toMatchObject({ turn: null, actions: [] });
+    expect(runInboundTurn).not.toHaveBeenCalled();
+    expect(sendCalls).toHaveLength(0);
+    expect(replyEvents()).toEqual([]);
+    expect(queuedCommands.size).toBe(0);
+    expect(queuedFollowUps.size).toBe(0);
+  }, 30000);
+
+  it('creates no private opening or follow-up after a restart with permission withdrawn', async () => {
+    await start();
+    runInboundTurn.mockResolvedValue({
+      kind: 'reply',
+      reply: { text: '你好，方便发一下定位吗' },
+      toolCalls: [],
+    });
+    interruptDelivery(0);
+    await submitInput('enterprise');
+    await restart('execute');
+    (module!.get(ActionPermitService).evaluate as jest.Mock).mockResolvedValue({
+      allowed: false,
+      reason: 'user_paused',
+    });
+    expireOwner();
+    await recoverStoredTurn();
+    expect(databaseState().turn.status).toBe('acked');
+    expect(sendCalls).toHaveLength(0);
+    expect(runInboundTurn).toHaveBeenCalledTimes(1);
+    expect(replyEvents()).toEqual([]);
+    expect(queuedCommands.size).toBe(0);
+    expect(queuedFollowUps.size).toBe(0);
+  }, 30000);
 
   it('recognizes all accepted receipts past the deadline and completes the opening without dispatch', async () => {
     await start();

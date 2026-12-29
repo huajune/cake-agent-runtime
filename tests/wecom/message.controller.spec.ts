@@ -37,14 +37,12 @@ describe('MessageController', () => {
     handleSentResult: jest.fn().mockResolvedValue({ success: true }),
   };
   const mockCallbackAdapter = {
-    detectCallbackType: jest.fn().mockReturnValue('enterprise'),
     normalizeCallback: jest.fn().mockReturnValue(normalizedMessage),
   };
   let ingressController: MessageIngressController;
 
   beforeEach(() => {
     jest.clearAllMocks();
-    mockCallbackAdapter.detectCallbackType.mockReturnValue('enterprise');
     mockCallbackAdapter.normalizeCallback.mockReturnValue(normalizedMessage);
     mockMessageService.handleMessage.mockResolvedValue({
       success: true,
@@ -60,8 +58,8 @@ describe('MessageController', () => {
     const rawBody = createEnterpriseMessage({ source: undefined as unknown as MessageSource });
     const result = await ingressController.receiveMessage(rawBody);
 
-    expect(mockCallbackAdapter.detectCallbackType).toHaveBeenCalledWith(rawBody);
     expect(mockCallbackAdapter.normalizeCallback).toHaveBeenCalledWith(rawBody);
+    expect(mockCallbackAdapter.normalizeCallback).toHaveBeenCalledTimes(1);
     expect(mockMessageService.handleMessage).toHaveBeenCalledWith(normalizedMessage);
     expect(result).toEqual({ success: true, message: 'Message received' });
   });

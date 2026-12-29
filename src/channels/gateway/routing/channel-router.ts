@@ -1,3 +1,6 @@
+import { WECOM_API_TYPE } from '@/types/wecom-api.types';
+import { WECOM_CHANNEL, type ChannelDecision } from '@/types/wecom-channel';
+import type { WecomDelivery } from './wecom-delivery.service';
 import { ReplyDeferredError } from '@biz/reply-execution/reply-execution.types';
 import { ReplySendError } from '../delivery/reply-send-error';
 import type { ChannelAdapter, ReplyRoute, TextCommand } from '../contracts/channel-adapter';
@@ -9,6 +12,8 @@ export class ChannelRouter {
   constructor(
     adapters: readonly ChannelAdapter[],
     private readonly legacyConnectionId: string,
+    private readonly routing?: WecomDelivery,
+    private readonly desktop?: (id: string, decision?: ChannelDecision) => ChannelAdapter,
   ) {
     for (const adapter of adapters) {
       if (!adapter.connectionId.trim() || this.adapters.has(adapter.connectionId))
@@ -25,10 +30,12 @@ export class ChannelRouter {
   }
 
   forRecovery(route: ReplyRoute): ChannelAdapter {
-    const adapter = this.lookup(route.primary.connectionId);
+    const id = route.primary.connectionId;
+    const adapter = this.lookup(id) ?? (id ? this.desktop?.(id) : undefined);
     if (
       !adapter ||
-      (route.message && this.lookup(route.message.connectionId) !== adapter) ||
+      (route.message &&
+        (route.message.connectionId ?? this.legacyConnectionId) !== adapter.connectionId) ||
       !adapter.matchesRoute(route)
     ) {
       throw new ReplyDeferredError('recovery_route_identity_mismatch');
@@ -37,8 +44,41 @@ export class ChannelRouter {
   }
 
   async sendText(connectionId: string | undefined, command: TextCommand): Promise<void> {
-    const adapter = this.lookup(connectionId);
+    const decision = await this.routing?.choose(connectionId ?? this.legacyConnectionId, command);
+    const adapter =
+      decision?.channel === WECOM_CHANNEL.PEASHOT
+        ? this.desktop?.(decision.connectionId, decision)
+        : this.lookup(decision?.connectionId ?? connectionId);
     if (!adapter) throw new ReplySendError(false, false, 'unknown_channel_connection');
-    await adapter.sendText(command);
+    if (decision?.channel === WECOM_CHANNEL.PEASHOT) {
+      const r = await adapter.sendText(command);
+      if (
+        !r ||
+        r.outcome !== 'ui_observed' ||
+        !r.permitId ||
+        !r.sessionId ||
+        r.imBotId !== decision.imBotId ||
+        r.externalRequestId !== command.externalRequestId ||
+        r.dispatchAttemptId !== command.attempt?.dispatchAttemptId
+      )
+        throw new ReplySendError(true, false, 'desktop_missing_authoritative_receipt');
+      return;
+    }
+    const { attempt: _, strideTarget, acceptedScope, ...outbound } = command;
+    if (strideTarget) {
+      if (
+        !strideTarget.imBotId ||
+        (command._apiType === WECOM_API_TYPE.GROUP
+          ? !strideTarget.chatId
+          : !strideTarget.imContactId)
+      )
+        throw new ReplySendError(false, false, 'stride_address_unverified');
+      outbound.imBotId = strideTarget.imBotId;
+      outbound.imContactId = strideTarget.imContactId ?? '';
+      outbound.chatId = strideTarget.chatId ?? '';
+    } else if (decision || acceptedScope?.revision)
+      throw new ReplySendError(false, false, 'missing_stride_address');
+
+    await adapter.sendText(outbound);
   }
 }

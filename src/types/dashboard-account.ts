@@ -54,6 +54,19 @@ export interface DashboardAccount {
   tenantRole: TenantRole | null;
   tenant?: Pick<Tenant, 'name'> & { readsAllTenants?: boolean };
   hostingGroupId?: string | null;
+  hostingGroupName?: string | null;
+  peaShotBotId?: string | null;
+  peaShotCorpId?: string | null;
+  peaShotEmployeeId?: string | null;
+  wecomDetails?: Array<{
+    imBotId: string;
+    name: string;
+    corpName: string | null;
+    employeeUserId: string | null;
+    channel: import('./wecom-channel').WecomChannel;
+    strideStatus?: number | null;
+    hostingEnabled: boolean | null;
+  }>;
   phone: string | null;
   disabled: boolean;
 }

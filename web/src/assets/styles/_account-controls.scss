@@ -2,39 +2,56 @@
 
 @mixin action {
   @include button-base;
-  padding-block: 9px;
-  border: 1px solid rgba($lilac, 0.55);
+  min-height: 38px;
+  padding: 0 16px;
+  border: 1px solid $border-strong;
+  border-radius: $radius-lg;
   background: $bg-card;
-  color: $text-data;
+  color: $text-body;
   font-size: $font-size-sm;
+  font-weight: $font-weight-medium;
   line-height: normal;
   transition:
     background-color $transition-fast,
-    border-color $transition-fast;
+    border-color $transition-fast,
+    color $transition-fast,
+    box-shadow $transition-fast;
 
   &:hover:not(:disabled) {
     background: $bg-secondary;
     border-color: $border-hover;
+    color: $text-primary;
+  }
+
+  &:active:not(:disabled) {
+    background: $bg-tint;
   }
 }
 
 @mixin field {
   width: 100%;
   min-width: 0;
-  min-height: 44px;
-  padding: 10px 12px;
-  border: 1px solid $border;
-  border-radius: $radius-md;
+  min-height: 42px;
+  padding: 9px 12px;
+  border: 1px solid $border-strong;
+  border-radius: 10px;
   background: $bg-primary;
   color: $text-primary;
   font: inherit;
   font-size: $font-size-sm;
   font-weight: $font-weight-normal;
   caret-color: $primary-dark;
+  transition:
+    border-color $transition-fast,
+    box-shadow $transition-fast,
+    background-color $transition-fast;
 
   &::placeholder {
     color: $text-placeholder;
     opacity: 1;
+  }
+  &:where(:hover:enabled:not([readonly])) {
+    border-color: $border-hover;
   }
   &[readonly],
   &:disabled {
@@ -45,7 +62,7 @@
   &:focus {
     border-color: $border-focus;
     outline: none;
-    box-shadow: none;
+    box-shadow: 0 0 0 3px $primary-10;
 
     @media (forced-colors: active) {
       outline: 1px solid Highlight;

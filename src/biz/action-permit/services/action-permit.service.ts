@@ -1,7 +1,9 @@
+import { WecomDirectoryService } from '@biz/hosting-config/services/wecom-directory.service';
+import { deliveryFor, WECOM_CHANNEL } from '@/types/wecom-channel';
+import { businessTenant } from '@infra/supabase/business-tenant';
 import { Inject, Injectable } from '@nestjs/common';
 import { UserHostingService } from '@biz/user/services/user-hosting.service';
 import { SystemConfigService } from '@biz/hosting-config/services/system-config.service';
-import { GroupBlacklistService } from '@biz/hosting-config/services/group-blacklist.service';
 import { CandidateBlacklistService } from '@biz/candidate-blacklist/services/candidate-blacklist.service';
 import {
   BOT_ACCOUNT_PROVIDER,
@@ -33,9 +35,9 @@ export class ActionPermitService {
   constructor(
     private readonly hosting: UserHostingService,
     private readonly systemConfig: SystemConfigService,
-    private readonly groups: GroupBlacklistService,
     private readonly blacklist: CandidateBlacklistService,
     @Inject(BOT_ACCOUNT_PROVIDER) private readonly bots: BotAccountProvider,
+    private readonly directory: WecomDirectoryService,
   ) {}
 
   async evaluate(input: ActionPermitInput): Promise<ActionPermit> {
@@ -59,20 +61,35 @@ export class ActionPermitService {
       if (!input.botImId?.trim())
         return { allowed: false, reason: ACTION_DENIAL_REASON.RECEIVING_BOT_NOT_HOSTED };
       const botId = input.botImId.trim();
-      const bots = await this.getRoster();
-      const bot = bots.find((entry) =>
-        [entry.wxid, entry.id, entry.weixin, entry.wecomUserId].some((id) => id?.trim() === botId),
-      );
-      if (!bot) return { allowed: false, reason: ACTION_DENIAL_REASON.RECEIVING_BOT_NOT_HOSTED };
-      // 2026-10-15 业务裁定：小组关闭仅停被动 AI，面试提醒/回访继续。
-      const groupId = input.groupId ?? bot.groupId;
-      if (
-        input.action !== PERMITTED_ACTION.PROACTIVE &&
-        groupId &&
-        (await this.groups.isGroupBlacklisted(groupId))
-      ) {
-        return { allowed: false, reason: ACTION_DENIAL_REASON.GROUP_BLACKLISTED };
-      }
+      const directory = await this.directory.read();
+      const account = directory.accounts.find((a) => a.imBotId === botId);
+      const denied = {
+        allowed: false,
+        reason: ACTION_DENIAL_REASON.RECEIVING_BOT_NOT_HOSTED,
+      } as const;
+      const proactive = input.action === PERMITTED_ACTION.PROACTIVE;
+      if (!account) return denied;
+      if (account.channel === WECOM_CHANNEL.STRIDE) {
+        if (
+          (input.groupId && account.groupId !== input.groupId) ||
+          !account.strideVerified ||
+          !(await this.getRoster()).some(
+            (b) =>
+              b.wxid === (account.strideBotId ?? botId) &&
+              b.groupId === account.groupId &&
+              b.corpId === account.corpId &&
+              b.wecomUserId === account.employeeUserId,
+          )
+        )
+          return denied;
+      } else if (proactive || !account.memberActive || !account.memberId) return denied;
+      if (!proactive && !account.hostingEnabled)
+        return account.channel === WECOM_CHANNEL.STRIDE
+          ? { allowed: false, reason: ACTION_DENIAL_REASON.GROUP_BLACKLISTED }
+          : denied;
+      const tenant = businessTenant();
+      if (tenant === null || !deliveryFor(directory, botId, tenant ?? account.tenantId, proactive))
+        return denied;
       return { allowed: true };
     } catch {
       return { allowed: false, reason: ACTION_DENIAL_REASON.PERMIT_UNAVAILABLE };

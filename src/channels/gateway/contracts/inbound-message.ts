@@ -44,6 +44,7 @@ export interface TextPayload {
  * 注意：企业级回调使用 imageUrl，小组级回调使用 url
  */
 export interface ImagePayload {
+  sdkFileId?: string;
   url?: string; // 图片地址（小组级回调）
   imageUrl?: string; // 压缩图片地址（企业级回调，可能是缩略图）
   size?: number; // 图片大小（字节）
@@ -56,8 +57,9 @@ export interface ImagePayload {
  * 文件消息 Payload (messageType=1)
  */
 export interface FilePayload {
+  sdkFileId?: string;
   name: string; // 文件名
-  fileUrl: string; // 文件下载URL
+  fileUrl?: string; // 文件下载URL
   size: number; // 文件大小（字节）
 }
 
@@ -68,6 +70,7 @@ export interface FilePayload {
  * 注意：企业级回调使用 voiceUrl，小组级回调使用 url
  */
 export interface VoicePayload {
+  sdkFileId?: string;
   url?: string; // 语音地址（小组级回调）
   voiceUrl?: string; // 语音地址（企业级回调）
   wxVoiceUrl?: string; // 微信原始语音地址（silk 格式）
@@ -104,7 +107,8 @@ export interface LocationPayload {
  * 参考文档: https://s.apifox.cn/34adc635-40ac-4161-8abb-8cd1eea9f445/315430967e0
  */
 export interface EmotionPayload {
-  imageUrl: string; // 表情图片地址
+  sdkFileId?: string;
+  imageUrl?: string; // 表情图片地址
 }
 
 /**
@@ -151,6 +155,21 @@ export interface WecomSystemPayload {
 
 /** 适配器归一化后的消息。保留既有队列字段，外部报文由各适配器单独校验。 */
 export interface InboundMessage {
+  /** 仅由受信存档适配器生成。Stride 入口清除所有内部属性。 */
+  strideTarget?: import('@/types/wecom-channel').StrideTarget;
+  memoryCorpId?: string;
+  archive?: import('@/types/wecom-channel').ArchiveIdentity;
+  historyReason?: import('@enums/message-filter.enum').HistoryOnlyReason;
+  acceptedScope?: {
+    tenantId: string;
+    queueKey: string;
+    revision: number;
+    corpRevision: number;
+    /** 存档关闭聚合时按接收顺序逐条处理，不与相邻输入合批。 */
+    single?: true;
+    /** 复用另一来源的历史主键时，归属复核仍用本次回调的原始消息号。 */
+    sourceMessageId?: string;
+  };
   /** 来源连接由接收端填写。旧队列中没有此字段。 */
   connectionId?: string;
   orgId: string; // 企业ID
@@ -237,7 +256,7 @@ export function isTextPayload(type: MessageType, payload: unknown): payload is T
 export function isImagePayload(type: MessageType, payload: unknown): payload is ImagePayload {
   if (type !== MessageType.IMAGE || !payload) return false;
   const p = payload as Record<string, unknown>;
-  return typeof p.url === 'string' || typeof p.imageUrl === 'string';
+  return !!p.sdkFileId || typeof p.url === 'string' || typeof p.imageUrl === 'string';
 }
 
 /**
@@ -245,7 +264,9 @@ export function isImagePayload(type: MessageType, payload: unknown): payload is 
  */
 export function isFilePayload(type: MessageType, payload: unknown): payload is FilePayload {
   return (
-    type === MessageType.FILE && !!payload && typeof (payload as FilePayload).fileUrl === 'string'
+    type === MessageType.FILE &&
+    !!payload &&
+    (!!(payload as FilePayload).sdkFileId || typeof (payload as FilePayload).fileUrl === 'string')
   );
 }
 
@@ -255,7 +276,12 @@ export function isFilePayload(type: MessageType, payload: unknown): payload is F
 export function isVoicePayload(type: MessageType, payload: unknown): payload is VoicePayload {
   if (type !== MessageType.VOICE || !payload) return false;
   const p = payload as Record<string, unknown>;
-  return typeof p.url === 'string' || typeof p.voiceUrl === 'string';
+  return (
+    (typeof p.text === 'string' && !!p.text.trim()) ||
+    !!p.sdkFileId ||
+    typeof p.url === 'string' ||
+    typeof p.voiceUrl === 'string'
+  );
 }
 
 /**
@@ -265,7 +291,8 @@ export function isEmotionPayload(type: MessageType, payload: unknown): payload i
   return (
     type === MessageType.EMOTION &&
     !!payload &&
-    typeof (payload as EmotionPayload).imageUrl === 'string'
+    (!!(payload as EmotionPayload).sdkFileId ||
+      typeof (payload as EmotionPayload).imageUrl === 'string')
   );
 }
 

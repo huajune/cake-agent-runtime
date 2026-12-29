@@ -1,5 +1,4 @@
 import { ReplyTurnsRepository } from '@biz/reply-execution/reply-turns.repository';
-import { toErrorMessage } from '@infra/utils/error.util';
 import { Injectable, Logger, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
@@ -29,16 +28,18 @@ export class StrideWebhookService {
   /**
    * 处理接收到的消息（主入口）
    *
-   * 立即 ACK 语义：托管平台若 callback 未尽快返回 200，会按"超时"规则补发同内容消息
-   * （此前出现过同一"六姐"被补发 3 次的流水）。为避免补发，本方法只做同步打点，
-   * 随后把 runtimeConfig.syncSnapshot → pipeline 过滤 → 分派 全部放到微任务队列里执行，
-   * 普通消息立即 ACK；纳管发送回调须先验证来源并持久化证据。
+   * 确认持久化并完成必要的入队之后才应答。重放按原始消息 ID 对账。
    */
   handleMessage(messageData: InboundMessage) {
     // 外部报文允许扩展字段，不能由来报选择发送连接或声明已通过核验。
     delete messageData[VERIFIED_HOSTING_ROUTE];
+    delete messageData.archive;
+    delete messageData.strideTarget;
+    delete messageData.memoryCorpId;
+    delete messageData.acceptedScope;
+    delete messageData.historyReason;
     messageData.connectionId = STRIDE_PRIMARY_CONNECTION;
-    messageData._receivedAtMs = messageData._receivedAtMs ?? Date.now();
+    messageData._receivedAtMs = Date.now();
     const managed = this.isManagedCallback(messageData);
     if (
       messageData._apiType === WECOM_API_TYPE.GROUP &&
@@ -99,14 +100,19 @@ export class StrideWebhookService {
       message[VERIFIED_HOSTING_ROUTE] = {
         connectionId: STRIDE_PRIMARY_CONNECTION,
         observedGroupId: verified.groupId,
+        ...(message.orgId === 'group_callback_org' && {
+          verifiedCorpId: verified.corpIds.find((id) => id !== 'group_callback_org'),
+        }),
       };
     return verified;
   }
 
   private async appendManagedCallback(message: InboundMessage, corpIds: string[]) {
+    // 必须先确认原消息可归属且没有同 ID 冲突。若追加证据失败，上游重放仍会重试此步骤。
+    const response = await this.acceptMessageAsync(message);
     // Historical group turns may use the legacy namespace or the directory's real corp.
     // Only these server-verified scopes may match an existing persisted request.
-    for (const corpId of new Set(corpIds)) {
+    for (const corpId of new Set([...corpIds, message.orgId])) {
       const matched = await this.replyRecords!.appendCallback({
         corpId,
         accountId: message.imBotId,
@@ -123,30 +129,13 @@ export class StrideWebhookService {
       });
       if (matched) break;
     }
-    return this.acceptMessageAsync(message);
+    return response;
   }
 
-  private acceptMessageAsync(messageData: InboundMessage, verifyGroup = false) {
-    void this.processMessageAsync(messageData, verifyGroup).catch((error) => {
-      const errorMessage = toErrorMessage(error);
-      this.logger.error(`[异步消息处理] messageId=${messageData.messageId} 失败: ${errorMessage}`);
-    });
-
+  private async acceptMessageAsync(message: InboundMessage, verifyGroup = false) {
+    if (verifyGroup) await this.verifyGroupRoute(message);
+    await this.gateway.accept(message);
     return { success: true, message: 'Message received' };
-  }
-
-  private async processMessageAsync(
-    messageData: InboundMessage,
-    verifyGroup: boolean,
-  ): Promise<void> {
-    if (verifyGroup) {
-      try {
-        await this.verifyGroupRoute(messageData);
-      } catch {
-        this.logger.warn('无法核实小组回调来源，本条历史记录的租户待核对');
-      }
-    }
-    await this.gateway.accept(messageData);
   }
 
   /**

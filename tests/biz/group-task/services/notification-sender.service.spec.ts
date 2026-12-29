@@ -1,3 +1,17 @@
+import { StrideSenders } from '@biz/hosting-config/services/stride-senders.service';
+const senders = {
+  current: jest.fn(
+    async (ids: string[]) =>
+      new Map(
+        ids.map((id) => [
+          id,
+          { imBotId: id, platformId: id, tenantId: 't', groupId: 'g', revision: 1 },
+        ]),
+      ),
+  ),
+  match: StrideSenders.prototype.match,
+  resolve: jest.fn(async (id: string) => ({ platformId: id })),
+};
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { NotificationSenderService } from '@biz/group-task/services/notification-sender.service';
@@ -23,6 +37,13 @@ describe('NotificationSenderService', () => {
     chatId: 'chat-1',
   };
 
+  it('发送端在最后一步复核原发件号，撤权不调用 Stride', async () => {
+    senders.resolve.mockResolvedValueOnce(undefined as never);
+    await expect(service.sendTextToGroup(mockGroup, 'test', false)).rejects.toThrow(
+      'stride_sender_revoked',
+    );
+    expect(messageSenderService.sendMessage).not.toHaveBeenCalled();
+  });
   const mockResult: TaskExecutionResult = {
     type: GroupTaskType.ORDER_GRAB,
     totalGroups: 5,
@@ -38,6 +59,7 @@ describe('NotificationSenderService', () => {
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
+        { provide: StrideSenders, useValue: senders },
         NotificationSenderService,
         {
           provide: ConfigService,
@@ -185,6 +207,7 @@ describe('NotificationSenderService', () => {
         } as unknown as ConfigService,
         messageSenderService,
         opsNotifierService,
+        senders as never,
       );
       const delaySpy = jest
         .spyOn(delayedService as never, 'delay')
@@ -215,6 +238,7 @@ describe('NotificationSenderService', () => {
         } as unknown as ConfigService,
         messageSenderService,
         opsNotifierService,
+        senders as never,
       );
       const delaySpy = jest
         .spyOn(delayedService as never, 'delay')

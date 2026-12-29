@@ -1,3 +1,4 @@
+import { StrideSenders } from '@biz/hosting-config/services/stride-senders.service';
 import { retainedJobs } from '@infra/queue/queue-policy';
 import { RedisLeaseService } from '@infra/queue/redis-lease.service';
 import { QueueFailureService } from '@infra/queue/queue-failure.service';
@@ -86,6 +87,7 @@ export class GroupTaskProcessor implements OnModuleInit {
     private readonly partTimeJobStrategy: PartTimeJobStrategy,
     private readonly storeManagerStrategy: StoreManagerStrategy,
     private readonly workTipsStrategy: WorkTipsStrategy,
+    private readonly senders: StrideSenders,
     @Optional()
     private readonly exceptionNotifier?: IncidentReporterService,
   ) {
@@ -173,28 +175,36 @@ export class GroupTaskProcessor implements OnModuleInit {
 
     this.logger.log(`[plan] 开始排程 type=${type} exec=${execId} trigger=${trigger}`);
 
-    const groups = await this.groupResolver.resolveGroups(strategy.tagPrefix, {
+    const selected = await this.groupResolver.resolveGroups(strategy.tagPrefix, {
       forceRefresh: true,
+    });
+    const permitted = await this.senders.current(selected.map((g) => g.imBotId));
+    const groups = selected.flatMap((group) => {
+      const sender = this.senders.match(permitted, group.imBotId);
+      if (!sender || sender.platformId !== group.imBotId) return [];
+      const { tenantId, imBotId, platformId, groupId, revision } = sender;
+      return [{ ...group, strideScope: { tenantId, imBotId, platformId, groupId, revision } }];
     });
     if (groups.length === 0) {
       this.logger.warn(`[plan] 未找到匹配群 (tagPrefix=${strategy.tagPrefix})`);
       // 线上有过"群一个都取不到"但一直没被发现的情况：通常是 GROUP_TASK_TOKENS
       // 某一段 token 失效、room label 被抹掉、或缓存污染。必须告警出来。
-      this.exceptionNotifier?.notifyAsync({
-        source: {
-          subsystem: 'group-task',
-          component: 'GroupTaskProcessor',
-          action: 'plan',
-          trigger,
-        },
-        code: 'group_task.no_groups_resolved',
-        summary: `${type} 未找到任何目标群 (tagPrefix=${strategy.tagPrefix}) exec=${execId}`,
-        error: new Error('resolveGroups returned empty'),
-        severity: AlertLevel.ERROR,
-        scope: { scenario: type },
-        diagnostics: { payload: { execId, tagPrefix: strategy.tagPrefix, trigger } },
-        dedupe: { key: `group_task.no_groups_resolved:${type}:${timeSlot ?? 'default'}` },
-      });
+      if (!selected.length)
+        this.exceptionNotifier?.notifyAsync({
+          source: {
+            subsystem: 'group-task',
+            component: 'GroupTaskProcessor',
+            action: 'plan',
+            trigger,
+          },
+          code: 'group_task.no_groups_resolved',
+          summary: `${type} 未找到任何目标群 (tagPrefix=${strategy.tagPrefix}) exec=${execId}`,
+          error: new Error('resolveGroups returned empty'),
+          severity: AlertLevel.ERROR,
+          scope: { scenario: type },
+          diagnostics: { payload: { execId, tagPrefix: strategy.tagPrefix, trigger } },
+          dedupe: { key: `group_task.no_groups_resolved:${type}:${timeSlot ?? 'default'}` },
+        });
       const emptyMeta: GroupTaskMetaSnapshot = {
         execId,
         type,
@@ -313,7 +323,7 @@ export class GroupTaskProcessor implements OnModuleInit {
       timeSlot,
       dryRun,
       groupKey,
-      targets,
+      targets: planned,
       totalGroups,
       sendDelayMs,
       execDate,
@@ -321,6 +331,14 @@ export class GroupTaskProcessor implements OnModuleInit {
     const strategy = this.strategies[type];
     if (!strategy) {
       throw new Error(`[prepare] 未知任务类型: ${type}`);
+    }
+    const current = await this.senders.current(planned.map((t) => t.group.imBotId));
+    const targets: SendTarget[] = [];
+    for (const target of planned) {
+      const { group } = target;
+      const sender = this.senders.match(current, group.imBotId, group.strideScope);
+      if (sender && sender.platformId === group.imBotId) targets.push(target);
+      else await this.skipSender(execId, groupKey, group);
     }
     if (targets.length === 0) return;
 
@@ -404,6 +422,16 @@ export class GroupTaskProcessor implements OnModuleInit {
 
   // ==================== Send ====================
 
+  private async skipSender(execId: string, groupKey: string, group: GroupContext) {
+    await this.writeGroupResult(execId, group.imRoomId, {
+      groupKey,
+      groupName: group.groupName,
+      status: GROUP_TASK_SEND_STATUS.SKIPPED,
+      summary: '发件号已停托或 Stride 授权失效',
+      updatedAt: Date.now(),
+    });
+  }
+
   private async handleSend(job: Job<SendJobData>): Promise<void> {
     const { execId, type, dryRun, group, groupKey, msgRedisKey, execDate, timeSlot, sendDelayMs } =
       job.data;
@@ -480,6 +508,10 @@ export class GroupTaskProcessor implements OnModuleInit {
           summary: '群已不再匹配抢单群标签',
           updatedAt: Date.now(),
         });
+        return;
+      }
+      if ((await this.senders.resolve(botId, group.strideScope))?.platformId !== botId) {
+        await this.skipSender(execId, groupKey, group);
         return;
       }
       if (!dryRun) {

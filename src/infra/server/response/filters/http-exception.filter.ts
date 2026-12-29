@@ -84,19 +84,23 @@ export class HttpExceptionFilter implements ExceptionFilter {
       };
     }
 
+    // 存档回调 URL 带签名与加密回显，避免进入日志、告警或错误响应。
+    const safeUrl = request.url?.includes('/channels/wecom-peashot/archive/')
+      ? request.url.split('?')[0]
+      : request.url;
     // 记录错误日志
     let stack: string | undefined;
     if (exception instanceof Error) {
       stack = exception.stack;
     }
-    this.logger.error(`[${request.method}] ${request.url} - ${status} ${code}: ${message}`, stack);
+    this.logger.error(`[${request.method}] ${safeUrl} - ${status} ${code}: ${message}`, stack);
 
     if (status >= HttpStatus.INTERNAL_SERVER_ERROR) {
       this.exceptionNotifier?.notifyAsync({
         source: {
           subsystem: 'server',
           component: 'HttpExceptionFilter',
-          action: `${request.method} ${request.url}`,
+          action: `${request.method} ${safeUrl}`,
           trigger: 'http',
         },
         code: 'server.http_exception',
@@ -108,14 +112,14 @@ export class HttpExceptionFilter implements ExceptionFilter {
             status,
             code,
             method: request.method,
-            url: request.url,
+            url: safeUrl,
           },
         },
       });
     }
 
     // 返回标准错误响应
-    const errorResponse = createErrorResponse(code, message, details, request.url);
+    const errorResponse = createErrorResponse(code, message, details, safeUrl);
 
     response.status(status).json(errorResponse);
   }

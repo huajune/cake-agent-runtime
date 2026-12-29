@@ -40,6 +40,15 @@ export interface ChatHistoryCacheLimits {
  * ARGV: [maxMessages, ttlSeconds, payload]；返回 false 表示 key 不存在、未追加。
  */
 const APPEND_SCRIPT = `
+  -- DB 已提交后可能在镜像前崩溃，也可能已由并发的全量回填包含。
+  -- 同一个有界 list 内按消息号原子检查，不能用另一个有独立 TTL 的标记。
+  local message = cjson.decode(ARGV[3])
+  if message.messageId then
+    for _, raw in ipairs(redis.call("LRANGE", KEYS[1], -tonumber(ARGV[1]), -1)) do
+      local ok, existing = pcall(cjson.decode, raw)
+      if ok and type(existing) == "table" and existing.messageId == message.messageId then return 0 end
+    end
+  end
   local n = redis.call("RPUSHX", KEYS[1], ARGV[3])
   if n == 0 then return 0 end
   redis.call("LTRIM", KEYS[1], -tonumber(ARGV[1]), -1)

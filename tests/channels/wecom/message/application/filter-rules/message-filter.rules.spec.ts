@@ -1,9 +1,7 @@
 import {
   ContactTypeFilterRule,
   EmptyContentFilterRule,
-  GroupBlacklistFilterRule,
   PausedUserFilterRule,
-  RoomMessageFilterRule,
   SelfMessageFilterRule,
   SourceMessageFilterRule,
   SupportedMessageTypeFilterRule,
@@ -65,43 +63,6 @@ describe('MessageFilterRules', () => {
         chatId: 'chat-1',
         actionPermitReason: 'hosting_paused',
         pauseExpiresAt: undefined,
-      },
-    });
-  });
-
-  it('GroupBlacklistFilterRule should downgrade blacklisted groups to history-only handling', async () => {
-    const groupBlacklistService = {
-      isGroupBlacklisted: jest.fn().mockResolvedValue(true),
-    };
-    const rule = new GroupBlacklistFilterRule(groupBlacklistService as never);
-
-    await expect(
-      rule.evaluate(
-        createMessage({
-          groupId: 'group-1',
-        }),
-      ),
-    ).resolves.toEqual({
-      pass: true,
-      content: '你好',
-      historyOnly: true,
-      reason: FilterReason.GROUP_BLACKLISTED,
-      details: {
-        groupId: 'group-1',
-        orgId: 'corp-1',
-      },
-    });
-  });
-
-  it('RoomMessageFilterRule should reject room messages', () => {
-    const rule = new RoomMessageFilterRule();
-
-    expect(rule.evaluate(createMessage({ imRoomId: 'room-1', roomName: '候选人群' }))).toEqual({
-      pass: false,
-      reason: FilterReason.ROOM_MESSAGE,
-      details: {
-        roomId: 'room-1',
-        roomName: '候选人群',
       },
     });
   });

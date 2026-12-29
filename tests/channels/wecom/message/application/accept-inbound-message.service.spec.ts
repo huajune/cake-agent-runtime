@@ -48,12 +48,32 @@ describe('AcceptInboundMessageService', () => {
   const userHostingService = {
     isAnyPaused: jest.fn(),
     pauseUser: jest.fn(),
+    confirmHandoffPause: jest.fn(),
   };
   const generalHandoffNotifier = {
     notify: jest.fn(),
   };
-  const groupBlacklistService = {
-    isGroupBlacklisted: jest.fn(),
+  const account = {
+    imBotId: 'im-bot-1',
+    channel: 'wecom-stride',
+    corpId: 'corp-1',
+    groupId: 'group',
+    strideVerified: true,
+    memberId: 'member',
+    memberActive: true,
+    archiveVerified: true,
+    hostingEnabled: true,
+    revision: 1,
+    tenantId: 'test',
+    effectiveAt: new Date(0).toISOString(),
+  };
+  const directory = {
+    read: jest.fn(async () => ({
+      accounts: [account],
+      corps: [
+        { corpId: 'corp-1', archiveConnectionId: 'archive', revision: 1, credentialRef: 'key' },
+      ],
+    })),
   };
 
   let service: AcceptInboundMessageService;
@@ -82,9 +102,10 @@ describe('AcceptInboundMessageService', () => {
     llm.supportsVisionInput.mockReturnValue(true);
     session.recordCandidateActivity.mockResolvedValue(undefined);
     userHostingService.isAnyPaused.mockResolvedValue({ paused: false });
-    userHostingService.pauseUser.mockResolvedValue(undefined);
+    userHostingService.pauseUser.mockResolvedValue(true);
     generalHandoffNotifier.notify.mockResolvedValue(true);
-    groupBlacklistService.isGroupBlacklisted.mockResolvedValue(false);
+    account.hostingEnabled = true;
+    account.channel = 'wecom-stride';
     imageDescription.resolveArtworkUrl.mockImplementation((_id: string, url: string) =>
       Promise.resolve(url),
     );
@@ -100,7 +121,7 @@ describe('AcceptInboundMessageService', () => {
       opsEventsRecorder as never,
       userHostingService as never,
       generalHandoffNotifier as never,
-      groupBlacklistService as never,
+      directory as never,
     );
   });
 
@@ -185,6 +206,40 @@ describe('AcceptInboundMessageService', () => {
     );
   });
 
+  it('只在本机暂停不能确认入站，回调重放需核实共享暂停且不重复告警', async () => {
+    const message = createMessage({
+      isSelf: true,
+      source: MessageSource.MOBILE_PUSH,
+      payload: { text: '~' },
+      acceptedScope: { tenantId: 'test', queueKey: 'queue', revision: 1, corpRevision: 0 },
+    });
+    userHostingService.pauseUser.mockResolvedValueOnce(false);
+    await expect(service.execute(message)).rejects.toThrow('pause_not_shared');
+    userHostingService.isAnyPaused.mockResolvedValue({ paused: true, matchedId: 'chat-1' });
+    userHostingService.confirmHandoffPause.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    await expect(service.execute(message)).rejects.toThrow('pause_not_shared');
+    await expect(service.execute(message)).resolves.toMatchObject({ shouldDispatch: false });
+    expect(userHostingService.confirmHandoffPause).toHaveBeenCalledTimes(2);
+    expect(generalHandoffNotifier.notify).not.toHaveBeenCalled();
+    expect(chatSession.saveMessage).not.toHaveBeenCalled();
+  });
+
+  it.each(['~', ' ～ ', '〜', '∼', '˜'])('官方己方 %s 无需人工来源或回执即可接管', async (text) => {
+    account.channel = 'wecom-peashot';
+    const m = createMessage({
+      isSelf: true,
+      source: MessageSource.UNKNOWN,
+      payload: { text },
+      connectionId: 'archive',
+      archive: { corpId: 'corp-1', employeeUserId: 'A', msgid: '1', seq: '1', historyOnly: false },
+      acceptedScope: { tenantId: 'test', queueKey: 'key', revision: 1, corpRevision: 1 },
+    });
+    await service.execute(m);
+    expect(userHostingService.pauseUser).toHaveBeenCalledTimes(1);
+    expect(generalHandoffNotifier.notify).toHaveBeenCalledTimes(1);
+    expect(account.hostingEnabled).toBe(true);
+  });
+
   it('真人手机手打暗号「~」后自动暂停该候选人托管', async () => {
     // 真人招募经理介入主力形态是经理在托管号手机上手打（isSelf=true + MOBILE_PUSH）；
     // 仅当手打内容恰好为暂停暗号「~」时才触发自动暂停，避免日常正常回复被误判。
@@ -200,11 +255,7 @@ describe('AcceptInboundMessageService', () => {
 
     await service.execute(message);
 
-    expect(userHostingService.isAnyPaused).toHaveBeenCalledWith([
-      'chat-1',
-      'im-contact-1',
-      undefined,
-    ]);
+    expect(userHostingService.isAnyPaused).toHaveBeenCalledWith(['chat-1']);
     expect(userHostingService.pauseUser).toHaveBeenCalledWith('chat-1', {
       source: 'human_intervention',
       reason: '检测到真人介入聊天自动暂停',
@@ -352,7 +403,7 @@ describe('AcceptInboundMessageService', () => {
   it('未托管小组（已屏蔽）的真人回复不触发暂停/告警', async () => {
     // 与 Dashboard「小组托管状态」同源：小组在 group_blacklist（已屏蔽=关闭托管）时，
     // 招募经理在该小组真人回复属正常操作，不应进入暂停链路（否则误暂停 + 误告警）。
-    groupBlacklistService.isGroupBlacklisted.mockResolvedValueOnce(true);
+    account.hostingEnabled = false;
 
     await service.execute(
       createMessage({
@@ -364,7 +415,7 @@ describe('AcceptInboundMessageService', () => {
       }),
     );
 
-    expect(groupBlacklistService.isGroupBlacklisted).toHaveBeenCalledWith('group-blocked');
+    expect(directory.read).toHaveBeenCalled();
     expect(userHostingService.isAnyPaused).not.toHaveBeenCalled();
     expect(userHostingService.pauseUser).not.toHaveBeenCalled();
     expect(generalHandoffNotifier.notify).not.toHaveBeenCalled();
@@ -705,7 +756,8 @@ function createMessage(overrides: Partial<InboundMessage> = {}): InboundMessage 
     imContactId: 'im-contact-1',
     messageType: MessageType.TEXT,
     messageId: 'msg-1',
-    timestamp: '1713168000000',
+    timestamp: String(Date.now()),
+    connectionId: 'stride-primary',
     isSelf: false,
     source: MessageSource.MOBILE_PUSH,
     contactType: ContactType.PERSONAL_WECHAT,

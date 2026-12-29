@@ -18,7 +18,8 @@ BEGIN
   IF NOT public.delete_empty_tenant(other_org) THEN RAISE EXCEPTION 'Empty organization removal failed'; END IF;
   IF public.delete_empty_tenant(other_org) THEN RAISE EXCEPTION 'Deleted a missing organization'; END IF;
   INSERT INTO auth.users(id,phone,raw_app_meta_data) VALUES (employee,login_phone,profile);
-  UPDATE public.tenant_members SET hosting_group_id=org WHERE user_id=employee RETURNING id INTO STRICT member_id;
+  SELECT id INTO STRICT member_id FROM public.tenant_members WHERE user_id=employee;
+  UPDATE public.tenant_members SET hosting_group_id=org WHERE user_id=employee;
   IF has_function_privilege('anon','public.current_dashboard_account()','EXECUTE')
      OR NOT has_function_privilege('authenticated','public.current_dashboard_account()','EXECUTE') THEN
     RAISE EXCEPTION 'Unexpected permissions on account lookup'; END IF;
@@ -50,7 +51,7 @@ BEGIN
   IF NOT public.delete_disabled_dashboard_login(employee) THEN RAISE EXCEPTION 'Login removal failed'; END IF;
   IF EXISTS(SELECT FROM auth.users WHERE id=employee) THEN RAISE EXCEPTION 'Login was not removed'; END IF;
   IF public.current_dashboard_account() IS NOT NULL THEN RAISE EXCEPTION 'Deleted login accepted'; END IF;
-  IF NOT EXISTS(SELECT FROM public.tenant_members WHERE id=member_id AND user_id IS NULL AND disabled
+  IF NOT EXISTS(SELECT FROM public.dashboard_member_bindings WHERE id=member_id AND user_id IS NULL AND disabled
     AND organization=org AND phone='+'||login_phone AND name='测试员工' AND hosting_group_id=org) THEN
     RAISE EXCEPTION 'Cancelled member or group was lost';
   END IF;
@@ -61,7 +62,7 @@ BEGIN
     RAISE EXCEPTION 'Batch provisioning silently re-registered a cancelled login'; END IF;
   INSERT INTO auth.users(id,phone,raw_app_meta_data) VALUES
     (replacement,login_phone,jsonb_set(profile,'{cake_dashboard_account,member_id}',to_jsonb(member_id)));
-  IF NOT EXISTS(SELECT FROM public.tenant_members WHERE id=member_id AND user_id=replacement AND NOT disabled AND hosting_group_id=org) THEN
+  IF NOT EXISTS(SELECT FROM public.dashboard_member_bindings WHERE id=member_id AND user_id=replacement AND NOT disabled AND hosting_group_id=org) THEN
     RAISE EXCEPTION 'Reopening did not bind the same member and group';
   END IF;
   INSERT INTO public.tenants(id,name) VALUES (other_org,'空账号组织');

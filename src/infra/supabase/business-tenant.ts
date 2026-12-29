@@ -22,6 +22,7 @@ export function tenantMemoryKey(key: string): string {
 }
 
 export interface BusinessSource {
+  connectionId?: string;
   botId?: string;
   at: number;
   messageId?: string;
@@ -48,24 +49,43 @@ export class BusinessTenantResolver {
   async resolve(sources: BusinessSource[]): Promise<Array<string | null>> {
     const client = this.db.getSupabaseClient();
     if (!client) throw new ServiceUnavailableException('业务归属服务暂不可用');
-    const { data, error } = await client
-      .rpc('hosting_event_tenants', {
-        p_connection_id: STRIDE_PRIMARY_CONNECTION,
-        p_events: sources.map(({ botId, at, messageId, groupId }) => ({
-          bot: botId,
-          at: Number.isFinite(at) && at > 0 ? new Date(at).toISOString() : null,
-          message_id: messageId,
-          group_id: groupId,
-        })),
-      })
-      .abortSignal(AbortSignal.timeout(5000));
-    if (
-      error ||
-      !Array.isArray(data) ||
-      data.length !== sources.length ||
-      data.some((value) => value !== null && typeof value !== 'string')
-    )
-      throw new ServiceUnavailableException('暂时无法核实业务归属');
-    return data;
+    const groups = new Map<string, number[]>();
+    sources.forEach((s, i) => {
+      const id = s.connectionId ?? STRIDE_PRIMARY_CONNECTION;
+      if (!id.trim()) throw new ServiceUnavailableException('无效的托管连接');
+      const indexes = groups.get(id) ?? [];
+      indexes.push(i);
+      groups.set(id, indexes);
+    });
+    const resolved: Array<string | null> = Array(sources.length).fill(null);
+    await Promise.all(
+      [...groups].map(async ([id, indexes]) => {
+        const { data, error } = await client
+          .rpc('hosting_event_tenants', {
+            p_connection_id: id,
+            p_events: indexes.map((i) => {
+              const { botId, at, messageId, groupId } = sources[i];
+              return {
+                bot: botId,
+                at: Number.isFinite(at) && at > 0 ? new Date(at).toISOString() : null,
+                message_id: messageId,
+                group_id: groupId,
+              };
+            }),
+          })
+          .abortSignal(AbortSignal.timeout(5000));
+        if (
+          error ||
+          !Array.isArray(data) ||
+          data.length !== indexes.length ||
+          data.some((value) => value !== null && (typeof value !== 'string' || !value))
+        )
+          throw new ServiceUnavailableException('暂时无法核实业务归属');
+        indexes.forEach((original, i) => {
+          resolved[original] = data[i];
+        });
+      }),
+    );
+    return resolved;
   }
 }

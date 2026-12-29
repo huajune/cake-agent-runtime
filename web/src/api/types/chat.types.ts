@@ -12,6 +12,7 @@ export interface ChatMessage {
   messageType?: string;
   payload?: Record<string, unknown>;
   source?: string;
+  channelType?: 'wecom-stride' | 'wecom-peashot' | null;
   contactType?: string;
   isSelf?: boolean;
   avatar?: string;

@@ -46,6 +46,7 @@ describe('MessagePipelineService', () => {
   let service: MessagePipelineService;
   const directory = { resolve: jest.fn() };
   const pending = { restore: jest.fn() };
+  const progress = { fresh: jest.fn() };
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -66,6 +67,7 @@ describe('MessagePipelineService', () => {
       mockReplyWorkflow as unknown as ReplyWorkflowService,
       directory as never,
       pending as unknown as PendingSourceResolver,
+      progress,
     );
   });
 
@@ -91,6 +93,25 @@ describe('MessagePipelineService', () => {
       message,
       expect.any(Function),
     );
+  });
+
+  it('存档未追平时保留输入，按同一企业版本追平后才开始回复', async () => {
+    const message = createEnterpriseMessage({
+      archive: {
+        corpId: 'corp',
+        employeeUserId: 'employee',
+        msgid: 'm1',
+        seq: '1',
+        historyOnly: false,
+      },
+      acceptedScope: { tenantId: 'qa-tenant', queueKey: 'q', revision: 2, corpRevision: 3 },
+    });
+    progress.fresh.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    expect(await service.processMergedMessages([message], 'batch')).toBe('archive_pending');
+    expect(progress.fresh).toHaveBeenCalledWith('corp', 3);
+    expect(mockReplyWorkflow.processMergedMessages).not.toHaveBeenCalled();
+    await service.processMergedMessages([message], 'batch');
+    expect(mockReplyWorkflow.processMergedMessages).toHaveBeenCalledTimes(1);
   });
 
   it('should forward merged-message processing to ReplyWorkflowService', async () => {

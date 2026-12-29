@@ -48,12 +48,15 @@ const asExecution = (outcome: Record<string, unknown>, over: Record<string, unkn
 });
 
 describe('FollowUpProcessor', () => {
+  const resolve = jest.fn(),
+    target = jest.fn();
   let queue: { process: jest.Mock; add: jest.Mock };
   let session: { getReengagementState: jest.Mock; getSessionState: jest.Mock };
   let reengagementAgent: { compose: jest.Mock };
   let touchLedger: {
     isOverFrequencyLimit: jest.Mock;
     isInSessionTouchCooldown: jest.Mock;
+    releaseUnsent: jest.Mock;
     reserve: jest.Mock;
     markDeliveryAttempted: jest.Mock;
     markWaitingForHosting: jest.Mock;
@@ -95,6 +98,10 @@ describe('FollowUpProcessor', () => {
   let requestContext: { get: jest.Mock; run: jest.Mock };
 
   beforeEach(() => {
+    target.mockReset();
+    resolve.mockReset();
+    resolve.mockResolvedValue({ imBotId: 'qa-bot', revision: 1 });
+    target.mockResolvedValue({ imBotId: 'qa-bot', imContactId: 'native' });
     jest.useRealTimers();
     tenants = {
       resolve: jest.fn().mockResolvedValue(['qa-tenant']),
@@ -132,6 +139,7 @@ describe('FollowUpProcessor', () => {
     touchLedger = {
       isOverFrequencyLimit: jest.fn().mockResolvedValue(false),
       isInSessionTouchCooldown: jest.fn().mockResolvedValue(false),
+      releaseUnsent: jest.fn(),
       reserve: jest.fn().mockResolvedValue('reserved'),
       markDeliveryAttempted: jest.fn().mockResolvedValue(undefined),
       markWaitingForHosting: jest.fn().mockResolvedValue(true),
@@ -243,10 +251,77 @@ describe('FollowUpProcessor', () => {
       candidateProgress as never,
       recovery as never,
       tenants as never,
+      { resolve } as never,
+      { target } as never,
       withDelivery ? (delivery as never) : undefined,
       requestContext as never,
     );
 
+  it('切到 PeaShot 后不消费触达、不生成也不预占', async () => {
+    resolve.mockResolvedValueOnce(undefined);
+    await buildProcessor().process(makeJob());
+    expect(reengagementAgent.compose).not.toHaveBeenCalled();
+    expect(touchLedger.reserve).not.toHaveBeenCalled();
+    expect(delivery.deliver).not.toHaveBeenCalled();
+  });
+  it('生成后切换渠道，释放未发送的预占，保留其他账号任务', async () => {
+    systemConfig.getAgentReplyConfig.mockResolvedValue({
+      reengagementEnabled: true,
+      reengagementShadow: false,
+    });
+    target.mockImplementationOnce(async () => {
+      resolve.mockResolvedValueOnce(undefined);
+      return { imBotId: 'qa-bot', imContactId: 'native' };
+    });
+    await buildProcessor().process(makeJob());
+    expect(touchLedger.releaseUnsent).toHaveBeenCalledTimes(1);
+    expect(touchLedger.markDeliveryAttempted).not.toHaveBeenCalled();
+    expect(delivery.deliver).not.toHaveBeenCalled();
+    expect(touchLedger.markSent).not.toHaveBeenCalled();
+  });
+  it.each(['before-compose', 'before-send'])(
+    '同批 B 在 %s 失去授权，仅 A、C 按各自原地址完成触达',
+    async (stage) => {
+      systemConfig.getAgentReplyConfig.mockResolvedValue({
+        reengagementEnabled: true,
+        reengagementShadow: false,
+      });
+      let excluded = stage === 'before-compose';
+      resolve.mockImplementation(async (imBotId: string) =>
+        imBotId === 'B' && excluded ? undefined : { imBotId, revision: 1 },
+      );
+      target.mockImplementation(async ({ imBotId }) => {
+        if (imBotId === 'B') excluded = true;
+        return { imBotId, imContactId: 'native-' + imBotId };
+      });
+      const processor = buildProcessor();
+      for (const botImId of ['A', 'B', 'C']) {
+        await processor.process(
+          makeJob({
+            data: {
+              sessionRef: { ...sessionRef, sessionId: 'chat-' + botImId },
+              scenarioCode: 'opening_no_reply',
+              anchorEventId: 'evt-' + botImId,
+              anchorAt: Date.UTC(2026, 5, 24, 2),
+              channelIdentity: {
+                botImId,
+                imContactId: 'contact-' + botImId,
+                externalUserId: 'WM-' + botImId,
+              },
+            },
+          }),
+        );
+      }
+      const attempted = stage === 'before-compose' ? 2 : 3;
+      expect(reengagementAgent.compose).toHaveBeenCalledTimes(attempted);
+      expect(touchLedger.reserve).toHaveBeenCalledTimes(attempted);
+      expect(touchLedger.releaseUnsent).toHaveBeenCalledTimes(attempted - 2);
+      expect(touchLedger.markSent).toHaveBeenCalledTimes(2);
+      expect(
+        delivery.deliver.mock.calls.map(([, opts]) => opts.context.strideTarget.imContactId),
+      ).toEqual(['native-A', 'native-C']);
+    },
+  );
   it('paused proactive action stops before model generation', async () => {
     actionPermit.evaluate.mockResolvedValue({ allowed: false, reason: 'hosting_paused' });
     await buildProcessor().process(makeJob());
@@ -294,7 +369,9 @@ describe('FollowUpProcessor', () => {
       expect(delivery.deliver).not.toHaveBeenCalled();
       const retry = makeJob({ data: queue.add.mock.calls[0][1] }) as Job<FollowUpJob>;
       jest.spyOn(Date, 'now').mockReturnValue(now + 60_000);
-      bots.getConfiguredBotList.mockResolvedValue([{ wxid: 'bot-1', status: 2 }]);
+      bots.getConfiguredBotList.mockResolvedValue([
+        { wxid: 'bot-1', status: 2, groupId: 'g', corpId: 'org', wecomUserId: 'A' },
+      ]);
       await processor.process(retry);
       expect(delivery.deliver).toHaveBeenCalledTimes(1);
       expect(delivery.deliver).toHaveBeenCalledWith(
@@ -316,14 +393,34 @@ describe('FollowUpProcessor', () => {
           getConfiguredBotList: jest
             .fn()
             .mockRejectedValueOnce(new Error('directory unavailable'))
-            .mockResolvedValue([{ wxid: 'bot-1', status: 2 }]),
+            .mockResolvedValue([
+              { wxid: 'bot-1', status: 2, groupId: 'g', corpId: 'org', wecomUserId: 'A' },
+            ]),
         };
         const permit = new ActionPermitService(
           { getChatPause: jest.fn().mockResolvedValue({ paused: false }) } as never,
           systemConfig as never,
-          {} as never,
           { matchBlacklisted: jest.fn().mockResolvedValue(null) } as never,
           bots as never,
+          {
+            read: async () => ({
+              accounts: [
+                {
+                  imBotId: 'bot-1',
+                  strideVerified: true,
+                  revision: 4,
+                  strideRevision: 123,
+                  channel: 'wecom-stride',
+                  groupId: 'g',
+                  corpId: 'org',
+                  employeeUserId: 'A',
+                  tenantId: 'qa-tenant',
+                  hostingEnabled: false,
+                },
+              ],
+              corps: [],
+            }),
+          } as never,
         );
         actionPermit.evaluate.mockImplementation((input) => permit.evaluate(input));
         const recovery = new ReengagementHostingRecoveryService(

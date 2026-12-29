@@ -96,7 +96,7 @@ describe('staff accounts and organization authority', () => {
       'members:tenant_members!tenant_members_tenant_fk(count)',
     );
     expect(urls[0].searchParams.get('accounts.user_id')).toBe('not.is.null');
-    expect(urls[1].pathname).toBe('/rest/v1/tenant_members');
+    expect(urls[1].pathname).toBe('/rest/v1/dashboard_member_bindings');
     const filter = urls[1].searchParams;
     expect(filter.get('user_id')).toBe('not.is.null');
     expect(filter.has('disabled')).toBe(false);
@@ -176,6 +176,36 @@ describe('staff accounts and organization authority', () => {
           },
         }),
       );
+    },
+  );
+  it.each([false, true])(
+    'saves the personal binding with the Auth transaction, group selected=%s',
+    async (withGroup) => {
+      const peaShotBinding = { corpId: 'ww_demo', employeeUserId: 'hr01' };
+      const hostingBinding = withGroup
+        ? { groupId: 'g', previousGroupId: null, previousOwnerId: null }
+        : undefined;
+      single
+        .mockResolvedValueOnce({ data: null })
+        .mockResolvedValueOnce({ data: { ...row, tenantRole: TenantRole.GroupLeader } });
+      admin.createUser.mockResolvedValue({ data: { user: authUser } });
+      await service.create(
+        {
+          ...row,
+          tenantRole: TenantRole.GroupLeader,
+          hostingBinding,
+          peaShotBinding,
+          password: 'fixture-pass',
+        },
+        'admin',
+      );
+      expect(admin.createUser.mock.calls[0][0].app_metadata.cake_dashboard_account).toEqual({
+        name: row.name,
+        organization: row.organization,
+        tenant_role: TenantRole.GroupLeader,
+        peashot_binding: { ...peaShotBinding, actor: 'admin' },
+        ...(withGroup && { hosting_binding: { ...hostingBinding, actor: 'admin' } }),
+      });
     },
   );
   it('preserves the hosting assignment of a pending administrator when an older caller omits the role', async () => {

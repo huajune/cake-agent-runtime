@@ -11,6 +11,7 @@ allowBuilds:
   '@nestjs/core': false
   '@parcel/watcher': false
   esbuild: false
+  koffi: false
   msgpackr-extract: false
   nodejieba: false
   supabase: false

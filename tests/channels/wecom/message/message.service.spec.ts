@@ -1,3 +1,4 @@
+import { ChannelIntakeService } from '@channels/gateway/ingress/channel-intake.service';
 import { ChannelGatewayService } from '@channels/gateway/ingress/channel-gateway.service';
 import { GroupRouteCredentialsService } from '@channels/adapters/wecom-stride/credentials/group-route-credentials.service';
 import { ReplyTurnsRepository } from '@biz/reply-execution/reply-turns.repository';
@@ -77,6 +78,10 @@ describe('StrideWebhookService', () => {
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
+        {
+          provide: ChannelIntakeService,
+          useValue: { receive: (_message: unknown, next: () => Promise<void>) => next() },
+        },
         StrideWebhookService,
         ChannelGatewayService,
         { provide: ReplyTurnsRepository, useValue: replyRecords },
@@ -108,10 +113,10 @@ describe('StrideWebhookService', () => {
     mockWecomObservabilityService.buildFailureMetadata.mockReturnValue({
       alertType: 'merge',
     });
-    mockPipelineService.execute.mockResolvedValue({
-      shouldDispatch: true,
+    mockPipelineService.execute.mockImplementation(async (message) => ({
+      shouldDispatch: !message.isSelf,
       response: { success: true, message: 'Message received' },
-    });
+    }));
     mockPipelineService.processSingleMessage.mockResolvedValue(undefined);
     mockPipelineService.processMergedMessages.mockResolvedValue(undefined);
     mockSimpleMergeService.addMessage.mockResolvedValue(undefined);
@@ -139,7 +144,7 @@ describe('StrideWebhookService', () => {
         connectionId: 'forged',
         [VERIFIED_HOSTING_ROUTE]: { connectionId: 'forged' },
       };
-      expect(service.handleMessage(message)).toEqual({
+      expect(await service.handleMessage(message)).toEqual({
         success: true,
         message: 'Message received',
       });
@@ -235,7 +240,8 @@ describe('StrideWebhookService', () => {
           externalRequestId: 'cake_group_request',
         }),
       ).rejects.toThrow('evidence write timeout');
-      expect(mockPipelineService.execute).not.toHaveBeenCalled();
+      expect(mockPipelineService.execute).toHaveBeenCalledTimes(1);
+      expect(mockSimpleMergeService.addMessage).not.toHaveBeenCalled();
     });
 
     it('freezes trusted group identity on new execute inputs without changing their legacy namespace', async () => {
@@ -273,12 +279,12 @@ describe('StrideWebhookService', () => {
       expect(mockSimpleMergeService.addMessage).not.toHaveBeenCalled();
     });
 
-    it('acknowledges observe group inputs immediately and verifies the tenant route asynchronously', async () => {
+    it('acknowledges observe group inputs after route verification', async () => {
       groupCredentials.verifyCallback.mockResolvedValue({
         groupId: 'confirmed-group',
         corpIds: ['qa-corp'],
       });
-      const response = service.handleMessage({ ...validMessageData, _apiType: 'group' });
+      const response = await service.handleMessage({ ...validMessageData, _apiType: 'group' });
       expect(response).toEqual({ success: true, message: 'Message received' });
       await flushAsync();
       expect(groupCredentials.verifyCallback).toHaveBeenCalledTimes(1);
@@ -363,7 +369,8 @@ describe('StrideWebhookService', () => {
         payload: { text: 'exact original' },
       });
       expect(response).toBeInstanceOf(Promise);
-      expect(mockPipelineService.execute).not.toHaveBeenCalled();
+      await flushAsync();
+      expect(mockPipelineService.execute).toHaveBeenCalledTimes(1);
       expect(replyRecords.appendCallback).toHaveBeenCalledWith(
         expect.objectContaining({
           corpId: 'org-123',
@@ -389,8 +396,21 @@ describe('StrideWebhookService', () => {
           externalRequestId: 'cake_registered_request',
         }),
       ).rejects.toThrow('evidence write timeout');
-      expect(mockPipelineService.execute).not.toHaveBeenCalled();
+      expect(mockPipelineService.execute).toHaveBeenCalledTimes(1);
       expect(mockSimpleMergeService.addMessage).not.toHaveBeenCalled();
+    });
+
+    it('refuses to settle a callback before the original message is verified and stored', async () => {
+      mockPipelineService.execute.mockRejectedValueOnce(new Error('inbound_identity_conflict'));
+      await expect(
+        service.handleMessage({
+          ...validMessageData,
+          isSelf: true,
+          source: MessageSource.API_SEND,
+          externalRequestId: 'cake_request',
+        }),
+      ).rejects.toThrow('inbound_identity_conflict');
+      expect(replyRecords.appendCallback).not.toHaveBeenCalled();
     });
 
     beforeEach(async () => {
@@ -399,15 +419,13 @@ describe('StrideWebhookService', () => {
 
     const flushAsync = () => new Promise((resolve) => setImmediate(resolve));
 
-    it('always ACKs immediately with "Message received" regardless of pipeline branch', async () => {
-      // 托管平台只要求 HTTP 200；此前根据 filter/dup/disabled 返回不同文案属于过度约定。
-      // 统一响应后，后续写入、监控都在微任务里完成，不会再拖慢回调返回。
+    it('uses the same ACK after durable intake even when a duplicate is ignored', async () => {
       mockPipelineService.execute.mockResolvedValue({
         shouldDispatch: false,
         response: { success: true, message: 'Duplicate message ignored' },
       });
 
-      const result = service.handleMessage(validMessageData);
+      const result = await service.handleMessage(validMessageData);
 
       expect(result).toEqual({ success: true, message: 'Message received' });
       await flushAsync();
@@ -417,7 +435,7 @@ describe('StrideWebhookService', () => {
     it('should mark message processed when AI reply is disabled (async side-effects)', async () => {
       mockRuntimeConfigService.isAiReplyEnabled.mockReturnValue(false);
 
-      const result = service.handleMessage(validMessageData);
+      const result = await service.handleMessage(validMessageData);
       expect(result).toEqual({ success: true, message: 'Message received' });
 
       // 异步处理需要经过多个 await（syncSnapshot + pipeline + observability），多次 flush 才能结算完。
@@ -434,7 +452,7 @@ describe('StrideWebhookService', () => {
     });
 
     it('should enqueue messages when merge is enabled', async () => {
-      const result = service.handleMessage(validMessageData);
+      const result = await service.handleMessage(validMessageData);
 
       expect(result).toEqual({ success: true, message: 'Message received' });
       for (let i = 0; i < 10; i += 1) await flushAsync();
@@ -445,10 +463,7 @@ describe('StrideWebhookService', () => {
     it('should record failure when merge enqueue fails', async () => {
       mockSimpleMergeService.addMessage.mockRejectedValue(new Error('redis down'));
 
-      const result = service.handleMessage(validMessageData);
-
-      expect(result).toEqual({ success: true, message: 'Message received' });
-      for (let i = 0; i < 10; i += 1) await flushAsync();
+      await expect(service.handleMessage(validMessageData)).rejects.toThrow('redis down');
       expect(mockWecomObservabilityService.startRequestTrace).toHaveBeenCalledWith(
         expect.objectContaining({ traceId: 'msg-123' }),
       );
@@ -465,13 +480,24 @@ describe('StrideWebhookService', () => {
         'redis down',
         expect.anything(),
       );
-      expect(mockDeduplicationService.markMessageAsProcessedAsync).toHaveBeenCalledWith('msg-123');
+      expect(mockDeduplicationService.markMessageAsProcessedAsync).not.toHaveBeenCalled();
+    });
+
+    it('关闭聚合时存档入队后即可继续拉页，不同步等待回复', async () => {
+      mockRuntimeConfigService.isMessageMergeEnabled.mockReturnValue(false);
+      const message = {
+        ...validMessageData,
+        archive: { corpId: 'corp', employeeUserId: 'u', msgid: 'm1', seq: '1', historyOnly: false },
+      };
+      await gateway.accept(message);
+      expect(mockSimpleMergeService.addMessage).toHaveBeenCalledWith(message);
+      expect(mockPipelineService.processSingleMessage).not.toHaveBeenCalled();
     });
 
     it('should process message immediately when merge is disabled', async () => {
       mockRuntimeConfigService.isMessageMergeEnabled.mockReturnValue(false);
 
-      const result = service.handleMessage(validMessageData);
+      const result = await service.handleMessage(validMessageData);
 
       expect(result).toEqual({ success: true, message: 'Message received' });
       for (let i = 0; i < 10; i += 1) await flushAsync();
@@ -479,8 +505,7 @@ describe('StrideWebhookService', () => {
       expect(mockSimpleMergeService.addMessage).not.toHaveBeenCalled();
     });
 
-    it('returns synchronously without waiting on pipeline/runtimeConfig awaits', async () => {
-      // 关键回归：即便 pipeline.execute 永远 pending，handleMessage 也必须已返回 200。
+    it('withholds ACK until the durable receipt is complete', async () => {
       let pipelineResolve: (value: unknown) => void = () => undefined;
       mockPipelineService.execute.mockReturnValueOnce(
         new Promise((resolve) => {
@@ -490,13 +515,15 @@ describe('StrideWebhookService', () => {
 
       const result = service.handleMessage(validMessageData);
 
-      expect(result).toEqual({ success: true, message: 'Message received' });
-      // 清理：避免遗留的 pending Promise 拖住测试进程
+      const ack = jest.fn();
+      void result.then(ack);
+      await flushAsync();
+      expect(ack).not.toHaveBeenCalled();
       pipelineResolve({
         shouldDispatch: false,
         response: { success: true, message: 'Message received' },
       });
-      await flushAsync();
+      await expect(result).resolves.toEqual({ success: true, message: 'Message received' });
     });
   });
 });

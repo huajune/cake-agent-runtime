@@ -313,6 +313,13 @@ export default function MessageDetail({
                           {REPLY_PROVENANCE_LABEL[provenance]}
                         </span>
                       )}
+                      <span className={styles.messageTime} title="消息接入渠道">
+                        {msg.channelType === 'wecom-peashot'
+                          ? '企微官方存档'
+                          : msg.channelType === 'wecom-stride'
+                            ? 'Stride'
+                            : '来源未知'}
+                      </span>
                       <span className={styles.messageTime}>{formatTime(msg.timestamp)}</span>
                       {!isAssistant &&
                         (processingRecord?.messageId && !processingRecordsLoading ? (

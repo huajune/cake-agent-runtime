@@ -8,4 +8,6 @@ export interface HostingRoute {
   groupId?: string;
   /** Live verification can withhold a mismatched route but cannot date an old event. */
   observedGroupId?: string;
+  /** 仅由 Stride 服务端目录核实，小组回调报文不提供真实企业。 */
+  verifiedCorpId?: string;
 }

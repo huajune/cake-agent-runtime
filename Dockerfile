@@ -53,7 +53,7 @@ RUN pnpm run build:web
 RUN pnpm run build
 
 # Prune to production dependencies only (removes devDependencies in-place)
-RUN CI=true pnpm prune --prod
+RUN CI=true pnpm prune --prod --ignore-scripts
 
 # Stage 3: Runner
 FROM node:24-bookworm-slim@sha256:6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d AS runner
@@ -66,6 +66,11 @@ COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/package.json ./package.json
+
+# v4 Init 需要受信 CA 文件。slim 无系统证书包时复用同版本 Node 的 CA 集合。
+# 裁剪后必须能加载 Koffi 预编译包。企业 SDK 及凭据只在运行时只读挂载。
+RUN node -e "require('koffi'); require('node:fs').accessSync('dist/channels/adapters/wecom-peashot/finance-worker.js')" \
+ && node -e "require('node:fs').writeFileSync('/app/finance-ca.pem', require('node:tls').rootCertificates.join('\n') + '\n')"
 
 # Create logs directory
 RUN mkdir -p logs

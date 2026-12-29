@@ -181,7 +181,13 @@ export class MessageProcessor implements OnModuleInit, OnModuleDestroy {
       // isUserPaused，但运营在静默窗口内点关托管时，已入队的 batch 会绕过入口
       // 检查直接落到这里。worker 拉起后再复查一次：命中即丢弃整批，避免穿透
       // 到 Agent 投递（1tsdimfg badcase）。
-      if (await this.dropIfHostingPaused(chatId, messages, job.id)) {
+      if (
+        await this.dropIfHostingPaused(
+          messages[messages.length - 1].chatId ?? chatId,
+          messages,
+          job.id,
+        )
+      ) {
         await this.simpleMergeService.ackPendingMessageIds(
           chatId,
           messages.map((message) => message.messageId),
@@ -198,6 +204,10 @@ export class MessageProcessor implements OnModuleInit, OnModuleDestroy {
             throw new ReplyDeferredError('conversation_lease_lost');
         },
       );
+      if (result === 'archive_pending') {
+        await this.simpleMergeService.scheduleQuietWindowRetryCheck(chatId, 1000);
+        return;
+      }
       if (result === 'deferred') {
         await this.simpleMergeService.scheduleLockRetryCheck(chatId);
         return;

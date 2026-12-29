@@ -7,7 +7,15 @@ import { ApiConfigModule } from '@infra/config/api-config.module';
 import { GroupRouteCredentialsService } from '@channels/adapters/wecom-stride/credentials/group-route-credentials.service';
 import { ChannelsModule } from '@channels/channels.module';
 
-@Module({})
+import { DashboardAccessService } from '@infra/server/dashboard-access/dashboard-access.service';
+import { WecomDirectoryService } from '@biz/hosting-config/services/wecom-directory.service';
+@Module({
+  providers: [
+    { provide: DashboardAccessService, useValue: {} },
+    { provide: WecomDirectoryService, useValue: {} },
+  ],
+  exports: [DashboardAccessService, WecomDirectoryService],
+})
 class ExternalDependenciesStubModule {}
 
 describe('ChannelsModule credential provider visibility', () => {

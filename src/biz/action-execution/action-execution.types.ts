@@ -76,7 +76,11 @@ export const REPLY_SEGMENT_PRECHECK_PENDING = 'reply_pre_dispatch_check_unconfir
 
 export interface ActionCallbacks<T> {
   /** Must return immediately after the external result, before local writeback. */
-  dispatch: (requestId: string, mode?: ActionMode) => Promise<ActionCompletion<T>>;
+  dispatch: (
+    requestId: string,
+    mode?: ActionMode,
+    grant?: { actionId: string; dispatchAttemptId: string; dispatchUntil: string },
+  ) => Promise<ActionCompletion<T>>;
   /** Idempotent and version-aware local projection only. Never call the external action. */
   sync?: (result: T) => Promise<void>;
   /** Recheck hosting/permissions/freshness at the actual dispatch boundary. */

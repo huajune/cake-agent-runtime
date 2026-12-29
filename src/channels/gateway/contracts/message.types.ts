@@ -81,6 +81,8 @@ export interface AgentInvokeResult {
 }
 
 export interface DeliveryContext {
+  strideTarget?: import('@/types/wecom-channel').StrideTarget;
+  acceptedScope?: import('./inbound-message').InboundMessage['acceptedScope'];
   connectionId?: string;
   corpId?: string;
   logicalTurnId?: string;
@@ -95,6 +97,7 @@ export interface DeliveryContext {
   token: string;
   imBotId: string;
   imContactId: string;
+  externalUserId?: string;
   imRoomId: string;
   contactName: string;
   messageId: string;

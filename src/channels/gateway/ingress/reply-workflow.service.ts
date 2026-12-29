@@ -68,7 +68,10 @@ import { SessionStateService } from '@memory/short-term/session-state.service';
 import { AlertNotifierService } from '@notification/services/alert-notifier.service';
 import type { GeneratorThinkingConfig } from '@agent/generator/generator.types';
 import { TurnOutcomeInterventionService } from '@agent/runner/turn-outcome-intervention.service';
-import { ChannelBotDirectory } from '@channels/gateway/contracts/channel-capabilities';
+import {
+  ArchiveMedia,
+  ChannelBotDirectory,
+} from '@channels/gateway/contracts/channel-capabilities';
 import { OPS_EVENT_WRITE_RESULT } from '@biz/ops-events/types/ops-events.types';
 import {
   REPLY_TURN_STATUS,
@@ -171,6 +174,7 @@ export class ReplyWorkflowService {
     private readonly oobReconcile: OobReconcileService,
     private readonly router: ChannelRouter,
     @Optional() private readonly replyTurns?: ReplyTurnsService,
+    private readonly media?: ArchiveMedia,
   ) {}
 
   async processSingleMessage(
@@ -235,7 +239,10 @@ export class ReplyWorkflowService {
         dispatchMode: 'direct',
         processedMessageIds: [...new Set([messageData.messageId, ...pendingMessageIds])],
       });
-      await this.ackProcessedPending(chatId, pendingMessageIds);
+      await this.ackProcessedPending(
+        messageData.acceptedScope?.queueKey ?? chatId,
+        pendingMessageIds,
+      );
     }
   }
 
@@ -322,7 +329,10 @@ export class ReplyWorkflowService {
       // handleProcessingError 会发送降级回复/告警并把本批 messageId 置为终态。
       // 此时若继续向 Bull 抛错，pending list 尚未 ack，会被 retry 重放，轻则重复告警，
       // 重则给候选人再发一条降级回复。单实例部署下这里按“失败已兜底”为终态处理。
-      await this.ackProcessedPending(chatId, pendingMessageIds);
+      await this.ackProcessedPending(
+        lastMessage.acceptedScope?.queueKey ?? chatId,
+        pendingMessageIds,
+      );
     }
   }
 
@@ -344,7 +354,10 @@ export class ReplyWorkflowService {
       // Postgres retains the unresolved input and its membership. Release only its Redis copies.
       await params.assertOwned?.();
       try {
-        await this.simpleMergeService.ackPendingMessageIds(chatId, durableTurn.inputIds);
+        await this.simpleMergeService.ackPendingMessageIds(
+          params.primaryMessage.acceptedScope?.queueKey ?? chatId,
+          durableTurn.inputIds,
+        );
       } catch {
         throw new ReplyDeferredError('parked_input_cleanup_pending');
       }
@@ -418,13 +431,16 @@ export class ReplyWorkflowService {
     const logPrefix = isSingleMessage ? '' : '[聚合处理]';
     let allMessages = batchContext?.allMessages ?? [params.primaryMessage];
     let content = params.content;
-    let imageUrls = this.collectImageUrls(allMessages);
-    let imageMessageIds = this.collectImageMessageIds(allMessages);
-    let visualMessageTypes = this.buildVisualMessageTypes(allMessages);
+    const { imageUrls, imageMessageIds, visualMessageTypes } =
+      await this.collectImages(allMessages);
     let shortTermEndTimeInclusive = this.resolveShortTermEndTimeInclusive(allMessages);
 
     const { overrideModelId, thinking } = await this.runtimeConfig.resolveWecomChatModelSelection();
     const stableBotUserId =
+      params.primaryMessage.archive?.employeeUserId ??
+      (params.primaryMessage.acceptedScope?.revision
+        ? params.primaryMessage.botUserId
+        : undefined) ??
       (await this.botService.resolveBotUserIdByImBotId(params.primaryMessage.imBotId)) ??
       params.primaryMessage.botUserId?.trim();
 
@@ -437,7 +453,7 @@ export class ReplyWorkflowService {
       messageId: traceId,
       recordMonitoring: true,
       userId: this.resolveAgentUserId(params.primaryMessage, parsed),
-      corpId: this.resolveCorpId(params.primaryMessage),
+      corpId: params.primaryMessage.memoryCorpId ?? this.resolveCorpId(params.primaryMessage),
       botUserId: stableBotUserId,
       contactName: parsed.contactName,
       botImId: params.primaryMessage.imBotId,
@@ -514,7 +530,7 @@ export class ReplyWorkflowService {
     }
 
     this.logger.log(
-      `${logPrefix}[${contactName}] Agent 处理完成，耗时 ${agentResult.processingTime}ms，` +
+      `${logPrefix}[企微] Agent 处理完成，耗时 ${agentResult.processingTime}ms，` +
         `tokens=${agentResult.reply.usage?.totalTokens || 'N/A'}`,
     );
 
@@ -537,7 +553,7 @@ export class ReplyWorkflowService {
         const replaySkip = resolveReplaySkipDecision(agentResult.outcome, agentResult.toolCalls);
         if (replaySkip.skip) {
           this.logger.warn(
-            `${logPrefix}[${contactName}][Replay-Skip] ${replaySkip.reasons.join(
+            `${logPrefix}[企微][Replay-Skip] ${replaySkip.reasons.join(
               ',',
             )}，跳过 replay 检测，直接采用当前 outcome (chatId=${chatId})`,
           );
@@ -554,7 +570,7 @@ export class ReplyWorkflowService {
 
         replayAttempt += 1;
         this.logger.warn(
-          `${logPrefix}[${contactName}][Replay ${replayAttempt}/${MAX_REPLAY_ATTEMPTS}] ` +
+          `${logPrefix}[企微][Replay ${replayAttempt}/${MAX_REPLAY_ATTEMPTS}] ` +
             `检测到 ${newMessages.length} 条新消息，丢弃当前回复并重新调用 Agent (chatId=${chatId})`,
         );
         // 丢弃当前结果的记忆收尾——它承载了将未投递回复写入 session 记忆的副作用。
@@ -562,9 +578,10 @@ export class ReplyWorkflowService {
 
         allMessages = [...allMessages, ...newMessages];
         content = this.wecomObservability.buildMergedRequestContent(allMessages);
-        imageUrls = this.collectImageUrls(allMessages);
-        imageMessageIds = this.collectImageMessageIds(allMessages);
-        visualMessageTypes = this.buildVisualMessageTypes(allMessages);
+        const added = await this.collectImages(newMessages);
+        imageUrls.push(...added.imageUrls);
+        imageMessageIds.push(...added.imageMessageIds);
+        Object.assign(visualMessageTypes, added.visualMessageTypes);
         shortTermEndTimeInclusive = this.resolveShortTermEndTimeInclusive(allMessages);
         await this.wecomObservability.updateRequestMessages(traceId, {
           messages: allMessages,
@@ -592,7 +609,7 @@ export class ReplyWorkflowService {
         });
 
         this.logger.log(
-          `${logPrefix}[${contactName}][Replay ${replayAttempt}/${MAX_REPLAY_ATTEMPTS}] ` +
+          `${logPrefix}[企微][Replay ${replayAttempt}/${MAX_REPLAY_ATTEMPTS}] ` +
             `重跑 Agent 完成，耗时 ${agentResult.processingTime}ms，` +
             `tokens=${agentResult.reply.usage?.totalTokens || 'N/A'}`,
         );
@@ -811,11 +828,11 @@ export class ReplyWorkflowService {
           const dispositionLabel =
             agentResult.outcome?.kind === 'handoff' ? '转人工意图' : '有意静默';
           this.logger.warn(
-            `${logPrefix}[${contactName}] ${phaseLabel}守卫${dispositionLabel}，跳过消息发送 (rules=${guardrail.ruleIds?.join(',') || '-'})`,
+            `${logPrefix}[企微] ${phaseLabel}守卫${dispositionLabel}，跳过消息发送 (rules=${guardrail.ruleIds?.join(',') || '-'})`,
           );
         } else {
           const skipReason = this.extractSkipReason(agentResult) || '本轮无需回复';
-          this.logger.log(`${logPrefix}[${contactName}] Agent 短路，跳过消息发送 (${skipReason})`);
+          this.logger.log(`${logPrefix}[企微] Agent 短路，跳过消息发送 (${skipReason})`);
         }
         await this.wecomObservability.markReplySkipped(traceId);
         const skippedMetadata = await this.buildSuccessMetadata(
@@ -840,7 +857,10 @@ export class ReplyWorkflowService {
           await this.settleAndAckTurn(durableTurn, params.assertOwned);
         else {
           await this.markMessagesAsProcessed(processedMessageIds);
-          await this.ackProcessedPending(chatId, pendingMessageIds);
+          await this.ackProcessedPending(
+            params.primaryMessage.acceptedScope?.queueKey ?? chatId,
+            pendingMessageIds,
+          );
         }
         return;
       }
@@ -933,11 +953,14 @@ export class ReplyWorkflowService {
         await this.settleAndAckTurn(durableTurn, params.assertOwned);
       else {
         await this.markMessagesAsProcessed(processedMessageIds);
-        await this.ackProcessedPending(chatId, pendingMessageIds);
+        await this.ackProcessedPending(
+          params.primaryMessage.acceptedScope?.queueKey ?? chatId,
+          pendingMessageIds,
+        );
       }
 
       if (!batchContext) {
-        this.logger.debug(`[${contactName}] 请求流水 [${traceId}] 已标记为已处理`);
+        this.logger.debug(`[企微] 请求流水 [${traceId}] 已标记为已处理`);
       }
     } catch (error) {
       // 投递/观测异常：回复未确认送达，但本轮用户消息的记忆收尾（事实提取等）不能一并丢——
@@ -1050,7 +1073,7 @@ export class ReplyWorkflowService {
         });
       } catch (backfillError) {
         this.logger.warn(
-          `${logPrefix}[${contactName}] 图片描述补写触发失败: ${toErrorMessage(backfillError)}`,
+          `${logPrefix}[企微] 图片描述补写触发失败: ${toErrorMessage(backfillError)}`,
         );
       }
     }
@@ -1065,11 +1088,14 @@ export class ReplyWorkflowService {
       return await this.deliveryService.resumeDelivery(turn, {
         groupId: primary.groupId,
         connectionId: adapter.connectionId,
+        strideTarget: primary.strideTarget,
+        acceptedScope: primary.acceptedScope,
         resolveToken: async () => (await adapter.resolveCredentials(route)).token,
         replyTurn: turn,
         chatId: turn.chatId,
         imBotId: turn.accountId,
         imContactId: primary.imContactId ?? '',
+        externalUserId: primary.externalUserId,
         imRoomId: primary.imRoomId ?? '',
         _apiType: primary._apiType,
         contactName: '客户',
@@ -1106,8 +1132,13 @@ export class ReplyWorkflowService {
         (message.orgId !== turn.corpId ||
           message.imBotId !== turn.accountId ||
           message.chatId !== turn.chatId ||
+          message.strideTarget?.imBotId !== primary.strideTarget?.imBotId ||
+          message.strideTarget?.chatId !== primary.strideTarget?.chatId ||
+          message.strideTarget?.imContactId !== primary.strideTarget?.imContactId ||
           (message.groupId !== undefined && message.groupId !== primary.groupId) ||
           message.imContactId !== primary.imContactId ||
+          (primary.externalUserId !== undefined &&
+            message.externalUserId !== primary.externalUserId) ||
           message.imRoomId !== primary.imRoomId))
     )
       throw new ReplyDeferredError('recovery_route_identity_mismatch');
@@ -1245,7 +1276,10 @@ export class ReplyWorkflowService {
           },
         );
       }
-      await this.simpleMergeService.ackPendingMessageIds(turn.chatId, turn.inputIds);
+      await this.simpleMergeService.ackPendingMessageIds(
+        (turn.recovery.primary as Partial<InboundMessage>)?.acceptedScope?.queueKey ?? turn.chatId,
+        turn.inputIds,
+      );
       for (const id of turn.inputIds) {
         await assertOwned?.();
         await this.deduplicationService.markMessageAsProcessedAsync(id);
@@ -1306,7 +1340,7 @@ export class ReplyWorkflowService {
     outcome: AgentInvokeResult['outcome'],
     parsed: ReturnType<typeof MessageParser.parse>,
     traceId: string,
-    contactName: string,
+    _contactName: string,
     durableTurn?: ReplyTurn,
     assertOwned?: () => Promise<void>,
   ): Promise<void> {
@@ -1326,13 +1360,11 @@ export class ReplyWorkflowService {
         false,
       );
       this.logger.warn(
-        `[${contactName}] 转人工前先投递已提交动作回执: sources=${receipt.sources.join(',')}, delivered=${this.wasReplyActuallyDelivered(result)}`,
+        `[企微] 转人工前先投递已提交动作回执: sources=${receipt.sources.join(',')}, delivered=${this.wasReplyActuallyDelivered(result)}`,
       );
     } catch (error) {
       if (error instanceof ReplyDeferredError) throw error;
-      this.logger.error(
-        `[${contactName}] 转人工前回执投递失败（继续提交介入）: ${toErrorMessage(error)}`,
-      );
+      this.logger.error(`[企微] 转人工前回执投递失败（继续提交介入）: ${toErrorMessage(error)}`);
     }
   }
 
@@ -1463,9 +1495,7 @@ export class ReplyWorkflowService {
     } catch (error) {
       signal?.throwIfAborted();
       if (hasReplayEvidence(error) || RUNTIME_RETRY_LIMITS.imageCompatibilityRetries < 1) {
-        this.logger.warn(
-          `[${params.contactName ?? params.sessionId}] 图片兼容重跑已阻断：本轮存在禁止重做的动作证据`,
-        );
+        this.logger.warn(`[企微] 图片兼容重跑已阻断：本轮存在禁止重做的动作证据`);
         throw error;
       }
       const route = params.replyModelRoute;
@@ -1481,9 +1511,7 @@ export class ReplyWorkflowService {
       }
 
       this.logger.warn(
-        `[${params.contactName ?? params.sessionId}] 多模态 Agent 调用失败，尝试图片描述文本兼容重跑: ${toErrorMessage(
-          error,
-        )}`,
+        `[企微] 多模态 Agent 调用失败，尝试图片描述文本兼容重跑: ${toErrorMessage(error)}`,
       );
 
       const prepared = await captureReplyGeneration(() =>
@@ -1528,8 +1556,7 @@ export class ReplyWorkflowService {
     contactName: string;
     logPrefix: string;
   }): void {
-    const { imageMessageIds, imageUrls, visualMessageTypes, toolCalls, contactName, logPrefix } =
-      params;
+    const { imageMessageIds, imageUrls, visualMessageTypes, toolCalls, logPrefix } = params;
     if (imageMessageIds.length === 0) return;
 
     void (async () => {
@@ -1552,7 +1579,7 @@ export class ReplyWorkflowService {
           const imageUrl = imageUrls[index];
           if (!imageUrl) return;
           this.logger.warn(
-            `${logPrefix}[${contactName}] 图片轮未调用 save_image_description，触发 vision 兜底补描述: ${messageId}`,
+            `${logPrefix}[企微] 图片轮未调用 save_image_description，触发 vision 兜底补描述: ${messageId}`,
           );
           this.imageDescription.describeAndUpdateAsync(
             messageId,
@@ -1561,7 +1588,7 @@ export class ReplyWorkflowService {
           );
         });
       } catch (error) {
-        this.logger.warn(`${logPrefix}[${contactName}] 图片描述兜底触发失败`, error);
+        this.logger.warn(`${logPrefix}[企微] 图片描述兜底触发失败`, error);
       }
     })();
   }
@@ -1660,7 +1687,7 @@ export class ReplyWorkflowService {
       const guardrail: AgentInvokeResult['guardrail'] = outcome.guardrail;
       const turnFinalizer = TurnFinalizer.from(outcome.runTurnEnd, (err) => {
         const errorMessage = toErrorMessage(err);
-        this.logger.warn(`[${params.contactName}] turn-end lifecycle 执行失败: ${errorMessage}`);
+        this.logger.warn(`turn-end lifecycle 执行失败: ${errorMessage}`);
       });
 
       const invokeResult: AgentInvokeResult = {
@@ -1908,7 +1935,7 @@ export class ReplyWorkflowService {
    */
   private async ensureCompatibilityDescriptionsReady(
     visualMessageIds: string[],
-    contactName: string,
+    _contactName: string,
     logPrefix: string,
     reason = '文本兼容',
   ): Promise<void> {
@@ -1918,43 +1945,33 @@ export class ReplyWorkflowService {
     const waitedMs = Date.now() - startedAt;
     if (waitedMs > 50) {
       this.logger.log(
-        `${logPrefix}[${contactName}] 等待图片描述完成(${reason}): ${waitedMs}ms (${visualMessageIds.length} 张)`,
+        `${logPrefix}[企微] 等待图片描述完成(${reason}): ${waitedMs}ms (${visualMessageIds.length} 张)`,
       );
     }
   }
 
-  private collectImageUrls(messages: InboundMessage[]): string[] {
-    return messages
-      .map((message) => {
-        const imgUrl = MessageParser.extractImageUrl(message);
-        if (!imgUrl) return null;
-        const artworkUrl = (message.payload as Record<string, unknown>)?.artworkUrl;
-        return typeof artworkUrl === 'string' ? artworkUrl : imgUrl;
-      })
-      .filter((url): url is string => url !== null);
-  }
-
-  private collectImageMessageIds(messages: InboundMessage[]): string[] {
-    return messages
-      .filter((message) => MessageParser.extractImageUrl(message) !== null)
-      .map((message) => message.messageId);
-  }
-
-  /**
-   * 构建 messageId → 视觉类型 映射（IMAGE / EMOTION）。
-   * 供 save_image_description 工具按类型选用前缀写回 DB。
-   */
-  private buildVisualMessageTypes(
-    messages: InboundMessage[],
-  ): Record<string, MessageType.IMAGE | MessageType.EMOTION> {
-    const map: Record<string, MessageType.IMAGE | MessageType.EMOTION> = {};
+  // 通过聚合和许可复核后再读媒体。只在本次模型请求使用，队列和聊天历史保留 SDK 引用。
+  private async collectImages(messages: InboundMessage[]) {
+    const imageUrls: string[] = [];
+    const imageMessageIds: string[] = [];
+    const visualMessageTypes: Record<string, MessageType.IMAGE | MessageType.EMOTION> = {};
     for (const message of messages) {
-      const kind = MessageParser.extractVisualMessageType(message);
-      if (kind) {
-        map[message.messageId] = kind;
-      }
+      const kind = message.messageType;
+      if (kind !== MessageType.IMAGE && kind !== MessageType.EMOTION) continue;
+      const { sdkFileId, artworkUrl } = message.payload as {
+        sdkFileId?: string;
+        artworkUrl?: string;
+      };
+      const url =
+        message.archive && sdkFileId
+          ? await this.media.image(message, sdkFileId)
+          : artworkUrl || MessageParser.extractImageUrl(message);
+      if (!url) continue;
+      imageUrls.push(url);
+      imageMessageIds.push(message.messageId);
+      visualMessageTypes[message.messageId] = kind;
     }
-    return map;
+    return { imageUrls, imageMessageIds, visualMessageTypes };
   }
 
   /**
@@ -1968,7 +1985,11 @@ export class ReplyWorkflowService {
   ): Promise<{ messages: InboundMessage[]; pendingMessageIds: string[] }> {
     let snapshot: InboundMessage[];
     try {
-      snapshot = (await this.simpleMergeService.claimPendingSnapshot(chatId)).messages;
+      snapshot = (
+        await this.simpleMergeService.claimPendingSnapshot(
+          currentMessages[0]?.acceptedScope?.queueKey ?? chatId,
+        )
+      ).messages;
     } catch (error) {
       const errorMessage = toErrorMessage(error);
       this.logger.warn(
@@ -1997,10 +2018,13 @@ export class ReplyWorkflowService {
   ): DeliveryContext {
     return {
       connectionId: parsed.connectionId,
+      strideTarget: parsed.strideTarget,
+      acceptedScope: parsed.acceptedScope,
       token: parsed.token,
       imBotId: parsed.imBotId,
       imContactId: parsed.imContactId,
       imRoomId: parsed.imRoomId,
+      externalUserId: parsed.externalUserId,
       contactName: parsed.contactName || '客户',
       messageId: traceId ?? parsed.messageId,
       chatId: parsed.chatId,

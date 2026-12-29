@@ -4,6 +4,8 @@ import type { CenterRoute } from './center-routes';
 
 /** The center service checks the target organization after the route is admitted. */
 export function authorizeCenterRequest(request: Request, route: CenterRoute | undefined): void {
+  if (route === 'desktop-self' && request.method === 'POST' && request.is('application/json'))
+    return;
   if (route && request.method === 'GET') return;
   if (
     (route === 'group-switch' || route === 'user-switch') &&
