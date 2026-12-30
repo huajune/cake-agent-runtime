@@ -712,6 +712,40 @@ it('官方存档先到，Stride 用原消息号查到外部号，沿用存档会
   });
 });
 
+it('Stride 等待消息锁时存档先落库，取锁后再解析会话和排队身份', async () => {
+  const { gateway, archive, stride, history, db, enqueue } = firstContact();
+  const lookup = jest.spyOn(history, 'archivedExternalUserId');
+  const conversation = jest.spyOn(history, 'conversation');
+  jest.spyOn(history, 'withInboundLock').mockImplementationOnce(async (id, work) => {
+    expect(id).toBe(archive.archive.msgid);
+    expect(lookup).not.toHaveBeenCalled();
+    expect(conversation).not.toHaveBeenCalled();
+    await gateway.accept({ ...archive });
+    conversation.mockResolvedValueOnce({
+      chatId: archive.chatId,
+      imContactId: archive.imContactId,
+    });
+    await work();
+  });
+  await stride();
+  expect(history.withInboundLock).toHaveBeenCalledTimes(2);
+  expect(conversation).toHaveBeenLastCalledWith(
+    'shared',
+    'bot2',
+    'ext',
+    'native-chat',
+    'native-contact',
+    true,
+  );
+  expect([...db.keys()]).toEqual([archive.messageId]);
+  expect(enqueue).toHaveBeenCalledTimes(1);
+  expect(enqueue.mock.calls[0][0]).toMatchObject({
+    chatId: archive.chatId,
+    messageId: archive.messageId,
+    externalUserId: 'ext',
+  });
+});
+
 it.each(['existing', 'pending', 'conflict'])(
   '不把存档身份写入不匹配或已隔离的 Stride 行 %s',
   async (kind) => {
