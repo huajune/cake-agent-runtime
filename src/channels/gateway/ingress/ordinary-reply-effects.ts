@@ -26,6 +26,10 @@ export const deliveredReplySchema = z.object({
 });
 export type DeliveredReplyEffects = z.infer<typeof deliveredReplySchema>;
 
+export type OrdinaryReplyEffectsContext = AnchorContext & {
+  memoryCorpId?: string;
+};
+
 const effectsSchema = z.object({
   collectionPrecheck: collectionPrecheckSchema.optional(),
   deliveredReply: deliveredReplySchema.optional(),
@@ -51,6 +55,7 @@ const effectsSchema = z.object({
     chatId: z.string().min(1),
     userId: z.string().min(1),
     corpId: z.string().min(1),
+    memoryCorpId: z.string().min(1).optional(),
     isGroupChat: z.boolean(),
     channelIdentity: z
       .object({
@@ -66,7 +71,7 @@ const effectsSchema = z.object({
 
 export function ordinaryReplyEffects(
   calls: AgentToolCall[] | undefined,
-  context: AnchorContext,
+  context: OrdinaryReplyEffectsContext,
   afterReply?: { intents: TurnSideEffectIntent[]; userMessage: string },
   canFollowUp = true,
 ): Record<string, unknown> {
@@ -118,7 +123,7 @@ export function ordinaryReplyEffects(
 export function readOrdinaryReplyEffects(value: unknown): {
   collectionPrecheck?: CollectionPrecheck;
   toolCalls: AgentToolCall[];
-  context: AnchorContext;
+  context: OrdinaryReplyEffectsContext;
   afterReply?: TurnSideEffectIntent[];
   deliveredReply?: DeliveredReplyEffects;
 } {

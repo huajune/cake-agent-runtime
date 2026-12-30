@@ -1,10 +1,37 @@
 {
   "baseVersion": "11.25.1",
-  "nextVersion": "11.25.1",
-  "lastAnalyzedSha": null,
+  "nextVersion": "11.25.2",
   "updatedAt": "2026-12-30",
   "sourceBranch": "develop",
-  "entries": [],
+  "entries": [
+    {
+      "number": "1684",
+      "url": "https://github.com/huajune/cake-agent-runtime/pull/1684",
+      "title": "修复回复落盘企业标识冲突导致主聊无法发送",
+      "author": "huajune",
+      "mergedAt": "2026-12-30",
+      "opsNotes": [
+        "**线上主聊回复恢复** ✅",
+        "- 修复企微候选人咨询生成回复后因企业标识校验冲突被拦截的问题，恢复 AI 主聊正常外发回复，同时保留候选人原有历史记忆、复聊跟进和运营漏斗统计不中断"
+      ],
+      "businessUpdates": [
+        "修复回复落盘企业标识冲突导致主聊无法发送"
+      ],
+      "summary": [
+        "修复回复落盘企业标识冲突导致主聊无法发送"
+      ],
+      "features": [],
+      "fixes": [
+        "修复回复落盘企业标识冲突导致主聊无法发送"
+      ],
+      "optimizations": [],
+      "ops": [],
+      "config": [],
+      "envFiles": [],
+      "verification": [],
+      "level": "patch"
+    }
+  ],
   "lastRelease": {
     "version": "11.25.1",
     "date": "2026-12-30",
@@ -57,5 +84,6 @@
         "level": "patch"
       }
     ]
-  }
+  },
+  "lastAnalyzedSha": "3e49187669cc867629baa6a2b69de37e1a8b4b25"
 }
