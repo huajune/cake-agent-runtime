@@ -6,6 +6,9 @@ import { ChannelGatewayService } from '@channels/gateway/ingress/channel-gateway
 import { ChatMessageRepository } from '@biz/message/repositories/chat-message.repository';
 import { ChatSessionService } from '@biz/message/services/chat-session.service';
 import { identify, officialMessage } from '@channels/adapters/wecom-peashot/archive-message';
+import { ArchiveSync } from '@channels/adapters/wecom-peashot/archive-sync.service';
+import { OfficialApi } from '@channels/adapters/wecom-peashot/official-api';
+import type { ContactQuery } from '@channels/adapters/wecom-peashot/desktop-contact';
 import {
   directorySchema,
   observationFor,
@@ -220,6 +223,178 @@ function services() {
   };
 }
 
+const token = { errcode: 0, access_token: 'fixture', expires_in: 7200 };
+const missing = { errcode: 84061, errmsg: 'not external contact' };
+const visible = {
+  errcode: 0,
+  external_contact: {
+    name: 'fixture',
+    type: 1,
+    external_userid: 'visible',
+    avatar: 'https://wx.qlogo.cn/fixture',
+  },
+  follow_user: [{ userid: 'hr01' }],
+};
+const secrets = { customerSecret: 'fixture', archiveSecret: 'archive' };
+it('客户详情仅首页明确的数字 84061 可供存档使用，桌面核验、令牌、续页和其他错误仍拒绝', async () => {
+  const target = {
+    corpId: 'org1',
+    connectionId: 'archive1',
+    externalUserId: 'visible',
+    employeeUserId: 'hr01',
+  };
+  const api = (...responses: unknown[]) =>
+    new OfficialApi(target, secrets, async () => Response.json(responses.shift()));
+  await expect(api(token, missing).customer()).rejects.toThrow('wecom_customer_unverified');
+  for (const pages of [
+    [missing],
+    [token, { ...visible, next_cursor: 'more' }, missing],
+    [token, { ...visible, errcode: 84061 }],
+    [token, { errcode: '84061' }],
+    [token, { errcode: 48002 }],
+    [token, { errcode: 0 }],
+    [token, { ...visible, follow_user: [{ userid: 'someone' }] }],
+  ])
+    await expect(api(...pages).profile()).rejects.toThrow('wecom_customer_unverified');
+});
+
+function archiveFixture() {
+  const s = services();
+  const corp = s.d.corps[0];
+  const rows = Array.from({ length: 17 }, (_, i) => ({
+    seq: String(i + 1),
+    msgid: 'fixture' + i,
+    msgtype: 'text',
+    action: 'send',
+    msgtime: Date.now(),
+    roomid: '',
+    from: i === 16 ? 'visible' : 'gone',
+    tolist: ['hr01'],
+    text: { content: 'demo' },
+  }));
+  const agree = ['gone', 'visible'].map((exteranalopenid) => ({
+    userid: 'hr01',
+    exteranalopenid,
+    agree_status: 'Agree',
+    status_change_time: 1,
+  }));
+  const employees = new Set(['hr01']);
+  const profile = jest.fn((id: string) => (id === 'gone' ? missing : visible));
+  const request: typeof fetch = async (url) => {
+    const { pathname, searchParams } = new URL(String(url));
+    if (pathname.endsWith('/gettoken')) return Response.json(token);
+    if (pathname.endsWith('/check_single_agree'))
+      return Response.json({ errcode: 0, agreeinfo: agree });
+    if (pathname.endsWith('/externalcontact/get'))
+      return Response.json(profile(searchParams.get('external_userid')));
+    throw new Error('unexpected_request');
+  };
+  const lease = {
+    seq: '0',
+    history: false,
+    pace: jest.fn(),
+    renew: jest.fn(),
+    behind: jest.fn(),
+    failed: jest.fn(),
+    release: jest.fn(),
+    commit: jest.fn((seq: string) => {
+      lease.seq = seq;
+    }),
+  };
+  const sync = new ArchiveSync(
+    { get: () => 'true' } as never,
+    { read: async () => s.d } as never,
+    { acquire: async () => lease, fresh: async () => true } as never,
+    {
+      page: async () => ({
+        rows: rows.slice(Number(lease.seq)),
+        revision: 'r',
+        excludedEmployees: [],
+      }),
+      employees: async () => employees,
+      verifyRevision: async () => {},
+      api: async (_c: unknown, q: ContactQuery) => new OfficialApi(q, secrets, request),
+    } as never,
+    s.gateway,
+  );
+  return { ...s, rows, agree, employees, profile, lease, run: () => sync.wake(corp) };
+}
+
+it('已许可单聊遇到 84061 只存历史，同页其余客户正常处理，资料恢复重放不追发', async () => {
+  const { db, run, profile, lease, enqueue } = archiveFixture();
+  await run();
+  expect(lease.failed).not.toHaveBeenCalled();
+  expect(lease.commit.mock.calls).toEqual([
+    ['17', false, undefined],
+    ['17', true, undefined],
+  ]);
+  expect(profile.mock.calls).toEqual([['gone'], ['visible']]);
+  const history = [...db.values()].filter((r) => r.external_user_id === 'gone');
+  expect(history).toHaveLength(16);
+  expect(new Set(history.map((r) => r.chat_id)).size).toBe(1);
+  for (const row of history) {
+    expect(row).toMatchObject({
+      contact_type: 'UNKNOWN',
+      tenant_id: 'shared',
+      ingress_pending: false,
+      ingress_version: expect.stringMatching(/^history\//),
+      payload: { archiveHistoryOnly: true },
+    });
+    expect(row.candidate_name).toBeUndefined();
+    expect(row.avatar).toBeUndefined();
+  }
+  expect(enqueue).toHaveBeenCalledTimes(1);
+  expect(enqueue.mock.calls[0][0].externalUserId).toBe('visible');
+  Object.assign(history[0], { ingress_pending: true, ingress_claim: null });
+  lease.seq = '0';
+  profile.mockImplementation((external_userid) => ({
+    ...visible,
+    external_contact: { ...visible.external_contact, external_userid },
+  }));
+  await run();
+  expect(lease.failed).not.toHaveBeenCalled();
+  expect(db.size).toBe(17);
+  expect(history[0]).toMatchObject({ ingress_pending: false, contact_type: 'UNKNOWN' });
+  expect(enqueue).toHaveBeenCalledTimes(1);
+});
+
+it('员工、外部双方、同意时间或资料错误码不能核实时整页保留，明确拒绝时不查资料不存正文', async () => {
+  for (const scenario of ['staff', 'pair', 'late', 'profile', 'denied']) {
+    const { db, run, employees, agree, rows, lease, profile } = archiveFixture();
+    if (scenario === 'staff') {
+      employees.delete('hr01');
+      employees.add('other');
+    }
+    if (scenario === 'pair') agree[0].exteranalopenid = 'other';
+    if (scenario === 'late') agree[0].status_change_time = Math.ceil(rows[0].msgtime / 1000) + 1;
+    if (scenario === 'profile')
+      profile.mockReturnValue({ errcode: 48002, errmsg: 'not external contact' });
+    if (scenario === 'denied') agree[0].agree_status = 'Disagree';
+    await run();
+    if (scenario === 'denied') {
+      expect(profile.mock.calls).toEqual([['visible']]);
+      expect(db.size).toBe(1);
+      expect(lease.seq).toBe('17');
+    } else {
+      expect(lease.failed).toHaveBeenCalledTimes(1);
+      expect(lease.commit).not.toHaveBeenCalled();
+      expect(db.size).toBe(0);
+    }
+  }
+});
+
+it('存档许可独立于托管绑定，未分配组织的 84061 单聊沿用隔离历史，不触发派发', async () => {
+  const { d, db, run, enqueue, lease } = archiveFixture();
+  d.accounts.shift();
+  await run();
+  expect(lease.seq).toBe('17');
+  expect(db.size).toBe(17);
+  expect(
+    [...db.values()].every((row) => row.history_only_reason === 'wecom_identity_pending'),
+  ).toBe(true);
+  expect(enqueue).not.toHaveBeenCalled();
+});
+
 it('同租户、同员工、同外部 ID、同 msgid 各自入库一次。关闭托管、己方、补历史和媒体只写历史', async () => {
   const { d, db, gateway, append, enqueue, runtime } = services();
   const a = official(d),
@@ -281,6 +456,26 @@ it('写库失败、入队前中断可重放。身份冲突、正文冲突或跨�
   await expect(gateway.accept({ ...m, connectionId: 'archive2' })).rejects.toThrow('untrusted');
   expect(db.size).toBe(1);
   expect(db.get(m.messageId).ingress_pending).toBe(false);
+});
+it('客户类型变化不能掩盖正文、序号或外部身份冲突，两种已知类型仍不能混用', async () => {
+  const { d, gateway, db, enqueue } = services();
+  const original = official(d);
+  const absent = {
+    ...original,
+    contactType: ContactType.UNKNOWN,
+    archive: { ...original.archive, historyOnly: true },
+  };
+  await gateway.accept(original);
+  await gateway.accept(absent);
+  for (const replay of [
+    { ...absent, payload: { text: 'changed' } },
+    { ...absent, archive: { ...absent.archive, seq: '1' } },
+    { ...absent, externalUserId: 'other' },
+    { ...original, contactType: ContactType.ENTERPRISE_WECHAT },
+  ])
+    await expect(gateway.accept(replay)).rejects.toThrow('inbound_identity_conflict');
+  expect(db.size).toBe(1);
+  expect(enqueue).toHaveBeenCalledTimes(1);
 });
 it('Stride 回调保持原 ID，清理伪造属性，关闭托管和己方不派发', async () => {
   const { d, db, append, enqueue, gateway } = services();
