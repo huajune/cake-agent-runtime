@@ -344,6 +344,67 @@ it('已登记账号拒绝方向不明的消息，不能用嵌套字段冒充原�
   expect(enqueue).not.toHaveBeenCalled();
   expect(canReply(d, { ...callback, isSelf: true }, 'shared')).toBe(false);
 });
+it('Stride 回调省略 isSelf 的候选人来信与 coworker=true 的己方回推均可正常入库与派发', async () => {
+  const { d, db, gateway, enqueue } = services();
+  const normalize = new MessageCallbackAdapterService();
+  const hook = new StrideWebhookService(gateway, undefined, { get: () => 'test' } as never);
+  const inbound = normalize.normalizeCallback({
+    orgId: d.corps[2].corpId,
+    groupId: 'group',
+    token: 'test',
+    botId: 'bot',
+    imBotId: 'bot2',
+    chatId: 'stride_chat_1',
+    imContactId: 'customer_wxid',
+    externalUserId: 'ext_customer_1',
+    messageType: MessageType.TEXT,
+    messageId: 'original',
+    timestamp: String(Date.now()),
+    source: MessageSource.MOBILE_PUSH,
+    contactType: ContactType.PERSONAL_WECHAT,
+    payload: { text: '请问还在招吗' },
+  });
+  expect(inbound).not.toBeNull();
+  expect(inbound?.isSelf).toBe(false);
+  await hook.handleMessage(inbound!);
+  expect(db.get('original')).toMatchObject({
+    chat_id: 'stride_chat_1',
+    im_contact_id: 'customer_wxid',
+    role: 'user',
+    is_self: false,
+    external_user_id: 'ext_customer_1',
+  });
+  expect(enqueue).toHaveBeenCalledTimes(1);
+
+  const selfEcho = normalize.normalizeCallback({
+    orgId: d.corps[2].corpId,
+    groupId: 'group',
+    token: 'test',
+    botId: 'bot',
+    imBotId: 'bot2',
+    chatId: 'stride_chat_1',
+    imContactId: 'bot2',
+    externalUserId: 'hr01',
+    isSelf: true,
+    coworker: true,
+    messageType: MessageType.TEXT,
+    messageId: 'stride_self_1',
+    externalRequestId: 'cake_req_1',
+    timestamp: String(Date.now()),
+    source: MessageSource.API_SEND,
+    contactType: ContactType.ENTERPRISE_WECHAT,
+    payload: { text: '在招的' },
+  });
+  expect(selfEcho).not.toBeNull();
+  await hook.handleMessage(selfEcho!);
+  expect(db.get('stride_self_1')).toMatchObject({
+    chat_id: 'stride_chat_1',
+    im_contact_id: 'customer_wxid',
+    role: 'assistant',
+    is_self: true,
+  });
+  expect(enqueue).toHaveBeenCalledTimes(1);
+});
 it('正式账号无需出现在 Stride 名单，成员停用、暂停仍拦截', async () => {
   const d = directory();
   const pause = jest.fn(async () => ({ paused: false }));

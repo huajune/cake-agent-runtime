@@ -63,11 +63,94 @@ describe('MessageCallbackAdapterService', () => {
   });
   it.each([
     { coworker: true },
+    { coworker: true, isSelf: undefined },
     { roomName: 'external' },
     { roomWecomChatId: 'room' },
     { imRoomId: 'room' },
+    { isSelf: true, coworker: true, imRoomId: 'room' },
+    { isSelf: true, coworker: true, roomWecomChatId: 'room' },
   ])('excludes non-customer conversation %j', (extra) => {
     expect(service.normalizeCallback({ ...validEnterpriseBody, ...extra })).toBeNull();
+  });
+
+  it('normalizes omitted isSelf on Stride customer inbound callbacks to false and preserves externalUserId', () => {
+    const enterprise = service.normalizeCallback({
+      ...validEnterpriseBody,
+      isSelf: undefined,
+      imContactId: 'customer-wxid-1',
+      externalUserId: 'wm_customer_1',
+    });
+    expect(enterprise).toMatchObject({
+      isSelf: false,
+      externalUserId: 'wm_customer_1',
+      source: MessageSource.MOBILE_PUSH,
+    });
+
+    const group = service.normalizeCallback({
+      data: {
+        ...validGroupCallback,
+        isSelf: undefined,
+        externalUserId: 'wm_customer_2',
+      },
+    });
+    expect(group).toMatchObject({
+      isSelf: false,
+      externalUserId: 'wm_customer_2',
+      source: MessageSource.MOBILE_PUSH,
+    });
+  });
+
+  it.each([
+    { label: 'sender matches bot', extra: { imContactId: validEnterpriseBody.imBotId } },
+    { label: 'externalRequestId present', extra: { externalRequestId: 'cake_req_1' } },
+    { label: 'outbound API source', extra: { source: MessageSource.API_SEND } },
+  ])('keeps isSelf undefined when omitted on ambiguous callback ($label)', ({ extra }) => {
+    const result = service.normalizeCallback({
+      ...validEnterpriseBody,
+      isSelf: undefined,
+      externalUserId: 'wm_ambiguous',
+      ...extra,
+    });
+    expect(result?.isSelf).toBeUndefined();
+    expect(result?.externalUserId).toBeUndefined();
+  });
+
+  it('preserves self-sent single-chat callbacks even when Stride marks the employee sender as coworker=true', () => {
+    const enterpriseSelf = service.normalizeCallback({
+      ...validEnterpriseBody,
+      isSelf: true,
+      coworker: true,
+      contactType: ContactType.ENTERPRISE_WECHAT,
+      imContactId: validEnterpriseBody.imBotId,
+      externalUserId: 'ZhuDongSheng',
+      source: MessageSource.API_SEND,
+      externalRequestId: 'cake_reply_1',
+    });
+    expect(enterpriseSelf).toMatchObject({
+      isSelf: true,
+      coworker: true,
+      source: MessageSource.API_SEND,
+      externalRequestId: 'cake_reply_1',
+    });
+    expect(enterpriseSelf?.externalUserId).toBeUndefined();
+
+    const groupSelf = service.normalizeCallback({
+      data: {
+        ...validGroupCallback,
+        isSelf: true,
+        coworker: true,
+        contactType: ContactType.ENTERPRISE_WECHAT,
+        contactId: validGroupCallback.botWxid,
+        externalUserId: 'ZhuDongSheng',
+        source: MessageSource.MOBILE_PUSH,
+      },
+    });
+    expect(groupSelf).toMatchObject({
+      isSelf: true,
+      coworker: true,
+      source: MessageSource.MOBILE_PUSH,
+    });
+    expect(groupSelf?.externalUserId).toBeUndefined();
   });
 
   it.each([MessageType.TEXT, MessageType.ROOM_INVITE])(
