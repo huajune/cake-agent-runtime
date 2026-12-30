@@ -644,10 +644,10 @@ function firstContact() {
   const ctx = services();
   const archive = official(ctx.d, 2, 'first-upstream');
   const hook = new StrideWebhookService(ctx.gateway, undefined, { get: () => 'test' } as never);
-  const stride = (externalUserId?: string, text?: string) =>
+  const stride = (externalUserId?: string, text?: string, messageId = 'first-upstream') =>
     hook.handleMessage({
       ...archive,
-      messageId: 'first-upstream',
+      messageId,
       chatId: 'native-chat',
       imContactId: 'native-contact',
       externalUserId,
@@ -802,6 +802,28 @@ it('首次存档点查失败时写前仍核对对端，拒绝另起历史，重�
   expect([...db.keys()]).toEqual([archive.messageId]);
   expect(enqueue).toHaveBeenCalledTimes(1);
   expect(enqueue.mock.calls[0][0].messageId).toBe(archive.messageId);
+});
+
+it('第二条来信已带号，迟到的首条存档命中同一会话时只关联存档，不改写首条身份', async () => {
+  const { gateway, archive, stride, history, db, enqueue } = firstContact();
+  await stride();
+  await stride('ext', 'second', 'second-upstream');
+  jest.spyOn(history, 'conversation').mockResolvedValue({
+    chatId: 'native-chat',
+    imContactId: 'native-contact',
+    externalUserId: 'ext',
+  });
+  await gateway.accept({ ...archive });
+  await gateway.accept({ ...archive });
+  await stride();
+  expect([...db.keys()]).toEqual(['first-upstream', 'second-upstream']);
+  expect(db.get('first-upstream')).toMatchObject({
+    upstream_msgid: 'first-upstream',
+    archive_seq: archive.archive.seq,
+  });
+  expect(db.get('first-upstream').external_user_id).toBeUndefined();
+  expect(db.get('second-upstream').external_user_id).toBe('ext');
+  expect(enqueue).toHaveBeenCalledTimes(2);
 });
 
 it('官方会话号与输入相同但已有来信，不能给另一条原生会话补号', async () => {

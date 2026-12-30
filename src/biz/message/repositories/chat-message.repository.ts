@@ -191,12 +191,14 @@ export class ChatMessageRepository extends BaseRepository {
     )
       return;
     if (raw && other.hosting_connection_id === STRIDE_PRIMARY_CONNECTION) {
+      // 后一条来信可能已把存档解析到同一会话。此时只关联消息，不回填原行的外部号。
+      const samePair =
+        other.chat_id === message.chatId && other.im_contact_id === message.imContactId;
       const backfill = allowNullExternalBackfill && !other.external_user_id;
-      if (!backfill && other.external_user_id !== message.externalUserId) return;
-      if (
-        backfill &&
-        (other.chat_id !== message.chatId || other.im_contact_id !== message.imContactId)
-      ) {
+      if (other.external_user_id) {
+        if (other.external_user_id !== message.externalUserId) return;
+      } else if (!backfill && !samePair) return;
+      if (backfill && !samePair) {
         // 官方会话号按客户身份生成，RPC 返回原号也可能是旧会话。命中已有来信时保留原归属。
         const { data: prior, error } = await this.getClient()
           .from(this.tableName)
@@ -227,7 +229,9 @@ export class ChatMessageRepository extends BaseRepository {
         )
         .eq('message_id', otherId)
         .eq('im_bot_id', message.imBotId);
-      const { error, count } = await (backfill ? update.is('external_user_id', null) : update);
+      const { error, count } = await (other.external_user_id
+        ? update
+        : update.is('external_user_id', null));
       if (error || count === 0) throw new Error('archive_link_failed');
       return { duplicate: true };
     }
@@ -319,7 +323,7 @@ export class ChatMessageRepository extends BaseRepository {
       message.externalUserId &&
       ((row.upstream_msgid == null && row.external_user_id == null) ||
         (row.upstream_msgid === message.messageId &&
-          row.external_user_id === message.externalUserId)) &&
+          (row.external_user_id == null || row.external_user_id === message.externalUserId))) &&
       row.ingress_hash ===
         this.prepareInbound({ ...message, externalUserId: undefined }).ingress_hash;
     if (
