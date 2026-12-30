@@ -604,6 +604,155 @@ describe('ReplyWorkflowService', () => {
     expect(deliveryService.deliverReply).not.toHaveBeenCalled();
   });
 
+  it('persists turn corpId in saveEffects while keeping memoryCorpId for session and reengagement', async () => {
+    const turnCorpId = 'wwa2b1b2411ee5288f';
+    const memoryCorpId = '68d368d1fa2192479454c295';
+    const inbound = createMessage({
+      orgId: turnCorpId,
+      memoryCorpId,
+      token: 'current-enterprise-token',
+    });
+    const turn: ReplyTurn = {
+      ...persistedTurn('preparing'),
+      corpId: turnCorpId,
+      projectionStatus: 'none',
+      recovery: { primary: { ...inbound, token: undefined } },
+    };
+    replyTurns.open.mockResolvedValueOnce(turn);
+    replyTurns.saveEffects.mockImplementationOnce(
+      async (current: ReplyTurn, effects: object, segments?: string[]) => ({
+        ...current,
+        projectionStatus: 'pending',
+        recovery: { ...current.recovery, effects, replySegments: segments },
+      }),
+    );
+    replyTurns.settle.mockImplementationOnce(async (current: ReplyTurn) => ({
+      ...current,
+      status: 'settled',
+      deliveryResult: { outcome: 'complete', accepted: 1, total: 1 },
+    }));
+
+    await service.processSingleMessage(inbound);
+
+    expect(replyTurns.open).toHaveBeenCalledWith(
+      expect.objectContaining({ corpId: turnCorpId }),
+      ['msg-1'],
+      expect.any(String),
+      expect.any(Object),
+    );
+    expect(runner.runInboundTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionRef: expect.objectContaining({ corpId: memoryCorpId }),
+      }),
+    );
+    expect(replyTurns.saveEffects).toHaveBeenCalledWith(
+      turn,
+      expect.objectContaining({
+        context: expect.objectContaining({
+          corpId: turnCorpId,
+          memoryCorpId,
+        }),
+      }),
+      ['我来帮你看一下'],
+      expect.any(Object),
+    );
+    expect(session.getSessionState).toHaveBeenCalledWith(memoryCorpId, 'im-contact-1', 'chat-1');
+    expect(opsEventsRecorder.recordOpeningDurably).toHaveBeenCalledWith(
+      expect.objectContaining({ corpId: memoryCorpId }),
+      turn.logicalTurnId,
+      undefined,
+    );
+    expect(followUpScheduler.scheduleFollowUp).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionRef: expect.objectContaining({ corpId: memoryCorpId }),
+      }),
+    );
+    expect(session.recordCandidateMessagesProcessed).toHaveBeenCalledWith(
+      memoryCorpId,
+      'im-contact-1',
+      'chat-1',
+      expect.any(Date),
+    );
+    expect(replyTurns.acked).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses memoryCorpId when recovering pending tool and delivered-reply effects', async () => {
+    const turnCorpId = 'wwa2b1b2411ee5288f';
+    const memoryCorpId = '68d368d1fa2192479454c295';
+    const turn: ReplyTurn = {
+      ...persistedTurn('settled'),
+      corpId: turnCorpId,
+      projectionStatus: 'pending',
+      deliveryResult: { outcome: 'complete', accepted: 1, total: 1 },
+      recovery: {
+        primary: createMessage({ orgId: turnCorpId, memoryCorpId, token: undefined }),
+        effects: {
+          toolCalls: [
+            {
+              toolName: 'duliday_interview_booking',
+              args: {},
+              result: { success: true, workOrderId: 99 },
+            },
+          ],
+          context: {
+            corpId: turnCorpId,
+            memoryCorpId,
+            chatId: 'chat-1',
+            userId: 'contact-1',
+            logicalTurnId: 'stable-turn',
+            traceId: 'stable-turn',
+            inputOccurredAt: '2026-12-30T02:50:00.000Z',
+            isGroupChat: false,
+          },
+          deliveredReply: {
+            anchors: { collectionContinued: false, presentedJobIds: [], asksForLocation: true },
+            jobs: {
+              jobs: [],
+              prefixes: [{ presented: [101], focus: null }],
+              presentationRound: 1,
+            },
+            lastInputAt: '2026-12-30T02:50:00.000Z',
+          },
+        },
+      },
+    };
+
+    await service.resumeInputCompletion(turn);
+
+    expect(session.saveTerminalState).toHaveBeenCalledWith(
+      memoryCorpId,
+      'contact-1',
+      'chat-1',
+      'booked',
+    );
+    expect(followUpScheduler.scheduleBookingResolution).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionRef: expect.objectContaining({ corpId: memoryCorpId }),
+        workOrderId: 99,
+      }),
+    );
+    expect(opsEventsRecorder.recordOpeningDurably).toHaveBeenCalledWith(
+      expect.objectContaining({ corpId: memoryCorpId }),
+      turn.logicalTurnId,
+      undefined,
+    );
+    expect(session.applyReplyJobProjection).toHaveBeenCalledWith(
+      memoryCorpId,
+      'contact-1',
+      'chat-1',
+      expect.any(Object),
+      1,
+    );
+    expect(session.recordCandidateMessagesProcessed).toHaveBeenCalledWith(
+      memoryCorpId,
+      'contact-1',
+      'chat-1',
+      new Date('2026-12-30T02:50:00.000Z'),
+    );
+    expect(replyTurns.completeProjection).toHaveBeenCalledWith(turn);
+    expect(replyTurns.acked).toHaveBeenCalledWith(turn, false, true);
+  });
+
   it('keeps unconfirmed business effects pending without ACK', async () => {
     await expect(
       service.resumeInputCompletion({ ...persistedTurn('settled'), projectionStatus: 'none' }),
@@ -2075,10 +2224,16 @@ describe('ReplyWorkflowService', () => {
       // 已无 pending，因此该结果被采纳，由 workflow 启动并在方法返回（处理锁释放）前
       // await，保证记忆写入相对锁串行。
       expect(runner.invoke.mock.calls[0][0]).toEqual(
-        expect.objectContaining({ shortTermEndTimeInclusive: 1713168000000, currentInputIds: [primary.messageId] }),
+        expect.objectContaining({
+          shortTermEndTimeInclusive: 1713168000000,
+          currentInputIds: [primary.messageId],
+        }),
       );
       expect(runner.invoke.mock.calls[1][0]).toEqual(
-        expect.objectContaining({ shortTermEndTimeInclusive: 1713168002000, currentInputIds: [primary.messageId, late1.messageId, late2.messageId] }),
+        expect.objectContaining({
+          shortTermEndTimeInclusive: 1713168002000,
+          currentInputIds: [primary.messageId, late1.messageId, late2.messageId],
+        }),
       );
       // 首次的 runTurnEnd 必须被丢弃——它承载了「未发出的首次回复」对 session 记忆的污染
       expect(firstRunTurnEnd).not.toHaveBeenCalled();
