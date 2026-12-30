@@ -97,9 +97,12 @@ export class DesktopLedger {
     return this.cursor.fresh(b.corp.corpId, b.corp.revision);
   }
   async preflight(b: DesktopBinding) {
-    await this.current(b);
-    if (!b.observeOnly) {
-      const route = deliveryFor(await this.directory.read(), b.grant.imBotId, b.grant.tenantId);
+    const [, d] = await Promise.all([
+      this.current(b),
+      b.observeOnly ? Promise.resolve(undefined) : this.directory.read(),
+    ]);
+    if (d) {
+      const route = deliveryFor(d, b.grant.imBotId, b.grant.tenantId);
       if (!route || actionDigest(route) !== actionDigest(b.route))
         throw new Error('desktop_binding_revoked');
     }
@@ -181,8 +184,10 @@ export class DesktopLedger {
         return (await this.source.api(b.corp, q)).customer();
       },
       tail: async (q, limit) => {
-        const records = await this.tail(b, q.chatId);
-        const since = await (await this.source.api(b.corp, q)).archiveConsentTime();
+        const [records, since] = await Promise.all([
+          this.tail(b, q.chatId),
+          this.source.api(b.corp, q).then((api) => api.archiveConsentTime()),
+        ]);
         return records
           .slice(0, limit)
           .reverse()
