@@ -66,6 +66,14 @@ export class MessageCallbackAdapterService {
    */
   convertGroupToEnterprise(groupCallback: GroupMessageCallbackInput): InboundMessage {
     this.logger.debug(`转换小组级回调为企业级格式: messageId=${groupCallback.messageId}`);
+    const isSelf = this.resolveIsSelf({
+      isSelf: groupCallback.isSelf,
+      imBotId: groupCallback.botWxid,
+      imContactId: groupCallback.contactId,
+      source: groupCallback.source,
+      externalRequestId: groupCallback.externalRequestId,
+      coworker: groupCallback.coworker,
+    });
 
     // 字段名称映射和转换
     const enterpriseCallback: InboundMessage = {
@@ -94,10 +102,10 @@ export class MessageCallbackAdapterService {
       payload: groupCallback.payload,
       avatar: groupCallback.avatar,
       contactName: groupCallback.contactName,
-      isSelf: groupCallback.isSelf,
+      isSelf,
       externalUserId:
         groupCallback.customerExternalUserId ??
-        (groupCallback.isSelf === false ? (groupCallback.externalUserId ?? undefined) : undefined),
+        (isSelf === false ? (groupCallback.externalUserId ?? undefined) : undefined),
       coworker: groupCallback.coworker,
 
       // 群聊相关字段（小组级独有）
@@ -157,12 +165,38 @@ export class MessageCallbackAdapterService {
   }
 
   private isExternal(row: EnterpriseMessageCallbackInput | GroupMessageCallbackInput): boolean {
+    // Stride 己方回推（isSelf=true）里的联系人字段描述的是发件员工本人，可能同时携带 coworker=true；
+    // 放行己方单聊后由下游 wecom_conversation 按已有外部客户会话归属，内部同事单聊不会触发业务副作用。
     return (
-      !row.coworker &&
+      (!row.coworker || row.isSelf === true) &&
       !row.roomWecomChatId &&
       (row.contactType === ContactType.PERSONAL_WECHAT ||
         row.contactType === ContactType.ENTERPRISE_WECHAT)
     );
+  }
+
+  private resolveIsSelf(input: {
+    isSelf?: boolean;
+    imBotId: string;
+    imContactId?: string;
+    source?: MessageSource;
+    externalRequestId?: string;
+    coworker?: boolean;
+  }): boolean | undefined {
+    if (input.isSelf !== undefined) {
+      return input.isSelf;
+    }
+    // Stride 线上候选人来信回调常省略 isSelf；仅当无己方/同事/出站特征时规范化为 false，
+    // 方向不明的报文保持 undefined，交由入站网关以 unverified_sender_direction 拒收。
+    const senderMatchesBot = Boolean(
+      input.imContactId && input.imContactId.trim() === input.imBotId.trim(),
+    );
+    const isInboundSource =
+      input.source === undefined || input.source === MessageSource.MOBILE_PUSH;
+    if (!senderMatchesBot && !input.externalRequestId && !input.coworker && isInboundSource) {
+      return false;
+    }
+    return undefined;
   }
 
   /**
@@ -172,10 +206,19 @@ export class MessageCallbackAdapterService {
    * @returns 规范化后的企业级回调数据
    */
   private normalizeEnterpriseCallback(body: EnterpriseMessageCallbackInput): InboundMessage {
+    const isSelf = this.resolveIsSelf({
+      isSelf: body.isSelf,
+      imBotId: body.imBotId,
+      imContactId: body.imContactId,
+      source: body.source,
+      externalRequestId: body.externalRequestId,
+      coworker: body.coworker,
+    });
     const normalized = {
       ...body,
+      isSelf,
       externalUserId:
-        body.customerExternalUserId ?? (body.isSelf === false ? body.externalUserId : undefined),
+        body.customerExternalUserId ?? (isSelf === false ? body.externalUserId : undefined),
       source: body.source,
       _sourceInferred: body.source == null,
     } as InboundMessage;
