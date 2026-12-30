@@ -8,13 +8,9 @@
 
 ---
 
-<!-- release:pending:start -->
-## 待发布
+## [11.25.1] - 2026-12-30
 
-**预计版本**: `v11.25.1`
-**最近更新**: `2026-12-30`
 **来源分支**: `develop`
-**累计 PR**: 1
 
 ### 运营说明
 **企微消息接收与聊天记录恢复** ✅ 已修复
@@ -56,7 +52,6 @@
 - PR #1679 静态检查通过：`pnpm run ci:static`（ESLint 0 warnings、tooling:test 9/9、tsc typecheck、geo/vocab/quality-ledger/business-rules 55 条规则全绿）
 - PR #1679 变更文件 Prettier & ESLint（含测试文件）通过，`pnpm run build` 通过，`git diff --check` 通过
 - PR #1679 未验证项：全量 `test:ci` 交由 GitHub Actions CI 执行；生产真实 Stride 回调与己方回推落库需在上线后复核
-<!-- release:pending:end -->
 
 ## [11.25.0] - 2026-12-29
 
