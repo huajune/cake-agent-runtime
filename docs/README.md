@@ -11,7 +11,7 @@
 | 核实报名、改约、拉群有没有成功 | [收资与预约](knowledge-base/19-收资与预约事务状态机.md) | [动作记录与核实](architecture/runtime-capabilities.md#外部动作与恢复) · [重试边界](architecture/runtime-retry-boundaries.md) |
 | 修改招聘规则或排查误拦 | [七个业务主题](business-rules/README.md) | [Prompt 规则台账](prompt-rule-ledger.md) · [语义判定与 Jev](architecture/semantic-decision-taxonomy.md) · [回复修复](architecture/guardrail-quality-system.md) |
 | 把反馈变成回归用例 | [反馈、策展与验证](workflows/feedback-repair-test-validation-v2.md) | [测试套件操作](guides/test-suite-guide.md) · [记忆与追踪字段](workflows/badcase-trace-memory-evaluation.md) |
-| 核对 Stride 和 PeaShot 托管、会话接续与回退 | [Stride 升级核对](guides/wecom-channels.md#从-v11243-升级-stride) · [双渠道隔离验收](guides/hosting-acceptance.md) | [渠道接入与 WSS](guides/wecom-channels.md) |
+| 核对 Stride 和 PeaShot 托管、会话接续与回退 | [Stride 升级核对](guides/wecom-channels.md#从-v11243-升级-stride) · [双渠道隔离验收](guides/hosting-acceptance.md) | [派单前存档复查](guides/wecom-channels.md#同号整轮与空闲轮换) · [渠道接入与 WSS](guides/wecom-channels.md) |
 | 管理账号、企微主体和查看权限 | [组织、成员和业务账号](product/organization-members-and-business-accounts.md) | [租户数据归属](db/tenant-schema.md) · [账号初始化](../src/biz/center-dashboard/README.md#环境初始化) |
 | 改查询、建表或排查慢任务 | [数据库工程实践](knowledge-base/15-数据库工程实践.md) | [表与 RPC](db/database-schema.md) · [Redis 键与队列](db/redis-schema.md) · [后台任务](infrastructure/bull-queue-guide.md#定时任务与租约) |
 | 提交改动、发版或回滚 | [开发与检查](guides/development-guide.md) | [评审与批准](infrastructure/codex-review-approval.md) · [版本发布](workflows/version-release-guide.md) · [部署与回滚](workflows/deploy-guide.md) |

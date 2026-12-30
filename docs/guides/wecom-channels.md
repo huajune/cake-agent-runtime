@@ -123,6 +123,8 @@ bash tests/channels/gateway/wecom-full.sh regression
 
 ## 同号整轮与空闲轮换
 
+[PeaShot v4 派单前检查](../../src/channels/adapters/wecom-peashot/desktop-connection.ts)遇到企业存档正在追页时，每 250 毫秒复查一次同一企业及版本的追平标记。每段从首次发现落后起共用最多 4 秒，且不超过原派单和连接期限。追平后重新核对绑定、来信、联系人和会话末尾。仍未追平则保留 `reply_pre_dispatch_check_unconfirmed`，不下发任务。已下发 `task.dispatch` 后的许可与回执不走此重试。
+
 [投递服务](../../src/channels/gateway/delivery/delivery.service.ts)在领取动作前按 `imBotId` 排队，首发和恢复共用同一入口。当前 Cake 进程按 `logicalTurnId` 保留整轮次序，包括段间等待、换票和结算。同轮重复领取会延期，其他号可以并行。每段单独领许可。A1 后出现新来信或人工接管时，A2、A3 停止，B、C 仍可执行。
 
 [联系人核验](../../src/channels/adapters/wecom-peashot/desktop-contact.ts)以最后一条本轮来信为锚点，按方向、正文或媒体类型核对连续记录。单条与同文均有效。锚点后的官方记录必须按顺序匹配本轮已成功的前几段，只有尚未归档的部分才从账本补入。即使两段内容相同，也按段序逐条计算。[许可和回执事务](../../supabase/migrations/20261229110000_desktop_receipts.sql)在发许可时重查输入与接管状态，回执按连接、企微号、`externalRequestId`、`dispatchAttemptId` 和 `permitId` 核对。匹配的 `ui_observed` 直接结算，无需等待存档。`duplicate` 不重复推进，`not_sent` 结束该次尝试，`unknown` 停派整号，保留原尝试待核实。
