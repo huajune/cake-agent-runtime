@@ -98,14 +98,16 @@ function services() {
   const d = directory();
   const db = new Map<string, Record<string, unknown>>();
   let fail = false;
-  const client = {
-    rpc: (_name: string, p: Record<string, string>) => ({
-      abortSignal: async () => ({
-        data: { chatId: p.p_chat, imContactId: p.p_contact ?? db.get('original')?.im_contact_id },
-      }),
+  const rpc = jest.fn((_name: string, p: { p_chat: string; p_contact: string | null }) => ({
+    abortSignal: async () => ({
+      data: { chatId: p.p_chat, imContactId: p.p_contact ?? db.get('original')?.im_contact_id },
     }),
+  }));
+  const client = {
+    rpc,
     from: () => {
       let id: string, values: Record<string, unknown>, operation: string;
+      let nullColumn: string;
       const q = {
         upsert: (v: Record<string, unknown>) => {
           operation = 'insert';
@@ -114,6 +116,7 @@ function services() {
           return q;
         },
         select: () => q,
+        abortSignal: () => q,
         update: (v: Record<string, unknown>) => {
           operation = 'update';
           values = v;
@@ -123,7 +126,10 @@ function services() {
           if (key === 'message_id') id = value;
           return q;
         },
-        is: () => q,
+        is: (key: string, value: null) => {
+          if (value === null) nullColumn = key;
+          return q;
+        },
         lt: () => q,
         then: (done: (v: unknown) => void) => void q.maybeSingle().then(done),
         maybeSingle: async () => {
@@ -132,7 +138,10 @@ function services() {
             if (db.has(id)) return { data: null };
             db.set(id, values);
           }
-          if (operation === 'update') Object.assign(db.get(id), values);
+          if (operation === 'update') {
+            if (nullColumn && db.get(id)[nullColumn] != null) return { count: 0, data: null };
+            Object.assign(db.get(id), values);
+          }
           return { data: db.get(id) };
         },
       };
@@ -184,6 +193,7 @@ function services() {
     d,
     history,
     db,
+    rpc,
     append,
     markHistoryStored,
     enqueue,
@@ -615,6 +625,133 @@ it.each([true, false])(
     expect(db.has(queued.messageId)).toBe(true);
   },
 );
+
+function firstContact() {
+  const ctx = services();
+  const archive = official(ctx.d, 2, 'first-upstream');
+  const hook = new StrideWebhookService(ctx.gateway, undefined, { get: () => 'test' } as never);
+  const stride = (externalUserId?: string, text?: string) =>
+    hook.handleMessage({
+      ...archive,
+      messageId: 'first-upstream',
+      chatId: 'native-chat',
+      imContactId: 'native-contact',
+      externalUserId,
+      ...(text && { payload: { text } }),
+      token: 'test',
+      source: MessageSource.MOBILE_PUSH,
+    });
+  return { ...ctx, archive, stride };
+}
+
+it('Stride 缺外部号先到，官方存档补齐同一条来信，重放不另建会话', async () => {
+  const { gateway, archive, stride, db, enqueue, rpc } = firstContact();
+  await stride();
+  expect(db.get('first-upstream').external_user_id).toBeUndefined();
+  expect(rpc).toHaveBeenCalledWith('wecom_conversation', {
+    p_tenant: 'shared',
+    p_bot: 'bot2',
+    p_external: null,
+    p_chat: 'native-chat',
+    p_contact: 'native-contact',
+    p_is_stride: true,
+  });
+  await gateway.accept({ ...archive });
+  expect(rpc).toHaveBeenLastCalledWith(
+    'wecom_conversation',
+    expect.objectContaining({ p_external: 'ext', p_is_stride: false }),
+  );
+  await gateway.accept({ ...archive });
+  await stride();
+  await stride('ext');
+  await expect(stride('ext', 'different text')).rejects.toThrow('inbound_identity_conflict');
+  await expect(stride('different')).rejects.toThrow('inbound_identity_conflict');
+  expect(db.size).toBe(1);
+  expect(db.get('first-upstream')).toMatchObject({
+    external_user_id: 'ext',
+    chat_id: 'native-chat',
+    upstream_msgid: 'first-upstream',
+    archive_seq: archive.archive.seq,
+  });
+  expect(enqueue).toHaveBeenCalledTimes(1);
+});
+
+it('官方存档先到，Stride 用原消息号查到外部号，沿用存档会话与主键', async () => {
+  const { gateway, archive, stride, history, db, enqueue, rpc } = firstContact();
+  await gateway.accept({ ...archive });
+  const lookup = jest.spyOn(history, 'archivedExternalUserId');
+  rpc.mockImplementationOnce(() => ({
+    abortSignal: async () => ({
+      data: { chatId: archive.chatId, imContactId: archive.imContactId },
+    }),
+  }));
+  await stride();
+  expect(lookup).toHaveBeenCalledWith(
+    'shared',
+    'bot2',
+    'user',
+    archive.messageId,
+    'first-upstream',
+  );
+  expect(rpc).toHaveBeenLastCalledWith(
+    'wecom_conversation',
+    expect.objectContaining({ p_external: 'ext', p_is_stride: true, p_chat: 'native-chat' }),
+  );
+  expect(db.size).toBe(1);
+  expect(db.get(archive.messageId)).toMatchObject({
+    chat_id: archive.chatId,
+    stride_chat_id: 'native-chat',
+    stride_im_contact_id: 'native-contact',
+  });
+  expect(enqueue).toHaveBeenCalledTimes(1);
+  expect(enqueue.mock.calls[0][0]).toMatchObject({
+    chatId: archive.chatId,
+    messageId: archive.messageId,
+    externalUserId: 'ext',
+    acceptedScope: { sourceMessageId: 'first-upstream' },
+  });
+});
+
+it.each(['existing', 'pending', 'conflict'])(
+  '不把存档身份写入不匹配或已隔离的 Stride 行 %s',
+  async (kind) => {
+    const { gateway, archive, stride, history, db } = firstContact();
+    await stride();
+    const row = db.get('first-upstream');
+    if (kind === 'existing')
+      jest
+        .spyOn(history, 'conversation')
+        .mockResolvedValueOnce({ chatId: 'older', imContactId: 'known' });
+    if (kind === 'pending') row.history_only_reason = 'wecom_identity_pending';
+    if (kind === 'conflict') row.external_user_id = 'different';
+    const before = { ...row };
+    await gateway.accept({ ...archive });
+    expect(db.get('first-upstream')).toEqual(before);
+    expect(db.get(archive.messageId).external_user_id).toBe('ext');
+  },
+);
+
+it('按存档主键反查必须逐项匹配租户、账号、方向和上游消息号，查询失败不猜测', async () => {
+  const { gateway, archive, history, db, fail } = firstContact();
+  await gateway.accept({ ...archive });
+  const lookup = () =>
+    history.archivedExternalUserId('shared', 'bot2', 'user', archive.messageId, 'first-upstream');
+  const row = db.get(archive.messageId);
+  for (const mismatch of [
+    { tenant_id: 'other' },
+    { im_bot_id: 'other' },
+    { role: 'assistant' },
+    { upstream_msgid: 'other' },
+    { external_user_id: null },
+    { history_only_reason: 'wecom_identity_pending' },
+  ]) {
+    db.set(archive.messageId, { ...row, ...mismatch });
+    await expect(lookup()).resolves.toBeUndefined();
+  }
+  db.set(archive.messageId, row);
+  fail(true);
+  await expect(lookup()).resolves.toBeUndefined();
+});
 
 it.each([
   ['text', MessageType.TEXT, { content: '明天' }, { text: '明天' }],

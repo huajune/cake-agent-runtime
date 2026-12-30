@@ -161,7 +161,17 @@ export class ChannelIntakeService {
       if (a && !m.externalUserId && m.strideTarget.imContactId)
         m.externalUserId = await this.addresses?.external(platformId, m.strideTarget.imContactId);
     }
+    let freshArchiveIdentity = false;
     if (a && tenant) {
+      if (!m.archive && !m.externalUserId && a.archiveVerified) {
+        m.externalUserId = await this.history.archivedExternalUserId(
+          tenant,
+          m.imBotId,
+          m.isSelf ? 'assistant' : 'user',
+          archiveMessageId(a.corpId, m.messageId),
+          m.messageId,
+        );
+      }
       const original = m.chatId;
       const pair =
         !m.isSelf && !m.externalUserId && (m.archive || !m.strideTarget?.imContactId)
@@ -173,8 +183,10 @@ export class ChannelIntakeService {
                 m.externalUserId || null,
                 m.chatId,
                 m.isSelf && !m.archive ? undefined : m.imContactId,
+                !m.archive,
               )
               .catch(() => null);
+      freshArchiveIdentity = Boolean(m.archive && pair && pair.chatId === original);
       if (pair) {
         m.chatId = pair.chatId;
         m.imContactId = pair.imContactId;
@@ -281,7 +293,12 @@ export class ChannelIntakeService {
           a?.channel === WECOM_CHANNEL.STRIDE && a.archiveVerified
             ? (m.archive?.msgid ?? archiveMessageId(a.corpId, m.messageId))
             : undefined;
-        const existing = await this.history.inboundState(message, m.archive, alternate);
+        const existing = await this.history.inboundState(
+          message,
+          m.archive,
+          alternate,
+          freshArchiveIdentity,
+        );
         if (existing?.duplicate) {
           observe?.(false);
           return;

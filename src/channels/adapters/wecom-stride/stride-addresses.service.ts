@@ -74,8 +74,9 @@ export class StrideAddressService extends StrideAddresses {
           p_tenant: tenantId,
           p_bot: bot,
           p_external: external,
-          p_chat: null,
-          p_contact: null,
+          p_chat: chatId,
+          p_contact: contact,
+          p_is_stride: true,
         })
         .abortSignal(AbortSignal.timeout(3000));
       if (

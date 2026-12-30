@@ -4,6 +4,7 @@ import type { ChatHistoryReadOptions, MemoryChatHistoryMessage } from '@memory/m
 import { businessTenant } from '@infra/supabase/business-tenant';
 import type { QueryModifier } from '@infra/supabase/base.repository';
 import { Injectable } from '@nestjs/common';
+import { STRIDE_PRIMARY_CONNECTION } from '@/types/hosting-route';
 import { BaseRepository } from '@infra/supabase/base.repository';
 import { SupabaseService } from '@infra/supabase/supabase.service';
 import {
@@ -36,6 +37,7 @@ import { EMOTION_MESSAGE_PREFIX, IMAGE_MESSAGE_PREFIX } from '@resolution/signal
 const DEFAULT_SESSION_PAGE_SIZE = 600;
 /** 单页上限，防止调用方传入超大 limit 把 PostgREST 载荷打爆；实际取 limit+1 行，须 ≤ 999 以避开 max_rows(1000) 静默截断。 */
 const MAX_SESSION_PAGE_SIZE = 600;
+const IDENTITY_PENDING = 'wecom_identity_pending';
 
 @Injectable()
 export class ChatMessageRepository extends BaseRepository {
@@ -69,6 +71,7 @@ export class ChatMessageRepository extends BaseRepository {
     external: string | null,
     chat: string,
     contact?: string,
+    isStride?: boolean,
   ) {
     const { data, error } = await this.getClient()
       .rpc('wecom_conversation', {
@@ -77,6 +80,7 @@ export class ChatMessageRepository extends BaseRepository {
         p_external: external,
         p_chat: chat,
         p_contact: contact || null,
+        p_is_stride: isStride ?? null,
       })
       .abortSignal(AbortSignal.timeout(3000));
     if (error) throw new Error('wecom_history_unavailable');
@@ -115,26 +119,55 @@ export class ChatMessageRepository extends BaseRepository {
     return { ...record, ingress_hash: digest, upstream_msgid: raw?.msgid, archive_seq: raw?.seq };
   }
 
+  private async lookupInbound(id: string) {
+    const { data, error } = await this.getClient()
+      .from(this.tableName)
+      .select(
+        'message_id,tenant_id,im_bot_id,external_user_id,role,upstream_msgid,archive_seq,hosting_connection_id,stride_chat_id,ingress_pending,history_only_reason',
+      )
+      .eq('message_id', id)
+      .abortSignal(AbortSignal.timeout(3000))
+      .maybeSingle();
+    if (error) throw new Error('inbound_lookup_failed');
+    return data;
+  }
+
+  async archivedExternalUserId(
+    tenant: string,
+    imBotId: string,
+    role: string,
+    archiveId: string,
+    upstreamMsgId: string,
+  ): Promise<string | undefined> {
+    const row = await this.lookupInbound(archiveId).catch(() => undefined);
+    if (
+      row?.tenant_id === tenant &&
+      row.im_bot_id === imBotId &&
+      row.role === role &&
+      row.upstream_msgid === upstreamMsgId &&
+      row.history_only_reason !== IDENTITY_PENDING &&
+      row.external_user_id
+    )
+      return row.external_user_id;
+  }
+
   /** 先检查旧行，再并行写新历史和调度。两个来源只按可证实的上游消息号关联。 */
   async inboundState(
     message: ChatMessageInput,
     raw?: { msgid: string; seq: string },
     otherId?: string,
+    allowNullExternalBackfill = false,
   ) {
-    const db = this.getClient();
-    const lookup = async (id: string) => {
-      const { data, error } = await db
-        .from(this.tableName)
-        .select(
-          'message_id,tenant_id,im_bot_id,external_user_id,role,upstream_msgid,archive_seq,hosting_connection_id,stride_chat_id,ingress_pending',
-        )
-        .eq('message_id', id)
-        .maybeSingle();
-      if (error) throw new Error('inbound_lookup_failed');
-      return data;
-    };
-    const existing = await lookup(message.messageId);
+    const existing = await this.lookupInbound(message.messageId);
     if (existing) {
+      if (
+        existing.history_only_reason === IDENTITY_PENDING &&
+        existing.tenant_id === businessTenant() &&
+        existing.im_bot_id === message.imBotId &&
+        existing.role === message.role &&
+        existing.hosting_connection_id === message.hostingRoute.connectionId
+      )
+        return { duplicate: true };
       // 未分配组织时已隔离存档的消息在后续绑定时仍保持原归属，不补发。
       if (
         raw &&
@@ -147,25 +180,39 @@ export class ChatMessageRepository extends BaseRepository {
       return { duplicate: false };
     }
     if (!otherId || !message.externalUserId) return;
-    const other = await lookup(otherId);
+    const other = await this.lookupInbound(otherId);
     if (
       !other ||
       other.im_bot_id !== message.imBotId ||
       other.role !== message.role ||
       other.tenant_id !== businessTenant() ||
-      other.external_user_id !== message.externalUserId
+      other.history_only_reason === IDENTITY_PENDING
     )
       return;
-    if (raw && other.hosting_connection_id === 'stride-primary') {
-      const { error } = await db
+    if (raw && other.hosting_connection_id === STRIDE_PRIMARY_CONNECTION) {
+      const backfill = allowNullExternalBackfill && !other.external_user_id;
+      if (!backfill && other.external_user_id !== message.externalUserId) return;
+      const update = this.getClient()
         .from(this.tableName)
-        .update({ upstream_msgid: raw.msgid, archive_seq: raw.seq })
+        .update(
+          {
+            upstream_msgid: raw.msgid,
+            archive_seq: raw.seq,
+            ...(backfill && { external_user_id: message.externalUserId }),
+          },
+          { count: 'exact' },
+        )
         .eq('message_id', otherId)
         .eq('im_bot_id', message.imBotId);
-      if (error) throw new Error('archive_link_failed');
+      const { error, count } = await (backfill ? update.is('external_user_id', null) : update);
+      if (error || count === 0) throw new Error('archive_link_failed');
       return { duplicate: true };
     }
-    if (!raw && other.upstream_msgid === message.messageId) {
+    if (
+      !raw &&
+      other.external_user_id === message.externalUserId &&
+      other.upstream_msgid === message.messageId
+    ) {
       if (other.ingress_pending) throw new Error('inbound_claim_pending');
       return { duplicate: !!other.stride_chat_id, archiveId: otherId };
     }
@@ -236,17 +283,28 @@ export class ChatMessageRepository extends BaseRepository {
     const { data: row, error: lookup } = await db
       .from(this.tableName)
       .select(
-        'ingress_hash,ingress_version,ingress_pending,ingress_claim,role,im_bot_id,chat_id,content,hosting_connection_id',
+        'ingress_hash,ingress_version,ingress_pending,ingress_claim,role,im_bot_id,chat_id,content,hosting_connection_id,upstream_msgid,external_user_id',
       )
       .eq('message_id', message.messageId)
       .eq('tenant_id', tenant)
       .maybeSingle();
+    // 存档补号后，RPC 能为重投的 Stride 消息解析出外部号。仍按首次缺号时的完整摘要验真。
+    const matchesBeforeBackfill =
+      !raw &&
+      row?.ingress_hash &&
+      row.ingress_hash !== record.ingress_hash &&
+      row.hosting_connection_id === STRIDE_PRIMARY_CONNECTION &&
+      row.upstream_msgid === message.messageId &&
+      message.externalUserId &&
+      row.external_user_id === message.externalUserId &&
+      row.ingress_hash ===
+        this.prepareInbound({ ...message, externalUserId: undefined }).ingress_hash;
     if (
       lookup ||
       !row ||
       row.hosting_connection_id !== record.hosting_connection_id ||
       (row.ingress_hash
-        ? row.ingress_hash !== record.ingress_hash
+        ? row.ingress_hash !== record.ingress_hash && !matchesBeforeBackfill
         : row.im_bot_id !== record.im_bot_id ||
           row.chat_id !== record.chat_id ||
           row.role !== record.role ||
@@ -1202,7 +1260,7 @@ export class ChatMessageRepository extends BaseRepository {
       }),
       stride_chat_id: message.strideTarget?.chatId,
       stride_im_contact_id: message.strideTarget?.imContactId,
-      ...(message.identityPending && { history_only_reason: 'wecom_identity_pending' }),
+      ...(message.identityPending && { history_only_reason: IDENTITY_PENDING }),
       im_contact_id: message.imContactId,
       contact_type: toStorageContactType(message.contactType),
       is_self: message.isSelf,
