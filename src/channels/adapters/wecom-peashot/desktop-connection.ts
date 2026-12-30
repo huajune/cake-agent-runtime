@@ -6,6 +6,7 @@ import { ReplySendError } from '../../gateway/delivery/reply-send-error';
 import type { DesktopWire, DesktopPeer } from './desktop-wss';
 import {
   ArchiveNotCurrentError,
+  type CachedCustomer,
   DesktopContactSession,
   type DesktopTarget,
   desktopId,
@@ -53,7 +54,7 @@ type Pending = {
   until: string;
 };
 const refused = (reason: string) => new ReplySendError(false, false, reason);
-const ARCHIVE_WAIT_MS = 4000;
+const ARCHIVE_WAIT_MS = 12000;
 const ARCHIVE_POLL_MS = 250;
 
 /** v4 独立校验，拒绝测试帧。只接纳当前许可对应且已入账的回执。 */
@@ -70,6 +71,7 @@ export class DesktopConnection implements DesktopPeer {
   rotate() {
     if (!this.available) return false;
     this.rotating = true;
+    this.ready = false;
     this.wire.disconnect(4001);
     return true;
   }
@@ -169,8 +171,10 @@ export class DesktopConnection implements DesktopPeer {
       if (p.phase !== 'preparing') throw new Error('permit_consumed');
       p.phase = 'issuing';
       const permit = randomUUID();
+      // 落库签发 wecom_permit 前先等待存档追平并复核，避免无关同事消息把已落库许可踢断锁死账号。
+      await this.ensurePreparedPreflight(p);
       await this.ledger.permit(this.binding, p.command, this.id.sessionId, permit, p.until);
-      await this.ledger.preflight(this.binding);
+      await this.ledger.current(this.binding);
       if (this.closed || p !== this.pending || !this.ready || Date.parse(p.until) <= Date.now())
         throw new Error('stale_permit');
       p.permit = permit;
@@ -224,9 +228,29 @@ export class DesktopConnection implements DesktopPeer {
       clearTimeout(timer);
     }
   }
+  private async ensurePreparedPreflight(p: Pending): Promise<void> {
+    let retryUntil: number | undefined;
+    for (;;) {
+      try {
+        await this.ledger.preflight(this.binding);
+        return;
+      } catch (error) {
+        if (!(error instanceof ArchiveNotCurrentError)) throw error;
+        retryUntil ??= Math.min(
+          Date.now() + ARCHIVE_WAIT_MS,
+          Date.parse(p.until) - 1000,
+          this.expires,
+        );
+        if (!(await this.waitForArchive(retryUntil))) throw error;
+        if (this.closed || p !== this.pending || !this.ready || Date.parse(p.until) <= Date.now())
+          throw new Error('stale_permit');
+      }
+    }
+  }
   private async resolveTarget(command: TextCommand): Promise<DesktopTarget> {
     const { turn, index, dispatchUntil } = command.attempt;
     let retryUntil: number | undefined;
+    const customerCache: { value?: CachedCustomer } = {};
     for (;;) {
       try {
         const message = await this.ledger.input(this.binding, turn.chatId);
@@ -240,12 +264,13 @@ export class DesktopConnection implements DesktopPeer {
           turn,
           message,
           turn.recovery.replySegments.slice(0, index),
+          customerCache,
         );
         await this.ledger.preflight(this.binding);
         return target;
       } catch (error) {
         if (!(error instanceof ArchiveNotCurrentError)) throw error;
-        // 所有派单前检查共享首次落后起的窗口。追平后重读绑定、来信和会话末尾。
+        // 所有派单前检查共享首次落后起的窗口。追平后复读绑定、来信和会话末尾，同段内复用已核验头像避免重复下载。
         retryUntil ??= Math.min(
           Date.now() + ARCHIVE_WAIT_MS,
           Date.parse(dispatchUntil),

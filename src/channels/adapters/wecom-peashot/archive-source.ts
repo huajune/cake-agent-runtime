@@ -35,6 +35,7 @@ interface Client {
   revision: string;
   corpRevision: number;
   tokens: ConstructorParameters<typeof OfficialApi>[3];
+  employeesCache?: { ids: Set<string>; until: number };
   finance: FinanceClient;
   media?: FinanceClient;
   mediaQueue?: Promise<void>;
@@ -114,13 +115,18 @@ export class ArchiveSource implements OnModuleDestroy {
   }
   async employees(c: WecomCorp, expected: string, control: ApiControl): Promise<Set<string>> {
     const { value, client } = await this.session(c, expected);
-    return new OfficialApi(
+    if (client.employeesCache && client.employeesCache.until > Date.now()) {
+      return new Set(client.employeesCache.ids);
+    }
+    const ids = await new OfficialApi(
       { corpId: c.corpId, connectionId: c.archiveConnectionId },
       value,
       fetch,
       client.tokens,
       control,
     ).employees();
+    client.employeesCache = { ids: new Set(ids), until: Date.now() + 30_000 };
+    return ids;
   }
   async image(c: WecomCorp, id: string): Promise<string> {
     const { client, sdk } = await this.session(c);

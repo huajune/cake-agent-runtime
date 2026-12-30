@@ -34,7 +34,7 @@ const finish =
   redis.call('del',KEYS[5])
   if ARGV[5]=='1' then
     redis.call('del',KEYS[3])
-    redis.call('set',KEYS[6],ARGV[4]..'/'..ARGV[7],'PX',5000)
+    redis.call('set',KEYS[6],ARGV[4]..'/'..ARGV[7],'PX',12000)
   else redis.call('del',KEYS[6]) end
   return 1
 `;

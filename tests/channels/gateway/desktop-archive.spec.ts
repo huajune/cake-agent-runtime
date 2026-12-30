@@ -106,14 +106,14 @@ describe('PeaShot 派单前存档追平', () => {
     await result;
   });
 
-  it('多次落后共享四秒上限，未追平仍按未派发处理', async () => {
+  it('多次落后共享十二秒上限，未追平仍按未派发处理', async () => {
     const { fresh, frames, peer, send } = await connected();
     fresh.mockResolvedValueOnce(false).mockResolvedValueOnce(true).mockResolvedValue(false);
     const result = send();
-    await jest.advanceTimersByTimeAsync(4000);
+    await jest.advanceTimersByTimeAsync(12000);
     await expect(result).resolves.toMatchObject(pendingCheck);
     expect(frames).toHaveLength(1);
-    expect(fresh).toHaveBeenCalledTimes(17);
+    expect(fresh).toHaveBeenCalledTimes(49);
     peer.close();
   });
 
@@ -179,24 +179,44 @@ describe('PeaShot 派单前存档追平', () => {
     expect(frames).toHaveLength(1);
   });
 
-  it('已追平立即派发，派发之后的许可检查失败不等待、不重发', async () => {
-    const { command, fresh, frames, permit, peer, send, base } = await connected();
-    const result = send();
+  it('许可前遇到瞬时落后先等追平再落库签发许可，持续未追平则不签发不锁账号', async () => {
+    const a = await connected();
+    const resA = a.send();
     await jest.advanceTimersByTimeAsync(0);
-    expect(frames[1]?.type).toBe('task.dispatch');
-    fresh.mockResolvedValue(false);
-    peer.receive({
-      ...base,
+    expect(a.frames[1]?.type).toBe('task.dispatch');
+    const started = Date.now();
+    a.fresh.mockImplementation(async () => Date.now() - started >= 1000);
+    a.peer.receive({
+      ...a.base,
       type: 'task.prepared',
-      externalRequestId: command.externalRequestId,
-      dispatchAttemptId: command.attempt.dispatchAttemptId,
+      externalRequestId: a.command.externalRequestId,
+      dispatchAttemptId: a.command.attempt.dispatchAttemptId,
       draftMatches: true,
       targetMatches: true,
     });
+    await jest.advanceTimersByTimeAsync(999);
+    expect(a.permit).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(1);
+    expect(a.permit).toHaveBeenCalledTimes(1);
+    expect(a.frames.map((f) => f.type)).toEqual(['device.ready', 'task.dispatch', 'task.commit']);
+    a.peer.close();
+    await resA;
+
+    const b = await connected();
+    const resB = b.send();
     await jest.advanceTimersByTimeAsync(0);
-    await expect(result).resolves.toMatchObject({ retryable: false, unknownResult: false });
-    expect(permit).toHaveBeenCalledTimes(1);
-    expect(fresh).toHaveBeenCalledTimes(5);
-    expect(frames.map((f) => f.type)).toEqual(['device.ready', 'task.dispatch']);
+    b.fresh.mockResolvedValue(false);
+    b.peer.receive({
+      ...b.base,
+      type: 'task.prepared',
+      externalRequestId: b.command.externalRequestId,
+      dispatchAttemptId: b.command.attempt.dispatchAttemptId,
+      draftMatches: true,
+      targetMatches: true,
+    });
+    await jest.advanceTimersByTimeAsync(12000);
+    await expect(resB).resolves.toMatchObject({ retryable: false, unknownResult: false });
+    expect(b.permit).not.toHaveBeenCalled();
+    expect(b.frames.map((f) => f.type)).toEqual(['device.ready', 'task.dispatch']);
   });
 });
