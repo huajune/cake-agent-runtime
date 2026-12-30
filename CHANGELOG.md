@@ -8,6 +8,56 @@
 
 ---
 
+<!-- release:pending:start -->
+## 待发布
+
+**预计版本**: `v11.25.1`
+**最近更新**: `2026-12-30`
+**来源分支**: `develop`
+**累计 PR**: 1
+
+### 运营说明
+**企微消息接收与聊天记录恢复** ✅ 已修复
+- 恢复候选人发来企微消息后的自动接收、聊天记录落库和 AI 正常回复
+- 恢复 AI 回复、主动复聊及人工手机手发消息在聊天记录中的完整展示，以及发 `~` 触发人工接管暂停托管
+
+### 更新摘要
+- PR #1679 兼容 Stride 回调省略 isSelf 及己方回推携带 coworker
+- PR #1679 修复 `v11.25.0` 上线后生产 Stride 回调全量被拒（HTTP 503 `unverified_sender_direction`）与己方回推被静默过滤导致的聊天记录和主聊消息流水中断。
+
+### 新功能
+- 无
+
+### 问题修复
+- PR #1679 在 `MessageCallbackAdapterService` 中规范化 Stride 候选人来信省略 `isSelf` 的回调：当无己方/同事/出站特征（`imContactId !== imBotId`、无 `externalRequestId`、非 `coworker`、来源为空或 `MOBILE_PUSH`）时补全 `isSelf: false`，并保留客户 `externalUserId`；方向不明的报文继续保留 `isSelf: undefined`，由 `ChannelIntakeService` 维持 `unverified_sender_direction` 拒收。
+- PR #1679 修复 `MessageCallbackAdapterService.isExternal` 对己方单聊回推（`isSelf: true`）误按 `!row.coworker` 静默丢弃的问题：Stride 己方回推的联系人字段描述发件员工本人，可能携带 `coworker: true`；放行后由下游 `wecom_conversation` 仅绑定已确认外部客户会话，继续拦截内部同事来信与群聊消息。
+- PR #1679 修复 `v11.25.0` 上线后生产 Stride 回调全量被拒（HTTP 503 `unverified_sender_direction`）与己方回推被静默过滤导致的聊天记录和主聊消息流水中断。
+
+### 优化调整
+- 无
+
+### 运维与流程
+- PR #1679 无需新增数据库迁移或环境变量变更，直接基于 `v11.25.0` 走常规发版链路（`develop → master`）发布 `v11.25.1` 即可。
+- PR #1679 兼容 Stride 回调省略 isSelf 及己方回推携带 coworker
+
+### 配置变更
+- 无
+
+### 环境变量提醒
+- 无
+
+### 验证记录
+- PR #1679 `pnpm run ci:check`
+- PR #1679 关键链路已人工验证
+- PR #1679 未新增对开放自然语言直接 reject/覆盖/判缺的正则分支；如有探测需求，已先走 shadow diff
+- PR #1679 新增虚构 prompt 示例值均来自 `src/agent/guardrail/prompt/example-registry.ts`
+- PR #1679 其他说明：
+- PR #1679 定向单测通过：`callback-adapter.service.spec.ts`、`tests/wecom/callback-adapter.service.spec.ts`、`wecom-intake.spec.ts`、`message.service.spec.ts`、`message.controller.spec.ts`（5/5 套通过）
+- PR #1679 静态检查通过：`pnpm run ci:static`（ESLint 0 warnings、tooling:test 9/9、tsc typecheck、geo/vocab/quality-ledger/business-rules 55 条规则全绿）
+- PR #1679 变更文件 Prettier & ESLint（含测试文件）通过，`pnpm run build` 通过，`git diff --check` 通过
+- PR #1679 未验证项：全量 `test:ci` 交由 GitHub Actions CI 执行；生产真实 Stride 回调与己方回推落库需在上线后复核
+<!-- release:pending:end -->
+
 ## [11.25.0] - 2026-12-29
 
 **来源分支**: `develop`
