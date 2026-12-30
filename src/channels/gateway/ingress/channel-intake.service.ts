@@ -151,7 +151,6 @@ export class ChannelIntakeService {
       throw new ServiceUnavailableException('invalid_inbound_binding');
     if (m.isSelf === undefined && (a || m.externalRequestId))
       throw new ServiceUnavailableException('unverified_sender_direction');
-    let identityPending = !tenant || !a;
     if (!m.archive && (a || m.isSelf !== undefined)) {
       m.strideTarget = {
         imBotId: platformId,
@@ -161,127 +160,146 @@ export class ChannelIntakeService {
       if (a && !m.externalUserId && m.strideTarget.imContactId)
         m.externalUserId = await this.addresses?.external(platformId, m.strideTarget.imContactId);
     }
-    if (a && tenant) {
-      const original = m.chatId;
-      const pair =
-        !m.isSelf && !m.externalUserId && (m.archive || !m.strideTarget?.imContactId)
-          ? null
-          : await this.history
-              .conversation(
-                tenant,
-                m.imBotId,
-                m.externalUserId || null,
-                m.chatId,
-                m.isSelf && !m.archive ? undefined : m.imContactId,
-              )
-              .catch(() => null);
-      if (pair) {
-        m.chatId = pair.chatId;
-        m.imContactId = pair.imContactId;
-        m.memoryCorpId = pair.memoryCorpId ?? m.memoryCorpId ?? a.corpId;
-        m.externalUserId = pair.externalUserId ?? m.externalUserId;
-      } else {
-        identityPending = true;
-        m.chatId =
-          'pending_' +
-          createHash('sha256')
-            .update(JSON.stringify([tenant, m.imBotId, original, m.messageId]))
-            .digest('hex');
-        m.imContactId = undefined;
+    // 双源共用上游消息锁，取锁后才读取存档和会话，避免用锁外的空身份另存一条。
+    await this.history.withInboundLock(m.archive?.msgid ?? m.messageId, async () => {
+      let identityPending = !tenant || !a;
+      let freshArchiveIdentity = false;
+      if (a && tenant) {
+        if (!m.archive && !m.externalUserId && a.archiveVerified) {
+          m.externalUserId = await this.history.archivedExternalUserId(
+            tenant,
+            m.imBotId,
+            m.isSelf ? 'assistant' : 'user',
+            archiveMessageId(a.corpId, m.messageId),
+            m.messageId,
+          );
+        }
+        const original = m.chatId;
+        const pair =
+          !m.isSelf && !m.externalUserId && (m.archive || !m.strideTarget?.imContactId)
+            ? null
+            : await this.history
+                .conversation(
+                  tenant,
+                  m.imBotId,
+                  m.externalUserId || null,
+                  m.chatId,
+                  m.isSelf && !m.archive ? undefined : m.imContactId,
+                  !m.archive,
+                )
+                .catch(() => null);
+        freshArchiveIdentity = Boolean(m.archive && pair && pair.chatId === original);
+        if (pair) {
+          m.chatId = pair.chatId;
+          m.imContactId = pair.imContactId;
+          m.memoryCorpId = pair.memoryCorpId ?? m.memoryCorpId ?? a.corpId;
+          m.externalUserId = pair.externalUserId ?? m.externalUserId;
+        } else {
+          identityPending = true;
+          m.chatId =
+            'pending_' +
+            createHash('sha256')
+              .update(JSON.stringify([tenant, m.imBotId, original, m.messageId]))
+              .digest('hex');
+          m.imContactId = undefined;
+        }
       }
-    }
-    // 把收到消息时的状态与行一起保存。中断重放时，即使重新启用托管也不能追发旧信。
-    const corpRevision = m.archive ? c.revision : 0;
-    const aiAtReceipt = snapshotAvailable && this.runtime.isAiReplyEnabled();
-    const version = [
-      a?.revision ?? 0,
-      corpRevision,
-      Number(aiAtReceipt),
-      Number(!!a?.memberActive),
-      Number(!!a?.strideVerified),
-    ].join('/');
-    const queueKey = createHash('sha256')
-      .update(JSON.stringify([tenant, m.imBotId, m.chatId]))
-      .digest('hex');
-    m.acceptedScope = {
-      tenantId: tenant,
-      queueKey: a ? 'channel_' + queueKey : m.chatId,
-      revision: a?.revision ?? 0,
-      corpRevision: corpRevision,
-    };
-    await runForTenant(tenant, async () => {
-      // 先按生产顺序处置暂停与黑名单。补录、身份待核实和己方消息不触发业务副作用。
-      const history =
-        identityPending ||
-        m.archive?.historyOnly ||
-        (m.archive?.blocker && 'action' in m.payload && m.payload.action === 'recall');
-      const checked = !m.isSelf && !history ? await this.filters.validate(m) : undefined;
-      const content = checked?.content ?? MessageParser.extractContent(m) ?? '';
-      if (
-        checked &&
-        !checked.pass &&
-        !m.archive &&
-        (checked.reason !== FilterReason.INVALID_SOURCE || !content.trim())
-      )
-        return;
-      const allow =
-        !!checked?.pass &&
-        !checked.historyOnly &&
-        aiAtReceipt &&
-        (!!m.archive || m._apiType === WECOM_API_TYPE.GROUP || !!m.strideTarget?.imContactId) &&
-        canReply(d, m, tenant);
-      const handleSelf = m.isSelf && !history && canHandle(d, m, tenant);
-      const reason =
-        !m.isSelf && !identityPending && !allow
-          ? isHistoryOnlyReason(checked?.reason)
-            ? checked.reason
-            : FilterReason.ACTION_NOT_PERMITTED
-          : undefined;
-      m.historyReason = reason;
-      const payload = { ...m.payload } as Record<string, unknown>;
-      delete payload.externalRequestId;
-      delete payload.channelMessageId;
-      delete payload.wecomMemoryCorpId;
-      if (a && !identityPending && m.memoryCorpId) payload.wecomMemoryCorpId = m.memoryCorpId;
-      if (m.archive) {
-        payload.archiveCorpId = m.archive.corpId;
-        payload.archiveWecomUserId = m.archive.employeeUserId;
-        payload.archiveHistoryOnly = m.archive.historyOnly;
-      }
-      const message: ChatMessageInput = {
-        messageId: m.messageId,
-        chatId: m.chatId,
-        role: m.isSelf ? 'assistant' : 'user',
-        content: content || '[非文本消息 ' + m.messageType + ']',
-        historyOnlyReason: reason,
-        timestamp: Number(m.timestamp),
-        isSelf: !!m.isSelf,
-        isRoom: false,
-        candidateName: m.contactName,
-        managerName: m.botUserId,
-        hostingRoute: route,
-        imBotId: m.imBotId,
-        strideTarget: m.strideTarget,
-        identityPending,
-        imContactId: m.imContactId,
-        externalUserId: m.externalUserId,
-        contactType: m.contactType,
-        avatar: m.avatar,
-        source: m.source,
-        messageType: m.messageType,
-        payload: {
-          ...payload,
-          ...(m.externalRequestId
-            ? { externalRequestId: m.externalRequestId, channelMessageId: m.messageId }
-            : {}),
-        },
+      // 把收到消息时的状态与行一起保存。中断重放时，即使重新启用托管也不能追发旧信。
+      const corpRevision = m.archive ? c.revision : 0;
+      const aiAtReceipt = snapshotAvailable && this.runtime.isAiReplyEnabled();
+      const version = [
+        a?.revision ?? 0,
+        corpRevision,
+        Number(aiAtReceipt),
+        Number(!!a?.memberActive),
+        Number(!!a?.strideVerified),
+      ].join('/');
+      const queueKey = createHash('sha256')
+        .update(JSON.stringify([tenant, m.imBotId, m.chatId]))
+        .digest('hex');
+      m.acceptedScope = {
+        tenantId: tenant,
+        queueKey: a ? 'channel_' + queueKey : m.chatId,
+        revision: a?.revision ?? 0,
+        corpRevision: corpRevision,
       };
-      await this.history.withInboundLock(m.archive?.msgid ?? m.messageId, async () => {
+      await runForTenant(tenant, async () => {
+        // 先按生产顺序处置暂停与黑名单。补录、身份待核实和己方消息不触发业务副作用。
+        const history =
+          identityPending ||
+          m.archive?.historyOnly ||
+          (m.archive?.blocker && 'action' in m.payload && m.payload.action === 'recall');
+        const checked = !m.isSelf && !history ? await this.filters.validate(m) : undefined;
+        const content = checked?.content ?? MessageParser.extractContent(m) ?? '';
+        if (
+          checked &&
+          !checked.pass &&
+          !m.archive &&
+          (checked.reason !== FilterReason.INVALID_SOURCE || !content.trim())
+        )
+          return;
+        const allow =
+          !!checked?.pass &&
+          !checked.historyOnly &&
+          aiAtReceipt &&
+          (!!m.archive || m._apiType === WECOM_API_TYPE.GROUP || !!m.strideTarget?.imContactId) &&
+          canReply(d, m, tenant);
+        const handleSelf = m.isSelf && !history && canHandle(d, m, tenant);
+        const reason =
+          !m.isSelf && !identityPending && !allow
+            ? isHistoryOnlyReason(checked?.reason)
+              ? checked.reason
+              : FilterReason.ACTION_NOT_PERMITTED
+            : undefined;
+        m.historyReason = reason;
+        const payload = { ...m.payload } as Record<string, unknown>;
+        delete payload.externalRequestId;
+        delete payload.channelMessageId;
+        delete payload.wecomMemoryCorpId;
+        if (a && !identityPending && m.memoryCorpId) payload.wecomMemoryCorpId = m.memoryCorpId;
+        if (m.archive) {
+          payload.archiveCorpId = m.archive.corpId;
+          payload.archiveWecomUserId = m.archive.employeeUserId;
+          payload.archiveHistoryOnly = m.archive.historyOnly;
+        }
+        const message: ChatMessageInput = {
+          messageId: m.messageId,
+          chatId: m.chatId,
+          role: m.isSelf ? 'assistant' : 'user',
+          content: content || '[非文本消息 ' + m.messageType + ']',
+          historyOnlyReason: reason,
+          timestamp: Number(m.timestamp),
+          isSelf: !!m.isSelf,
+          isRoom: false,
+          candidateName: m.contactName,
+          managerName: m.botUserId,
+          hostingRoute: route,
+          imBotId: m.imBotId,
+          strideTarget: m.strideTarget,
+          identityPending,
+          imContactId: m.imContactId,
+          externalUserId: m.externalUserId,
+          contactType: m.contactType,
+          avatar: m.avatar,
+          source: m.source,
+          messageType: m.messageType,
+          payload: {
+            ...payload,
+            ...(m.externalRequestId
+              ? { externalRequestId: m.externalRequestId, channelMessageId: m.messageId }
+              : {}),
+          },
+        };
         const alternate =
           a?.channel === WECOM_CHANNEL.STRIDE && a.archiveVerified
             ? (m.archive?.msgid ?? archiveMessageId(a.corpId, m.messageId))
             : undefined;
-        const existing = await this.history.inboundState(message, m.archive, alternate);
+        const existing = await this.history.inboundState(
+          message,
+          m.archive,
+          alternate,
+          freshArchiveIdentity,
+        );
         if (existing?.duplicate) {
           observe?.(false);
           return;

@@ -181,6 +181,11 @@ export class ChatSessionService {
   conversation(...args: Parameters<ChatMessageRepository['conversation']>) {
     return this.chatMessageRepository.conversation(...args);
   }
+  archivedExternalUserId(
+    ...args: Parameters<ChatMessageRepository['archivedExternalUserId']>
+  ): Promise<string | undefined> {
+    return this.chatMessageRepository.archivedExternalUserId(...args);
+  }
   // 仅串行化相同的消息号。历史表负责跨重启去重，不能用短租约作为游标完成凭证。
   async withInboundLock(id: string, work: () => Promise<void>): Promise<void> {
     if (!this.redisService) return work();

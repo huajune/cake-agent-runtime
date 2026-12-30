@@ -25,7 +25,8 @@ function service() {
     abortSignal: () => select,
     maybeSingle: jest.fn().mockResolvedValue({ data: null }),
   };
-  const db = { rpc: () => ({ abortSignal: async () => ({ data: history }) }), from: () => select };
+  const rpc = jest.fn(() => ({ abortSignal: async () => ({ data: history }) }));
+  const db = { rpc, from: () => select };
   const addresses = new StrideAddressService(
     { buildApiUrl: (path: string) => 'https://fixture.invalid' + path } as never,
     { getOrThrow: () => 'unused' } as never,
@@ -34,17 +35,25 @@ function service() {
   );
   const target = (api: 'enterprise' | 'group' = 'enterprise') =>
     addresses.target(sender, history.chatId, 'wx_002', 'WM002', api);
-  return { verifyOwnership, history, target, select };
+  return { verifyOwnership, history, target, select, rpc };
 }
 beforeEach(() => lookup.mockReset());
 it('只有 PeaShot 历史时正反查企业级客户，另查小组会话', async () => {
-  const { target } = service();
+  const { target, rpc } = service();
   lookup
     .mockResolvedValueOnce(response({ wxid: 'SU666' }))
     .mockResolvedValueOnce(response({ externalUserId: 'WM002' }))
     .mockResolvedValueOnce(response({ chatId: 'SC888' }));
   expect(await target()).toEqual({ imBotId: 'platform-B', imContactId: 'SU666' });
   expect(await target('group')).toEqual({ imBotId: 'platform-B', chatId: 'SC888' });
+  expect(rpc).toHaveBeenCalledWith('wecom_conversation', {
+    p_tenant: 'T',
+    p_bot: 'B',
+    p_external: 'WM002',
+    p_chat: 'wc_002',
+    p_contact: 'wx_002',
+    p_is_stride: true,
+  });
   const urls = lookup.mock.calls.map(([input]) => new URL(String(input)));
   expect(urls.map((u) => u.pathname)).toEqual([
     '/customer/externalUserId_to_wxid',

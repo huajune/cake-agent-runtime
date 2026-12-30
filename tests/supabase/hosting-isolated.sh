@@ -93,6 +93,31 @@ CHECK
    cat "$f"
    echo
    if [[ $f = *20261228* || $f = *20261229090000* || $f = *20261229100000* ]]; then echo 'COMMIT;'; fi
+   if [[ $f = *20261230120000* ]]; then
+     cat <<'FIXTURE'
+BEGIN;
+INSERT INTO hosting_group_ownership VALUES ('stride-primary','G',now()-interval '1 day','henan'),
+  ('stride-primary','H',now()-interval '1 day','headquarters');
+SELECT sync_hosting_directory('stride-primary',clock_timestamp(),'[{"id":"G","name":"G"},{"id":"H","name":"H"}]',
+  '[{"id":"A","group_id":"G","corp_id":"ww_test","employee_user_id":"hr"},
+    {"id":"B","group_id":"G","corp_id":"ww_test","employee_user_id":"shared"},
+    {"id":"C","group_id":"H","corp_id":"ww_other","employee_user_id":"shared"}]');
+INSERT INTO system_config(key,value) VALUES ('wecom_corp:ww_test',
+  '{"archiveConnectionId":"official","credentialRef":"fixture","revision":1}');
+INSERT INTO agent_long_term_memories(corp_id,user_id,bot_user_id,tenant_id) VALUES
+  ('mem','customer','hr',NULL), ('mem','customer',NULL,NULL),
+  ('mem','kept','hr','henan'), ('mem','kept','hr',NULL),
+  ('mem','kept',NULL,'henan'), ('mem','kept',NULL,NULL),
+  ('mem','ambiguous','shared',NULL), ('mem','ambiguous',NULL,NULL),
+  ('mem','ambiguous','a','henan'), ('mem','ambiguous','b','headquarters');
+FIXTURE
+     for pass in 1 2; do
+       echo "\echo Checking stride-continuity-check.sql pass $pass"
+       sed '/^BEGIN;$/d; /^COMMIT;$/d' "$f"
+       cat tests/supabase/stride-continuity-check.sql
+     done
+     echo 'ROLLBACK;'
+   fi
  done
 } | sql
 sql < scripts/peashot/hosting-audit.sql
@@ -109,9 +134,13 @@ INSERT INTO hosting_bot_memberships VALUES('stride-primary','A',now()-interval '
 INSERT INTO chat_messages(message_id,chat_id,im_contact_id,external_user_id,role,content,timestamp,im_bot_id,hosting_connection_id,is_self)
  SELECT 'P'||i,'SC'||i,'SU'||i,'WM'||i,'user','fixture',now(),'A','stride-primary',false FROM generate_series(1001,11000) i;
 ANALYZE chat_messages;
-EXPLAIN (COSTS OFF) SELECT DISTINCT chat_id,im_contact_id FROM chat_messages
+EXPLAIN (ANALYZE, BUFFERS, COSTS OFF) SELECT chat_id,im_contact_id,max("timestamp"),bool_or(channel_type='wecom-peashot')
+ FROM chat_messages
  WHERE tenant_id='henan' AND im_bot_id='A' AND external_user_id='WM1001'
- AND NOT is_room AND NOT is_self AND role='user' AND im_contact_id IS NOT NULL LIMIT 2;
+ AND NOT is_room AND NOT is_self AND role='user' AND im_contact_id IS NOT NULL
+ AND im_contact_id<>'' AND chat_id<>'' AND hosting_connection_id IS NOT NULL
+ AND (hosting_connection_id='stride-primary' OR channel_type='wecom-peashot')
+ GROUP BY chat_id,im_contact_id;
 ROLLBACK;
 SQL
 sql <<'SQL'

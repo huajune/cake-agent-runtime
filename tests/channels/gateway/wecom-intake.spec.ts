@@ -98,14 +98,17 @@ function services() {
   const d = directory();
   const db = new Map<string, Record<string, unknown>>();
   let fail = false;
-  const client = {
-    rpc: (_name: string, p: Record<string, string>) => ({
-      abortSignal: async () => ({
-        data: { chatId: p.p_chat, imContactId: p.p_contact ?? db.get('original')?.im_contact_id },
-      }),
+  const rpc = jest.fn((_name: string, p: { p_chat: string; p_contact: string | null }) => ({
+    abortSignal: async () => ({
+      data: { chatId: p.p_chat, imContactId: p.p_contact ?? db.get('original')?.im_contact_id },
     }),
+  }));
+  const client = {
+    rpc,
     from: () => {
       let id: string, values: Record<string, unknown>, operation: string;
+      let nullColumn: string;
+      const matches: Record<string, unknown> = {};
       const q = {
         upsert: (v: Record<string, unknown>) => {
           operation = 'insert';
@@ -114,25 +117,40 @@ function services() {
           return q;
         },
         select: () => q,
+        abortSignal: () => q,
         update: (v: Record<string, unknown>) => {
           operation = 'update';
           values = v;
           return q;
         },
-        eq: (key: string, value: string) => {
-          if (key === 'message_id') id = value;
+        eq: (key: string, value: unknown) => {
+          matches[key] = value;
+          if (key === 'message_id') id = String(value);
           return q;
         },
-        is: () => q,
+        limit: () => q,
+        is: (key: string, value: null) => {
+          if (value === null) nullColumn = key;
+          return q;
+        },
         lt: () => q,
         then: (done: (v: unknown) => void) => void q.maybeSingle().then(done),
         maybeSingle: async () => {
           if (fail) return { error: { message: 'offline' } };
+          if (!id) {
+            const data = [...db.values()].find((row) =>
+              Object.entries(matches).every(([key, value]) => row[key] === value),
+            );
+            return { data: data ?? null };
+          }
           if (operation === 'insert') {
             if (db.has(id)) return { data: null };
             db.set(id, values);
           }
-          if (operation === 'update') Object.assign(db.get(id), values);
+          if (operation === 'update') {
+            if (nullColumn && db.get(id)[nullColumn] != null) return { count: 0, data: null };
+            Object.assign(db.get(id), values);
+          }
           return { data: db.get(id) };
         },
       };
@@ -175,8 +193,13 @@ function services() {
     { addMessage: enqueue } as never,
     {} as never,
     pipeline as never,
-    { markHistoryStored } as never,
-    {} as never,
+    {
+      markHistoryStored,
+      hasTrace: async () => true,
+      updateDispatch: jest.fn(),
+      buildFailureMetadata: jest.fn(),
+    } as never,
+    { recordFailure: jest.fn() } as never,
     runtime as never,
     intake,
   );
@@ -184,6 +207,7 @@ function services() {
     d,
     history,
     db,
+    rpc,
     append,
     markHistoryStored,
     enqueue,
@@ -615,6 +639,248 @@ it.each([true, false])(
     expect(db.has(queued.messageId)).toBe(true);
   },
 );
+
+function firstContact() {
+  const ctx = services();
+  const archive = official(ctx.d, 2, 'first-upstream');
+  const hook = new StrideWebhookService(ctx.gateway, undefined, { get: () => 'test' } as never);
+  const stride = (externalUserId?: string, text?: string, messageId = 'first-upstream') =>
+    hook.handleMessage({
+      ...archive,
+      messageId,
+      chatId: 'native-chat',
+      imContactId: 'native-contact',
+      externalUserId,
+      ...(text && { payload: { text } }),
+      token: 'test',
+      source: MessageSource.MOBILE_PUSH,
+    });
+  return { ...ctx, archive, stride };
+}
+
+it('Stride 缺外部号先到，官方存档补齐同一条来信，重放不另建会话', async () => {
+  const { gateway, archive, stride, db, enqueue, rpc } = firstContact();
+  await stride();
+  expect(db.get('first-upstream').external_user_id).toBeUndefined();
+  expect(rpc).toHaveBeenCalledWith('wecom_conversation', {
+    p_tenant: 'shared',
+    p_bot: 'bot2',
+    p_external: null,
+    p_chat: 'native-chat',
+    p_contact: 'native-contact',
+    p_is_stride: true,
+  });
+  await gateway.accept({ ...archive });
+  expect(rpc).toHaveBeenLastCalledWith(
+    'wecom_conversation',
+    expect.objectContaining({ p_external: 'ext', p_is_stride: false }),
+  );
+  await gateway.accept({ ...archive });
+  await stride();
+  await stride('ext');
+  await expect(stride('ext', 'different text')).rejects.toThrow('inbound_identity_conflict');
+  await expect(stride('different')).rejects.toThrow('inbound_identity_conflict');
+  expect(db.size).toBe(1);
+  expect(db.get('first-upstream')).toMatchObject({
+    external_user_id: 'ext',
+    chat_id: 'native-chat',
+    upstream_msgid: 'first-upstream',
+    archive_seq: archive.archive.seq,
+  });
+  expect(enqueue).toHaveBeenCalledTimes(1);
+});
+
+it('缺号首条入队中断，存档尚未到达时可用恢复的客户资料按原摘要重领', async () => {
+  const { gateway, archive, stride, db, enqueue } = firstContact();
+  enqueue.mockRejectedValueOnce(new Error('queue_unavailable'));
+  await expect(stride()).rejects.toThrow('queue_unavailable');
+  const row = db.get('first-upstream');
+  expect(row.ingress_pending).toBe(true);
+  await expect(stride('ext', 'changed')).rejects.toThrow('inbound_identity_conflict');
+  await stride('ext');
+  await stride('ext');
+  expect(row.ingress_pending).toBe(false);
+  expect(row.external_user_id).toBeUndefined();
+  expect(row.upstream_msgid).toBeUndefined();
+  await gateway.accept({ ...archive });
+  await stride('ext');
+  expect(row.external_user_id).toBe('ext');
+  expect(db.size).toBe(1);
+  expect(enqueue).toHaveBeenCalledTimes(2);
+});
+
+it('官方存档先到，Stride 用原消息号查到外部号，沿用存档会话与主键', async () => {
+  const { gateway, archive, stride, history, db, enqueue, rpc } = firstContact();
+  await gateway.accept({ ...archive });
+  const lookup = jest.spyOn(history, 'archivedExternalUserId');
+  rpc.mockImplementationOnce(() => ({
+    abortSignal: async () => ({
+      data: { chatId: archive.chatId, imContactId: archive.imContactId },
+    }),
+  }));
+  await stride();
+  expect(lookup).toHaveBeenCalledWith(
+    'shared',
+    'bot2',
+    'user',
+    archive.messageId,
+    'first-upstream',
+  );
+  expect(rpc).toHaveBeenLastCalledWith(
+    'wecom_conversation',
+    expect.objectContaining({ p_external: 'ext', p_is_stride: true, p_chat: 'native-chat' }),
+  );
+  expect(db.size).toBe(1);
+  expect(db.get(archive.messageId)).toMatchObject({
+    chat_id: archive.chatId,
+    stride_chat_id: 'native-chat',
+    stride_im_contact_id: 'native-contact',
+  });
+  expect(enqueue).toHaveBeenCalledTimes(1);
+  expect(enqueue.mock.calls[0][0]).toMatchObject({
+    chatId: archive.chatId,
+    messageId: archive.messageId,
+    externalUserId: 'ext',
+    acceptedScope: { sourceMessageId: 'first-upstream' },
+  });
+});
+
+it('Stride 等待消息锁时存档先落库，取锁后再解析会话和排队身份', async () => {
+  const { gateway, archive, stride, history, db, enqueue } = firstContact();
+  const lookup = jest.spyOn(history, 'archivedExternalUserId');
+  const conversation = jest.spyOn(history, 'conversation');
+  jest.spyOn(history, 'withInboundLock').mockImplementationOnce(async (id, work) => {
+    expect(id).toBe(archive.archive.msgid);
+    expect(lookup).not.toHaveBeenCalled();
+    expect(conversation).not.toHaveBeenCalled();
+    await gateway.accept({ ...archive });
+    conversation.mockResolvedValueOnce({
+      chatId: archive.chatId,
+      imContactId: archive.imContactId,
+    });
+    await work();
+  });
+  await stride();
+  expect(history.withInboundLock).toHaveBeenCalledTimes(2);
+  expect(conversation).toHaveBeenLastCalledWith(
+    'shared',
+    'bot2',
+    'ext',
+    'native-chat',
+    'native-contact',
+    true,
+  );
+  expect([...db.keys()]).toEqual([archive.messageId]);
+  expect(enqueue).toHaveBeenCalledTimes(1);
+  expect(enqueue.mock.calls[0][0]).toMatchObject({
+    chatId: archive.chatId,
+    messageId: archive.messageId,
+    externalUserId: 'ext',
+  });
+});
+
+it('首次存档点查失败时写前仍核对对端，拒绝另起历史，重试只入队一次', async () => {
+  const { gateway, archive, stride, history, db, enqueue, fail } = firstContact();
+  await gateway.accept({ ...archive });
+  const lookup = history.archivedExternalUserId.bind(history);
+  jest.spyOn(history, 'archivedExternalUserId').mockImplementationOnce(async (...args) => {
+    fail(true);
+    try {
+      return await lookup(...args);
+    } finally {
+      fail(false);
+    }
+  });
+  await expect(stride()).rejects.toThrow('inbound_lookup_failed');
+  expect([...db.keys()]).toEqual([archive.messageId]);
+  expect(enqueue).not.toHaveBeenCalled();
+  jest.spyOn(history, 'conversation').mockResolvedValueOnce({
+    chatId: archive.chatId,
+    imContactId: archive.imContactId,
+  });
+  await stride();
+  expect([...db.keys()]).toEqual([archive.messageId]);
+  expect(enqueue).toHaveBeenCalledTimes(1);
+  expect(enqueue.mock.calls[0][0].messageId).toBe(archive.messageId);
+});
+
+it('第二条来信已带号，迟到的首条存档命中同一会话时只关联存档，不改写首条身份', async () => {
+  const { gateway, archive, stride, history, db, enqueue } = firstContact();
+  await stride();
+  await stride('ext', 'second', 'second-upstream');
+  jest.spyOn(history, 'conversation').mockResolvedValue({
+    chatId: 'native-chat',
+    imContactId: 'native-contact',
+    externalUserId: 'ext',
+  });
+  await gateway.accept({ ...archive });
+  await gateway.accept({ ...archive });
+  await stride();
+  expect([...db.keys()]).toEqual(['first-upstream', 'second-upstream']);
+  expect(db.get('first-upstream')).toMatchObject({
+    upstream_msgid: 'first-upstream',
+    archive_seq: archive.archive.seq,
+  });
+  expect(db.get('first-upstream').external_user_id).toBeUndefined();
+  expect(db.get('second-upstream').external_user_id).toBe('ext');
+  expect(enqueue).toHaveBeenCalledTimes(2);
+});
+
+it('官方会话号与输入相同但已有来信，不能给另一条原生会话补号', async () => {
+  const { d, gateway, archive, stride, db } = firstContact();
+  const prior = official(d, 2, 'prior');
+  expect(prior.chatId).toBe(archive.chatId);
+  await gateway.accept(prior);
+  await stride();
+  await gateway.accept({ ...archive });
+  expect(db.get('first-upstream').external_user_id).toBeUndefined();
+  expect(db.get(archive.messageId)).toMatchObject({
+    external_user_id: 'ext',
+    chat_id: prior.chatId,
+    im_contact_id: prior.imContactId,
+  });
+});
+
+it.each(['existing', 'pending', 'conflict'])(
+  '不把存档身份写入不匹配或已隔离的 Stride 行 %s',
+  async (kind) => {
+    const { gateway, archive, stride, history, db } = firstContact();
+    await stride();
+    const row = db.get('first-upstream');
+    if (kind === 'existing')
+      jest
+        .spyOn(history, 'conversation')
+        .mockResolvedValueOnce({ chatId: 'older', imContactId: 'known' });
+    if (kind === 'pending') row.history_only_reason = 'wecom_identity_pending';
+    if (kind === 'conflict') row.external_user_id = 'different';
+    const before = { ...row };
+    await gateway.accept({ ...archive });
+    expect(db.get('first-upstream')).toEqual(before);
+    expect(db.get(archive.messageId).external_user_id).toBe('ext');
+  },
+);
+
+it('按存档主键反查必须逐项匹配租户、账号、方向和上游消息号，查询失败不猜测', async () => {
+  const { gateway, archive, history, db, fail } = firstContact();
+  await gateway.accept({ ...archive });
+  const lookup = () =>
+    history.archivedExternalUserId('shared', 'bot2', 'user', archive.messageId, 'first-upstream');
+  const row = db.get(archive.messageId);
+  for (const mismatch of [
+    { tenant_id: 'other' },
+    { im_bot_id: 'other' },
+    { role: 'assistant' },
+    { upstream_msgid: 'other' },
+    { external_user_id: null },
+    { history_only_reason: 'wecom_identity_pending' },
+  ]) {
+    db.set(archive.messageId, { ...row, ...mismatch });
+    await expect(lookup()).resolves.toBeUndefined();
+  }
+  db.set(archive.messageId, row);
+  fail(true);
+  await expect(lookup()).resolves.toBeUndefined();
+});
 
 it.each([
   ['text', MessageType.TEXT, { content: '明天' }, { text: '明天' }],
