@@ -10,6 +10,7 @@ import {
 } from '../../gateway/contracts/inbound-message';
 import type { ArchiveRow } from './archive-source';
 import { customerSchema, type ContactQuery } from './desktop-contact';
+import { NOT_EXTERNAL_CONTACT } from './official-api';
 
 const identity = (...ids: string[]) =>
   createHash('sha256').update(JSON.stringify(ids)).digest('hex');
@@ -107,11 +108,13 @@ export function officialMessage(
   history: boolean,
 ): InboundMessage {
   const { a, query: q, self } = whose;
-  const { external_contact: customer, follow_user } = customerSchema.parse(detail);
+  const profile = detail === NOT_EXTERNAL_CONTACT ? undefined : customerSchema.parse(detail);
+  const customer = profile?.external_contact;
   if (
-    !customer.type ||
-    customer.external_userid !== q.externalUserId ||
-    !follow_user.some((u) => u.userid === a.employeeUserId)
+    profile &&
+    (!customer.type ||
+      customer.external_userid !== q.externalUserId ||
+      !profile.follow_user.some((u) => u.userid === a.employeeUserId))
   )
     throw new Error('archive_contact_unverified');
   const { messageType, payload } = officialContent(r);
@@ -128,13 +131,17 @@ export function officialMessage(
     chatId: q.chatId,
     imContactId: q.imContactId,
     externalUserId: q.externalUserId,
-    contactName: customer.name,
-    avatar: customer.avatar,
+    contactName: customer?.name,
+    avatar: customer?.avatar,
     messageId: archiveMessageId(q.corpId, r.msgid),
     timestamp: String(r.msgtime),
     isSelf: self,
     source: MessageSource.UNKNOWN,
-    contactType: customer.type === 1 ? ContactType.PERSONAL_WECHAT : ContactType.ENTERPRISE_WECHAT,
+    contactType: !customer
+      ? ContactType.UNKNOWN
+      : customer.type === 1
+        ? ContactType.PERSONAL_WECHAT
+        : ContactType.ENTERPRISE_WECHAT,
     messageType,
     payload,
     archive: {
@@ -142,7 +149,7 @@ export function officialMessage(
       employeeUserId: a.employeeUserId,
       msgid: r.msgid,
       seq: r.seq,
-      historyOnly: history,
+      historyOnly: history || !customer,
       blocker: messageType === MessageType.UNKNOWN,
     },
   };

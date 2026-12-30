@@ -7,6 +7,7 @@ import { drawFace } from './desktop.fixture';
 import { DesktopHost } from '@channels/adapters/wecom-peashot/desktop-host.service';
 import { DesktopLedger } from '@channels/adapters/wecom-peashot/desktop-ledger';
 import { ArchiveSync } from '@channels/adapters/wecom-peashot/archive-sync.service';
+import { NOT_EXTERNAL_CONTACT } from '@channels/adapters/wecom-peashot/official-api';
 import { ArchiveCursor } from '@channels/adapters/wecom-peashot/archive-cursor';
 import { PeashotAdapter } from '@channels/adapters/wecom-peashot/peashot.adapter';
 import { StrideAddressService } from '@channels/adapters/wecom-stride/stride-addresses.service';
@@ -928,6 +929,38 @@ const redisPort = Number(process.env.TEST_WECOM_REDIS_PORT);
             .map((m) => m.archive_seq),
         ).toEqual(['1']);
         expect(await redis.llen(cache(first))).toBe(4);
+        // 同页重试时客户资料有无可变，首存的类型、历史标记与派发判断不能随之改变。
+        const row = { ...rows[0], seq: '4', msgid: contactId + '4' };
+        const pair = identify(corp, d.accounts, row);
+        const missing = officialMessage(row, pair, NOT_EXTERNAL_CONTACT, false);
+        await gateway.accept(missing);
+        await gateway.accept(officialMessage(row, pair, detail, false));
+        await gateway.accept(
+          officialMessage(
+            rows[1],
+            identify(corp, d.accounts, rows[1]),
+            NOT_EXTERNAL_CONTACT,
+            false,
+          ),
+        );
+        const stored = await client
+          .from('chat_messages')
+          .select(
+            'contact_type,candidate_name,avatar,ingress_version,ingress_pending,external_user_id,chat_id',
+          )
+          .eq('message_id', missing.messageId)
+          .single();
+        expect(stored.error).toBeNull();
+        expect(stored.data).toEqual({
+          contact_type: 'UNKNOWN',
+          candidate_name: null,
+          avatar: null,
+          ingress_version: expect.stringMatching(/^history\//),
+          ingress_pending: false,
+          external_user_id: contactId,
+          chat_id: first.chatId,
+        });
+        expect(add.mock.calls.length - added).toBe(2);
         await sync.onModuleDestroy();
       }
       // 五个外部联系人各两条绑定前记录，外加一条组织未确认的授权外部单聊。逐条重放。
