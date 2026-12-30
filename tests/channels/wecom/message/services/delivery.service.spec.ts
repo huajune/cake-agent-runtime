@@ -561,4 +561,31 @@ describe('MessageDeliveryService', () => {
       deliveredSegments: 1,
     });
   });
+
+  it('桌面受管渠道多段发送跳过人工打字等待，Stride 渠道保持原等待', async () => {
+    mockTypingPolicyService.calculateDelay.mockImplementation((_t: string, first: boolean) =>
+      first ? 0 : 2500,
+    );
+    const sleepSpy = jest
+      .spyOn(service as unknown as { sleep(ms: number): Promise<void> }, 'sleep')
+      .mockResolvedValue(undefined);
+    const sendTextSpy = jest
+      .spyOn(service['router'], 'sendText')
+      .mockResolvedValue(undefined as never);
+
+    await service.deliverReply(
+      { content: '第一段\n\n第二段' },
+      { ...deliveryContext, connectionId: 'wecom-peashot-test' },
+      false,
+    );
+    expect(sleepSpy).not.toHaveBeenCalled();
+    expect(sendTextSpy).toHaveBeenCalledTimes(2);
+
+    await service.deliverReply(
+      { content: '第一段\n\n第二段' },
+      { ...deliveryContext, connectionId: STRIDE_PRIMARY_CONNECTION },
+      false,
+    );
+    expect(sleepSpy).toHaveBeenCalledWith(2500);
+  });
 });

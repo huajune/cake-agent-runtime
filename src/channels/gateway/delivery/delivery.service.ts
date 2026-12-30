@@ -220,13 +220,7 @@ export class MessageDeliveryService implements OnModuleInit {
   async resumeDelivery(turn: ReplyTurn, context: RecoveryDeliveryContext): Promise<ReplyTurn> {
     if (!this.durable) throw new Error('reply_delivery_unavailable');
     return this.inTurn(context.connectionId, turn, () =>
-      this.durable.resumeSegments(
-        turn,
-        context,
-        context.connectionId && context.connectionId !== STRIDE_PRIMARY_CONNECTION
-          ? (text, i) => this.sleep(this.calculateDelay(text, i === 0))
-          : undefined,
-      ),
+      this.durable.resumeSegments(turn, context),
     );
   }
 
@@ -295,13 +289,20 @@ export class MessageDeliveryService implements OnModuleInit {
     let pauseInterrupted: ActionDenialReason | undefined;
     let failureReason: DeliveryResult['failureReason'];
 
+    const isDesktopConnection = Boolean(
+      context.connectionId && context.connectionId !== STRIDE_PRIMARY_CONNECTION,
+    );
+
     for (let i = 0; i < segments.length; i++) {
       const segment = segments[i];
       const isFirstSegment = i === 0;
 
-      const delayMs = this.calculateDelay(segment, isFirstSegment);
-      this.logger.debug(`等待 ${delayMs}ms 后发送第 ${i + 1}/${segments.length} 条消息`);
-      await this.sleep(delayMs);
+      // 桌面受管渠道单段本身含端侧核验、写稿与确认耗时，无需再叠加人工打字死等。
+      const delayMs = isDesktopConnection ? 0 : this.calculateDelay(segment, isFirstSegment);
+      if (delayMs > 0) {
+        this.logger.debug(`等待 ${delayMs}ms 后发送第 ${i + 1}/${segments.length} 条消息`);
+        await this.sleep(delayMs);
+      }
 
       // 段间打字延迟 + 段间 paragraph gap 加起来可达数秒，运营在分段过程中点
       // 关托管时必须立刻止损，避免循环把后续段一段段发出。每段发送前复查

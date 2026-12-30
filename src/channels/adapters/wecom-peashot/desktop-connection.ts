@@ -64,6 +64,7 @@ export class DesktopConnection implements DesktopPeer {
   private closed = false;
   private sending?: Promise<DesktopReceipt>;
   private rotating = false;
+  private turnCustomer?: { turnId: string; cache: { value?: CachedCustomer } };
   private readonly completed = new Map<string, string>();
   get available() {
     return this.ready && !this.closed && !this.sending;
@@ -250,7 +251,9 @@ export class DesktopConnection implements DesktopPeer {
   private async resolveTarget(command: TextCommand): Promise<DesktopTarget> {
     const { turn, index, dispatchUntil } = command.attempt;
     let retryUntil: number | undefined;
-    const customerCache: { value?: CachedCustomer } = {};
+    if (this.turnCustomer?.turnId !== turn.logicalTurnId)
+      this.turnCustomer = { turnId: turn.logicalTurnId, cache: {} };
+    const customerCache = this.turnCustomer.cache;
     for (;;) {
       try {
         const message = await this.ledger.input(this.binding, turn.chatId);
@@ -393,6 +396,7 @@ export class DesktopConnection implements DesktopPeer {
         /* 换绑已使旧版本失效，异常断电由数据库租期限制。 */
       });
     this.ready = false;
+    this.turnCustomer = undefined;
     clearTimeout(this.timer);
     this.contact?.close();
     const p = this.pending;
