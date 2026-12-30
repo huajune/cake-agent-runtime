@@ -123,7 +123,7 @@ export class ChatMessageRepository extends BaseRepository {
     const { data, error } = await this.getClient()
       .from(this.tableName)
       .select(
-        'message_id,tenant_id,im_bot_id,external_user_id,role,upstream_msgid,archive_seq,hosting_connection_id,stride_chat_id,ingress_pending,history_only_reason',
+        'message_id,tenant_id,im_bot_id,chat_id,im_contact_id,external_user_id,role,upstream_msgid,hosting_connection_id,stride_chat_id,ingress_pending,history_only_reason',
       )
       .eq('message_id', id)
       .abortSignal(AbortSignal.timeout(3000))
@@ -193,6 +193,28 @@ export class ChatMessageRepository extends BaseRepository {
     if (raw && other.hosting_connection_id === STRIDE_PRIMARY_CONNECTION) {
       const backfill = allowNullExternalBackfill && !other.external_user_id;
       if (!backfill && other.external_user_id !== message.externalUserId) return;
+      if (
+        backfill &&
+        (other.chat_id !== message.chatId || other.im_contact_id !== message.imContactId)
+      ) {
+        // 官方会话号按客户身份生成，RPC 返回原号也可能是旧会话。命中已有来信时保留原归属。
+        const { data: prior, error } = await this.getClient()
+          .from(this.tableName)
+          .select('message_id')
+          .eq('tenant_id', other.tenant_id)
+          .eq('im_bot_id', message.imBotId)
+          .eq('external_user_id', message.externalUserId)
+          .eq('chat_id', message.chatId)
+          .eq('im_contact_id', message.imContactId)
+          .eq('role', 'user')
+          .eq('is_self', false)
+          .eq('is_room', false)
+          .limit(1)
+          .abortSignal(AbortSignal.timeout(3000))
+          .maybeSingle();
+        if (error) throw new Error('inbound_lookup_failed');
+        if (prior) return;
+      }
       const update = this.getClient()
         .from(this.tableName)
         .update(

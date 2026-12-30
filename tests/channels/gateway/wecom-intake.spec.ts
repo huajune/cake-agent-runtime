@@ -108,6 +108,7 @@ function services() {
     from: () => {
       let id: string, values: Record<string, unknown>, operation: string;
       let nullColumn: string;
+      const matches: Record<string, unknown> = {};
       const q = {
         upsert: (v: Record<string, unknown>) => {
           operation = 'insert';
@@ -122,10 +123,12 @@ function services() {
           values = v;
           return q;
         },
-        eq: (key: string, value: string) => {
-          if (key === 'message_id') id = value;
+        eq: (key: string, value: unknown) => {
+          matches[key] = value;
+          if (key === 'message_id') id = String(value);
           return q;
         },
+        limit: () => q,
         is: (key: string, value: null) => {
           if (value === null) nullColumn = key;
           return q;
@@ -134,6 +137,12 @@ function services() {
         then: (done: (v: unknown) => void) => void q.maybeSingle().then(done),
         maybeSingle: async () => {
           if (fail) return { error: { message: 'offline' } };
+          if (!id) {
+            const data = [...db.values()].find((row) =>
+              Object.entries(matches).every(([key, value]) => row[key] === value),
+            );
+            return { data: data ?? null };
+          }
           if (operation === 'insert') {
             if (db.has(id)) return { data: null };
             db.set(id, values);
@@ -769,6 +778,21 @@ it('首次存档点查失败时写前仍核对对端，拒绝另起历史，重�
   expect([...db.keys()]).toEqual([archive.messageId]);
   expect(enqueue).toHaveBeenCalledTimes(1);
   expect(enqueue.mock.calls[0][0].messageId).toBe(archive.messageId);
+});
+
+it('官方会话号与输入相同但已有来信，不能给另一条原生会话补号', async () => {
+  const { d, gateway, archive, stride, db } = firstContact();
+  const prior = official(d, 2, 'prior');
+  expect(prior.chatId).toBe(archive.chatId);
+  await gateway.accept(prior);
+  await stride();
+  await gateway.accept({ ...archive });
+  expect(db.get('first-upstream').external_user_id).toBeUndefined();
+  expect(db.get(archive.messageId)).toMatchObject({
+    external_user_id: 'ext',
+    chat_id: prior.chatId,
+    im_contact_id: prior.imContactId,
+  });
 });
 
 it.each(['existing', 'pending', 'conflict'])(
