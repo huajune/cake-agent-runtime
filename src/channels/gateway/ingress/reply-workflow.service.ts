@@ -680,7 +680,13 @@ export class ReplyWorkflowService {
         // A failure to read session memory must still leave a recoverable record of completed tools.
         businessEffects = ordinaryReplyEffects(
           agentResult.toolCalls,
-          toolAnchorContext,
+          {
+            ...toolAnchorContext,
+            corpId: durableTurn.corpId,
+            ...(toolAnchorContext.corpId !== durableTurn.corpId
+              ? { memoryCorpId: toolAnchorContext.corpId }
+              : {}),
+          },
           declared?.length ? { intents: declared, userMessage: content } : undefined,
           !agentResult.outcome || agentResult.outcome.kind === 'reply',
         );
@@ -1163,18 +1169,31 @@ export class ReplyWorkflowService {
     await this.ackDurableTurn(settled, assertOwned);
   }
 
+  private resolveEffectsMemoryContext(
+    turn: ReplyTurn,
+    context: AnchorContext & { memoryCorpId?: string },
+  ): AnchorContext {
+    const primaryMemoryCorpId = (turn.recovery.primary as { memoryCorpId?: string } | undefined)
+      ?.memoryCorpId;
+    return {
+      ...context,
+      corpId: context.memoryCorpId ?? primaryMemoryCorpId ?? context.corpId,
+    };
+  }
+
   private async completePendingEffects(
     turn: ReplyTurn,
     assertOwned?: () => Promise<void>,
   ): Promise<void> {
     if (turn.projectionStatus !== REPLY_PROJECTION_STATUS.PENDING) return;
     const effects = readOrdinaryReplyEffects(turn.recovery.effects);
+    const memoryContext = this.resolveEffectsMemoryContext(turn, effects.context);
     await this.reengagementAnchors.handleToolAnchors(
       {
         toolCalls: effects.toolCalls,
         ...(effects.collectionPrecheck ? { collectionPrecheck: effects.collectionPrecheck } : {}),
       },
-      { ...effects.context, assertOwned },
+      { ...memoryContext, assertOwned },
     );
     await this.replyTurns!.completeProjection(turn);
   }
@@ -1192,11 +1211,12 @@ export class ReplyWorkflowService {
     try {
       const { context, deliveredReply } = readOrdinaryReplyEffects(turn.recovery.effects);
       if (!deliveredReply?.jobs) return;
+      const memoryContext = this.resolveEffectsMemoryContext(turn, context);
       await assertOwned?.();
       await this.session.applyReplyJobProjection(
-        context.corpId,
-        context.userId,
-        context.chatId,
+        memoryContext.corpId,
+        memoryContext.userId,
+        memoryContext.chatId,
         deliveredReply.jobs,
         accepted,
       );
@@ -1216,6 +1236,7 @@ export class ReplyWorkflowService {
         | undefined;
       if (stored?.deliveredReply) {
         const { context, deliveredReply } = readOrdinaryReplyEffects(stored);
+        const memoryContext = this.resolveEffectsMemoryContext(turn, context);
         const accepted = turn.deliveryResult?.accepted ?? 0;
         if (
           deliveredReply?.anchors &&
@@ -1223,7 +1244,7 @@ export class ReplyWorkflowService {
           turn.deliveryResult?.outcome === REPLY_DELIVERY_OUTCOME.COMPLETE
         ) {
           await assertOwned?.();
-          const ownedContext = { ...context, assertOwned };
+          const ownedContext = { ...memoryContext, assertOwned };
           const kind = await this.recordAgentReplied(ownedContext, turn);
           await this.reengagementAnchors.applyDeliveredReplyAnchors(deliveredReply.anchors, {
             ...ownedContext,
@@ -1234,15 +1255,15 @@ export class ReplyWorkflowService {
         // Match the original watermark semantics: an incomplete or unknown reply did not finish processing.
         if (
           deliveredReply?.lastInputAt &&
-          !context.isGroupChat &&
+          !memoryContext.isGroupChat &&
           (turn.deliveryResult?.outcome === REPLY_DELIVERY_OUTCOME.COMPLETE ||
             turn.deliveryResult?.outcome === REPLY_DELIVERY_OUTCOME.SKIPPED)
         ) {
           await assertOwned?.();
           await this.session.recordCandidateMessagesProcessed(
-            context.corpId,
-            context.userId,
-            context.chatId,
+            memoryContext.corpId,
+            memoryContext.userId,
+            memoryContext.chatId,
             new Date(deliveredReply.lastInputAt),
           );
         }

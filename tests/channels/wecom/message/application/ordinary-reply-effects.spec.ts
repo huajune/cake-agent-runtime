@@ -58,6 +58,21 @@ describe('ordinary reply local facts', () => {
     expect(JSON.stringify(effects)).not.toContain('unrelated');
   });
 
+  it('preserves memoryCorpId alongside turn corpId when both differ', () => {
+    const effects = ordinaryReplyEffects([], {
+      traceId: 'trace',
+      logicalTurnId: 'turn',
+      inputOccurredAt: '2026-11-06T01:00:00Z',
+      corpId: 'wwa2b1b2411ee5288f',
+      memoryCorpId: '68d368d1fa2192479454c295',
+      userId: 'user',
+      chatId: 'chat',
+    });
+    const parsed = readOrdinaryReplyEffects(JSON.parse(JSON.stringify(effects)));
+    expect(parsed.context.corpId).toBe('wwa2b1b2411ee5288f');
+    expect(parsed.context.memoryCorpId).toBe('68d368d1fa2192479454c295');
+  });
+
   it('projects only accepted text and never the full generated remainder', async () => {
     const run = jest.fn().mockResolvedValue(undefined);
     const finalizer = TurnFinalizer.from(run);
