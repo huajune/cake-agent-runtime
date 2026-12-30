@@ -7,7 +7,7 @@ import { ChatMessageRepository } from '@biz/message/repositories/chat-message.re
 import { ChatSessionService } from '@biz/message/services/chat-session.service';
 import { identify, officialMessage } from '@channels/adapters/wecom-peashot/archive-message';
 import { ArchiveSync } from '@channels/adapters/wecom-peashot/archive-sync.service';
-import { OfficialApi } from '@channels/adapters/wecom-peashot/official-api';
+import { NOT_EXTERNAL_CONTACT, OfficialApi } from '@channels/adapters/wecom-peashot/official-api';
 import type { ContactQuery } from '@channels/adapters/wecom-peashot/desktop-contact';
 import {
   directorySchema,
@@ -225,6 +225,7 @@ function services() {
 
 const token = { errcode: 0, access_token: 'fixture', expires_in: 7200 };
 const missing = { errcode: 84061, errmsg: 'not external contact' };
+const emptyFollowers = { ...missing, follow_user: [] };
 const visible = {
   errcode: 0,
   external_contact: {
@@ -245,10 +246,17 @@ it('客户详情仅首页明确的数字 84061 可供存档使用，桌面核验
   };
   const api = (...responses: unknown[]) =>
     new OfficialApi(target, secrets, async () => Response.json(responses.shift()));
-  await expect(api(token, missing).customer()).rejects.toThrow('wecom_customer_unverified');
+  for (const response of [missing, emptyFollowers]) {
+    await expect(api(token, response).profile()).resolves.toEqual({ detail: NOT_EXTERNAL_CONTACT });
+    await expect(api(token, response).customer()).rejects.toThrow('wecom_customer_unverified');
+  }
   for (const pages of [
     [missing],
     [token, { ...visible, next_cursor: 'more' }, missing],
+    [token, { ...visible, next_cursor: 'more' }, emptyFollowers],
+    [token, { ...missing, follow_user: visible.follow_user }],
+    [token, { ...missing, follow_user: null }],
+    [token, { ...emptyFollowers, external_contact: visible.external_contact }],
     [token, { ...visible, errcode: 84061 }],
     [token, { errcode: '84061' }],
     [token, { errcode: 48002 }],
@@ -279,7 +287,7 @@ function archiveFixture() {
     status_change_time: 1,
   }));
   const employees = new Set(['hr01']);
-  const profile = jest.fn((id: string) => (id === 'gone' ? missing : visible));
+  const profile = jest.fn((id: string): unknown => (id === 'gone' ? emptyFollowers : visible));
   const request: typeof fetch = async (url) => {
     const { pathname, searchParams } = new URL(String(url));
     if (pathname.endsWith('/gettoken')) return Response.json(token);
