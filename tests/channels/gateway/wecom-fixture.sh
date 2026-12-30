@@ -14,6 +14,8 @@ ACCOUNT
   sed '/^CREATE OR REPLACE FUNCTION public.current_dashboard_account()/,/^CREATE OR REPLACE FUNCTION public.hosting_tenant_at(/{ /^CREATE OR REPLACE FUNCTION public.hosting_tenant_at(/!d; }' "$migration/20261229090000_hosting_accounts.sql"
   cat "$migration/20261229100000_stride_continuity.sql"
   sed '/^BEGIN;$/d;/^SET LOCAL /d;/^COMMIT;$/d' "$migration/20261229110000_desktop_receipts.sql"
+  # 最小网关夹具没有长期记忆表。回填与事务重放由 hosting-isolated.sh 覆盖。
+  sed -n '/^DROP FUNCTION IF EXISTS public.wecom_conversation(/,/^NOTIFY pgrst/p' "$migration/20261230120000_stride_conversation_continuity.sql"
 }
 if [ "${1:-}" = accounts ]; then
   account_migration

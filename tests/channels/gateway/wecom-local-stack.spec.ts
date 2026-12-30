@@ -678,6 +678,38 @@ const redisPort = Number(process.env.TEST_WECOM_REDIS_PORT);
         lookup.mockRestore();
       }
       await switchB('wecom-stride');
+      // 用真实 RPC、条件更新和去重哈希重放缺外部号的首条，两个顺序均只保留首次落库的行。
+      for (const archiveFirst of [true, false]) {
+        const customer = randomUUID();
+        const seq = archiveFirst ? '108' : '109';
+        const archive = message(2, seq, false, customer);
+        const native = {
+          ...callbackB(seq, customer, 'native-' + seq, 'contact-' + seq),
+          messageId: archive.archive.msgid,
+          externalUserId: undefined,
+        };
+        const strideIn = () => webhook.handleMessage({ ...native });
+        const officialIn = () => gateway.accept({ ...archive });
+        for (const accept of archiveFirst
+          ? [officialIn, strideIn, officialIn, strideIn]
+          : [strideIn, officialIn, strideIn, officialIn])
+          await accept();
+        const saved = await client
+          .from('chat_messages')
+          .select('message_id,chat_id,stride_chat_id,external_user_id,upstream_msgid,archive_seq')
+          .in('message_id', [native.messageId, archive.messageId]);
+        expect(saved.error).toBeNull();
+        expect(saved.data).toEqual([
+          {
+            message_id: archiveFirst ? archive.messageId : native.messageId,
+            chat_id: archiveFirst ? archive.chatId : native.chatId,
+            stride_chat_id: native.chatId,
+            external_user_id: customer,
+            upstream_msgid: native.messageId,
+            archive_seq: seq,
+          },
+        ]);
+      }
       const secondCustomer = randomUUID();
       const late = message(2, '102');
       await gateway.accept({ ...late });
@@ -715,7 +747,7 @@ const redisPort = Number(process.env.TEST_WECOM_REDIS_PORT);
         .eq('im_bot_id', 'bot2')
         .neq('message_id', 'message2'); // SQL 迁移样本在本轮入站前已存在
       expect(switched.error).toBeNull();
-      expect(switched.data).toHaveLength(7);
+      expect(switched.data).toHaveLength(9);
       const stored = (m: InboundMessage) =>
         switched.data.find((row) => row.message_id === m.messageId);
       expect(stored(other)).toMatchObject({ stride_chat_id: null, stride_im_contact_id: null });
