@@ -7,6 +7,7 @@ import type { DesktopWire, DesktopPeer } from './desktop-wss';
 import {
   ArchiveNotCurrentError,
   DesktopContactSession,
+  type DesktopTarget,
   desktopId,
   desktopText,
 } from './desktop-contact';
@@ -52,6 +53,8 @@ type Pending = {
   until: string;
 };
 const refused = (reason: string) => new ReplySendError(false, false, reason);
+const ARCHIVE_WAIT_MS = 4000;
+const ARCHIVE_POLL_MS = 250;
 
 /** v4 独立校验，拒绝测试帧。只接纳当前许可对应且已入账的回执。 */
 export class DesktopConnection implements DesktopPeer {
@@ -200,6 +203,59 @@ export class DesktopConnection implements DesktopPeer {
       this.sending = undefined;
     }
   }
+  private async waitForArchive(until: number): Promise<boolean> {
+    const remaining = until - Date.now();
+    if (!(remaining > ARCHIVE_POLL_MS)) return false;
+    // 慢 Redis 复查也受同一截止时间约束，迟到的结果不能恢复派单。
+    let timer: NodeJS.Timeout;
+    const expired = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), remaining);
+    });
+    try {
+      while (Date.now() + ARCHIVE_POLL_MS < until) {
+        await new Promise<void>((resolve) => setTimeout(resolve, ARCHIVE_POLL_MS));
+        if (this.closed || !this.ready) throw refused('desktop_revoked');
+        if (Date.now() >= until) return false;
+        if (await Promise.race([this.ledger.archiveCurrent(this.binding), expired]))
+          return Date.now() < until;
+      }
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  private async resolveTarget(command: TextCommand): Promise<DesktopTarget> {
+    const { turn, index, dispatchUntil } = command.attempt;
+    let retryUntil: number | undefined;
+    for (;;) {
+      try {
+        const message = await this.ledger.input(this.binding, turn.chatId);
+        if (
+          message.imContactId !== command.imContactId ||
+          command.imRoomId ||
+          turn.recovery.replySegments?.[index] !== command.text
+        )
+          throw refused('target_mismatch');
+        const target = await this.contact.resolve(
+          turn,
+          message,
+          turn.recovery.replySegments.slice(0, index),
+        );
+        await this.ledger.preflight(this.binding);
+        return target;
+      } catch (error) {
+        if (!(error instanceof ArchiveNotCurrentError)) throw error;
+        // 所有派单前检查共享首次落后起的窗口。追平后重读绑定、来信和会话末尾。
+        retryUntil ??= Math.min(
+          Date.now() + ARCHIVE_WAIT_MS,
+          Date.parse(dispatchUntil),
+          this.expires,
+        );
+        if (!(await this.waitForArchive(retryUntil))) throw error;
+        if (this.closed || !this.ready) throw refused('desktop_revoked');
+      }
+    }
+  }
   private async dispatch(command: TextCommand): Promise<DesktopReceipt> {
     if (
       this.closed ||
@@ -212,19 +268,7 @@ export class DesktopConnection implements DesktopPeer {
       throw refused('desktop_unavailable');
     const { turn, index, dispatchAttemptId, dispatchUntil } = command.attempt;
     try {
-      const message = await this.ledger.input(this.binding, turn.chatId);
-      if (
-        message.imContactId !== command.imContactId ||
-        command.imRoomId ||
-        turn.recovery.replySegments?.[index] !== command.text
-      )
-        throw refused('target_mismatch');
-      const target = await this.contact.resolve(
-        turn,
-        message,
-        turn.recovery.replySegments.slice(0, index),
-      );
-      await this.ledger.preflight(this.binding);
+      const target = await this.resolveTarget(command);
       const remaining = Math.min(
         Date.parse(dispatchUntil) - Date.now(),
         60000,

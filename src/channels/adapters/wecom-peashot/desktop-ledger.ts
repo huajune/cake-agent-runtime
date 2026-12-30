@@ -93,6 +93,9 @@ export class DesktopLedger {
       enabled,
     );
   }
+  archiveCurrent(b: DesktopBinding): Promise<boolean> {
+    return this.cursor.fresh(b.corp.corpId, b.corp.revision);
+  }
   async preflight(b: DesktopBinding) {
     await this.current(b);
     if (!b.observeOnly) {
@@ -100,8 +103,7 @@ export class DesktopLedger {
       if (!route || actionDigest(route) !== actionDigest(b.route))
         throw new Error('desktop_binding_revoked');
     }
-    if (!(await this.cursor.fresh(b.corp.corpId, b.corp.revision)))
-      throw new ArchiveNotCurrentError('archive_not_current');
+    if (!(await this.archiveCurrent(b))) throw new ArchiveNotCurrentError('archive_not_current');
   }
   private async tail(b: DesktopBinding, chat: string) {
     await this.preflight(b);
