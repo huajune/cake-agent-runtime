@@ -310,15 +310,16 @@ export class ChatMessageRepository extends BaseRepository {
       .eq('message_id', message.messageId)
       .eq('tenant_id', tenant)
       .maybeSingle();
-    // 存档补号后，RPC 能为重投的 Stride 消息解析出外部号。仍按首次缺号时的完整摘要验真。
-    const matchesBeforeBackfill =
+    // 资料恢复或存档补号都可能让重投多出外部号。仅按首次缺号的完整摘要验真，不在重领时改号。
+    const matchesOriginalWithoutExternal =
       !raw &&
       row?.ingress_hash &&
       row.ingress_hash !== record.ingress_hash &&
       row.hosting_connection_id === STRIDE_PRIMARY_CONNECTION &&
-      row.upstream_msgid === message.messageId &&
       message.externalUserId &&
-      row.external_user_id === message.externalUserId &&
+      ((row.upstream_msgid == null && row.external_user_id == null) ||
+        (row.upstream_msgid === message.messageId &&
+          row.external_user_id === message.externalUserId)) &&
       row.ingress_hash ===
         this.prepareInbound({ ...message, externalUserId: undefined }).ingress_hash;
     if (
@@ -326,7 +327,7 @@ export class ChatMessageRepository extends BaseRepository {
       !row ||
       row.hosting_connection_id !== record.hosting_connection_id ||
       (row.ingress_hash
-        ? row.ingress_hash !== record.ingress_hash && !matchesBeforeBackfill
+        ? row.ingress_hash !== record.ingress_hash && !matchesOriginalWithoutExternal
         : row.im_bot_id !== record.im_bot_id ||
           row.chat_id !== record.chat_id ||
           row.role !== record.role ||

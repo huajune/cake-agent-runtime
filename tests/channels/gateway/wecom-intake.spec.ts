@@ -193,8 +193,13 @@ function services() {
     { addMessage: enqueue } as never,
     {} as never,
     pipeline as never,
-    { markHistoryStored } as never,
-    {} as never,
+    {
+      markHistoryStored,
+      hasTrace: async () => true,
+      updateDispatch: jest.fn(),
+      buildFailureMetadata: jest.fn(),
+    } as never,
+    { recordFailure: jest.fn() } as never,
     runtime as never,
     intake,
   );
@@ -683,6 +688,25 @@ it('Stride 缺外部号先到，官方存档补齐同一条来信，重放不另
     archive_seq: archive.archive.seq,
   });
   expect(enqueue).toHaveBeenCalledTimes(1);
+});
+
+it('缺号首条入队中断，存档尚未到达时可用恢复的客户资料按原摘要重领', async () => {
+  const { gateway, archive, stride, db, enqueue } = firstContact();
+  enqueue.mockRejectedValueOnce(new Error('queue_unavailable'));
+  await expect(stride()).rejects.toThrow('queue_unavailable');
+  const row = db.get('first-upstream');
+  expect(row.ingress_pending).toBe(true);
+  await expect(stride('ext', 'changed')).rejects.toThrow('inbound_identity_conflict');
+  await stride('ext');
+  await stride('ext');
+  expect(row.ingress_pending).toBe(false);
+  expect(row.external_user_id).toBeUndefined();
+  expect(row.upstream_msgid).toBeUndefined();
+  await gateway.accept({ ...archive });
+  await stride('ext');
+  expect(row.external_user_id).toBe('ext');
+  expect(db.size).toBe(1);
+  expect(enqueue).toHaveBeenCalledTimes(2);
 });
 
 it('官方存档先到，Stride 用原消息号查到外部号，沿用存档会话与主键', async () => {
