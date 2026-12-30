@@ -1,134 +1,61 @@
 {
-  "baseVersion": "11.25.0",
+  "baseVersion": "11.25.1",
   "nextVersion": "11.25.1",
+  "lastAnalyzedSha": null,
   "updatedAt": "2026-12-30",
   "sourceBranch": "develop",
-  "entries": [
-    {
-      "number": "1679",
-      "url": "https://github.com/huajune/cake-agent-runtime/pull/1679",
-      "title": "兼容 Stride 回调省略 isSelf 及己方回推携带 coworker",
-      "author": "huajune",
-      "mergedAt": "2026-12-30",
-      "opsNotes": [
-        "**企微消息接收与聊天记录恢复** ✅ 已修复",
-        "- 恢复候选人发来企微消息后的自动接收、聊天记录落库和 AI 正常回复",
-        "- 恢复 AI 回复、主动复聊及人工手机手发消息在聊天记录中的完整展示，以及发 `~` 触发人工接管暂停托管"
-      ],
-      "businessUpdates": [
-        "在 `MessageCallbackAdapterService` 中规范化 Stride 候选人来信省略 `isSelf` 的回调：当无己方/同事/出站特征（`imContactId !== imBotId`、无 `externalRequestId`、非 `coworker`、来源为空或 `MOBILE_PUSH`）时补全 `isSelf: false`，并保留客户 `externalUserId`；方向不明的报文继续保留 `isSelf: undefined`，由 `ChannelIntakeService` 维持 `unverified_sender_direction` 拒收。",
-        "修复 `MessageCallbackAdapterService.isExternal` 对己方单聊回推（`isSelf: true`）误按 `!row.coworker` 静默丢弃的问题：Stride 己方回推的联系人字段描述发件员工本人，可能携带 `coworker: true`；放行后由下游 `wecom_conversation` 仅绑定已确认外部客户会话，继续拦截内部同事来信与群聊消息。",
-        "修复 `v11.25.0` 上线后生产 Stride 回调全量被拒（HTTP 503 `unverified_sender_direction`）与己方回推被静默过滤导致的聊天记录和主聊消息流水中断。"
-      ],
-      "summary": [
-        "兼容 Stride 回调省略 isSelf 及己方回推携带 coworker",
-        "修复 `v11.25.0` 上线后生产 Stride 回调全量被拒（HTTP 503 `unverified_sender_direction`）与己方回推被静默过滤导致的聊天记录和主聊消息流水中断。"
-      ],
-      "features": [],
-      "fixes": [
-        "在 `MessageCallbackAdapterService` 中规范化 Stride 候选人来信省略 `isSelf` 的回调：当无己方/同事/出站特征（`imContactId !== imBotId`、无 `externalRequestId`、非 `coworker`、来源为空或 `MOBILE_PUSH`）时补全 `isSelf: false`，并保留客户 `externalUserId`；方向不明的报文继续保留 `isSelf: undefined`，由 `ChannelIntakeService` 维持 `unverified_sender_direction` 拒收。",
-        "修复 `MessageCallbackAdapterService.isExternal` 对己方单聊回推（`isSelf: true`）误按 `!row.coworker` 静默丢弃的问题：Stride 己方回推的联系人字段描述发件员工本人，可能携带 `coworker: true`；放行后由下游 `wecom_conversation` 仅绑定已确认外部客户会话，继续拦截内部同事来信与群聊消息。",
-        "修复 `v11.25.0` 上线后生产 Stride 回调全量被拒（HTTP 503 `unverified_sender_direction`）与己方回推被静默过滤导致的聊天记录和主聊消息流水中断。"
-      ],
-      "optimizations": [],
-      "ops": [
-        "无需新增数据库迁移或环境变量变更，直接基于 `v11.25.0` 走常规发版链路（`develop → master`）发布 `v11.25.1` 即可。",
-        "兼容 Stride 回调省略 isSelf 及己方回推携带 coworker"
-      ],
-      "config": [],
-      "envFiles": [],
-      "verification": [
-        "`pnpm run ci:check`",
-        "关键链路已人工验证",
-        "未新增对开放自然语言直接 reject/覆盖/判缺的正则分支；如有探测需求，已先走 shadow diff",
-        "新增虚构 prompt 示例值均来自 `src/agent/guardrail/prompt/example-registry.ts`",
-        "其他说明：",
-        "定向单测通过：`callback-adapter.service.spec.ts`、`tests/wecom/callback-adapter.service.spec.ts`、`wecom-intake.spec.ts`、`message.service.spec.ts`、`message.controller.spec.ts`（5/5 套通过）",
-        "静态检查通过：`pnpm run ci:static`（ESLint 0 warnings、tooling:test 9/9、tsc typecheck、geo/vocab/quality-ledger/business-rules 55 条规则全绿）",
-        "变更文件 Prettier & ESLint（含测试文件）通过，`pnpm run build` 通过，`git diff --check` 通过",
-        "未验证项：全量 `test:ci` 交由 GitHub Actions CI 执行；生产真实 Stride 回调与己方回推落库需在上线后复核"
-      ],
-      "level": "patch"
-    }
-  ],
+  "entries": [],
   "lastRelease": {
-    "version": "11.25.0",
-    "date": "2026-12-29",
+    "version": "11.25.1",
+    "date": "2026-12-30",
     "sourceBranch": "develop",
     "entries": [
       {
-        "number": "1674",
-        "url": "https://github.com/huajune/cake-agent-runtime/pull/1674",
-        "title": "支持企微单号托管、官方存档与桌面回执核对",
+        "number": "1679",
+        "url": "https://github.com/huajune/cake-agent-runtime/pull/1679",
+        "title": "兼容 Stride 回调省略 isSelf 及己方回推携带 coworker",
         "author": "huajune",
-        "mergedAt": "2026-12-29",
+        "mergedAt": "2026-12-30",
         "opsNotes": [
-          "**企微账号管理** ⏳ 待发布",
-          "- 管理员可以在账号管理中分别查看和维护成员负责的小组、个人企微账号，也可以同时绑定两者。",
-          "- 交接前可核对原负责人和归属。账号停托或换人后，系统会在回复前重新核对权限，恢复托管时不会补发停托期间积压的消息。",
-          "**企微单聊回复** ⏳ 待授权启用",
-          "- 同一账号的多段回复按顺序处理。候选人发来新消息或人工接管时，停止发送原回复的后续内容。",
-          "- 桌面连接中断、发送结果无法确认时，保留原记录供核对，避免重复发送。"
+          "**企微消息接收与聊天记录恢复** ✅ 已修复",
+          "- 恢复候选人发来企微消息后的自动接收、聊天记录落库和 AI 正常回复",
+          "- 恢复 AI 回复、主动复聊及人工手机手发消息在聊天记录中的完整展示，以及发 `~` 触发人工接管暂停托管"
         ],
         "businessUpdates": [
-          "支持独立绑定小组和企微员工，按组织、负责人和账号核验访问与投递权限。",
-          "官方存档支持分主体轮询、辅助回调、媒体读取、整页游标和故障恢复。桌面端通过受管连接逐段获准执行。",
-          "统一账号归属与托管资格，沿用已有 Stride 名册、开关和未决动作，覆盖主聊、复聊及群任务。",
-          "接入按企业主体读取的会话存档、单聊路由和桌面分段投递，按原请求、尝试与许可核对回执。",
-          "移除旧 Demo、一次性导入和试点逻辑，测试夹具迁入网关测试目录。运行与升级说明见[渠道指南](docs/guides/wecom-channels.md)和[隔离验收记录](docs/guides/hosting-acceptance.md)。",
-          "支持企微单号托管、官方存档与桌面回执核对",
-          "官方存档先到时，保留 Stride 原消息号供消费时校验归属。重启及重复回调沿用原请求，避免重复动作。",
-          "存档入站先可靠入队，等同一企业版本追平后再处理回复。关闭聚合时逐条处理。若下发前存档再次落后，保留原回合等待复核。已下发但结果未明的动作仍由回执结算。",
-          "对同号重复领取、停托、交接、撤权和未决回执增加复核，禁止在证据不足时自动重发。"
+          "在 `MessageCallbackAdapterService` 中规范化 Stride 候选人来信省略 `isSelf` 的回调：当无己方/同事/出站特征（`imContactId !== imBotId`、无 `externalRequestId`、非 `coworker`、来源为空或 `MOBILE_PUSH`）时补全 `isSelf: false`，并保留客户 `externalUserId`；方向不明的报文继续保留 `isSelf: undefined`，由 `ChannelIntakeService` 维持 `unverified_sender_direction` 拒收。",
+          "修复 `MessageCallbackAdapterService.isExternal` 对己方单聊回推（`isSelf: true`）误按 `!row.coworker` 静默丢弃的问题：Stride 己方回推的联系人字段描述发件员工本人，可能携带 `coworker: true`；放行后由下游 `wecom_conversation` 仅绑定已确认外部客户会话，继续拦截内部同事来信与群聊消息。",
+          "修复 `v11.25.0` 上线后生产 Stride 回调全量被拒（HTTP 503 `unverified_sender_direction`）与己方回推被静默过滤导致的聊天记录和主聊消息流水中断。"
         ],
         "summary": [
-          "支持企微单号托管、官方存档与桌面回执核对",
-          "企微存档追平后再处理回复，保留未下发的输入",
-          "统一账号归属与托管资格，沿用已有 Stride 名册、开关和未决动作，覆盖主聊、复聊及群任务。",
-          "接入按企业主体读取的会话存档、单聊路由和桌面分段投递，按原请求、尝试与许可核对回执。",
-          "移除旧 Demo、一次性导入和试点逻辑，测试夹具迁入网关测试目录。运行与升级说明见[渠道指南](docs/guides/wecom-channels.md)和[隔离验收记录](docs/guides/hosting-acceptance.md)。"
+          "兼容 Stride 回调省略 isSelf 及己方回推携带 coworker",
+          "修复 `v11.25.0` 上线后生产 Stride 回调全量被拒（HTTP 503 `unverified_sender_direction`）与己方回推被静默过滤导致的聊天记录和主聊消息流水中断。"
         ],
-        "features": [
-          "支持独立绑定小组和企微员工，按组织、负责人和账号核验访问与投递权限。",
-          "官方存档支持分主体轮询、辅助回调、媒体读取、整页游标和故障恢复。桌面端通过受管连接逐段获准执行。",
-          "统一账号归属与托管资格，沿用已有 Stride 名册、开关和未决动作，覆盖主聊、复聊及群任务。",
-          "接入按企业主体读取的会话存档、单聊路由和桌面分段投递，按原请求、尝试与许可核对回执。",
-          "移除旧 Demo、一次性导入和试点逻辑，测试夹具迁入网关测试目录。运行与升级说明见[渠道指南](docs/guides/wecom-channels.md)和[隔离验收记录](docs/guides/hosting-acceptance.md)。",
-          "支持企微单号托管、官方存档与桌面回执核对"
-        ],
+        "features": [],
         "fixes": [
-          "官方存档先到时，保留 Stride 原消息号供消费时校验归属。重启及重复回调沿用原请求，避免重复动作。",
-          "存档入站先可靠入队，等同一企业版本追平后再处理回复。关闭聚合时逐条处理。若下发前存档再次落后，保留原回合等待复核。已下发但结果未明的动作仍由回执结算。",
-          "对同号重复领取、停托、交接、撤权和未决回执增加复核，禁止在证据不足时自动重发。"
+          "在 `MessageCallbackAdapterService` 中规范化 Stride 候选人来信省略 `isSelf` 的回调：当无己方/同事/出站特征（`imContactId !== imBotId`、无 `externalRequestId`、非 `coworker`、来源为空或 `MOBILE_PUSH`）时补全 `isSelf: false`，并保留客户 `externalUserId`；方向不明的报文继续保留 `isSelf: undefined`，由 `ChannelIntakeService` 维持 `unverified_sender_direction` 拒收。",
+          "修复 `MessageCallbackAdapterService.isExternal` 对己方单聊回推（`isSelf: true`）误按 `!row.coworker` 静默丢弃的问题：Stride 己方回推的联系人字段描述发件员工本人，可能携带 `coworker: true`；放行后由下游 `wecom_conversation` 仅绑定已确认外部客户会话，继续拦截内部同事来信与群聊消息。",
+          "修复 `v11.25.0` 上线后生产 Stride 回调全量被拒（HTTP 503 `unverified_sender_direction`）与己方回推被静默过滤导致的聊天记录和主聊消息流水中断。"
         ],
-        "optimizations": [
-          "Finance SDK 和子进程仅保留主体拉页与媒体读取。移除试点筛选、只读测速、临时命令与导入说明。",
-          "`scripts/peashot/` 仅保留 [hosting-audit.sql](scripts/peashot/hosting-audit.sql)。构建保留 Koffi、Finance worker 和 CA 证书校验或生成步骤。"
-        ],
+        "optimizations": [],
         "ops": [
-          "合入基线为 `4da201d5`，包含 v11.24.2 和 v11.24.3。原 6 份托管迁移均保持原文。已执行的 `20261229090000_hosting_accounts.sql` 末尾有历史空行，本次仅对该文件豁免末尾空行检查，其他差异检查通过。",
-          "共享测试库已依序执行 `20261229100000_stride_continuity.sql` 和 `20261229110000_desktop_receipts.sql`，222 份迁移均与仓库一致。生产库预演待执行 7 份。切换时先排空旧任务、停旧写入，按顺序迁移，核对名册、组开关及未决动作。",
-          "发版窗口确保 Stride 名册服务在线。生产启动时 `prepareStride()` 在监听前检查归属，需要时重新同步，仍无法核实时停止启动。",
-          "企微存档追平后再处理回复，保留未下发的输入"
+          "无需新增数据库迁移或环境变量变更，直接基于 `v11.25.0` 走常规发版链路（`develop → master`）发布 `v11.25.1` 即可。",
+          "兼容 Stride 回调省略 isSelf 及己方回推携带 coworker"
         ],
-        "config": [
-          "`WECOM_ARCHIVE_ENABLED`、`WECOM_DESKTOP_ENABLED`、`WECOM_DESKTOP_EXECUTE` 默认关闭。只核对迁移时保持关闭。存档启用并追平后，符合托管条件的新消息可进入回复流程。",
-          "真实存档与桌面执行另行核对授权、凭据及证书。已完成共享测试库迁移，生产仅只读核对及预演，未触发真实发送。"
-        ],
+        "config": [],
         "envFiles": [],
         "verification": [
-          "`073bbda8` 修复后通过类型检查、相关源码 lint 和 5 套 81 项定向单测。隔离复现关闭聚合、下一空页延迟 4.8 秒两种情形，均只模拟点击一次并确认回执。最新提交的完整 CI 见 [GitHub Actions](https://github.com/huajune/cake-agent-runtime/actions/runs/52499899318)。",
-          "`pnpm run ci:check` 通过，580 套、10,104 项通过，84 项条件跳过，3 个快照通过。",
-          "默认跳过项中 79 项已用隔离环境补跑通过。缺少本地真实岗位样本的 5 项渲染测试仍跳过。",
-          "Node 24.18.0、pnpm 10.34.5 下全量类型检查、前后端构建、55 条业务规则、DI 装配及 Koffi、Finance worker 检查通过。",
-          "临时库完整回放 222 份 SQL，升级、回滚与并发绑定通过。网关 15 套 136 项、业务回归 102 套 1,634 项全部通过。",
-          "双进程 5 项通过，模拟 E2E 三个回合全部结算。Stride 重启演练首次等待子进程超时，原条件重跑通过，两个原地址各模拟发送一次。",
-          "未新增通过正则否决、覆盖或判缺候选人开放语义的分支。未新增提示词示例。",
-          "真实企业微信桌面发送与收件仍需单独授权验证。"
+          "`pnpm run ci:check`",
+          "关键链路已人工验证",
+          "未新增对开放自然语言直接 reject/覆盖/判缺的正则分支；如有探测需求，已先走 shadow diff",
+          "新增虚构 prompt 示例值均来自 `src/agent/guardrail/prompt/example-registry.ts`",
+          "其他说明：",
+          "定向单测通过：`callback-adapter.service.spec.ts`、`tests/wecom/callback-adapter.service.spec.ts`、`wecom-intake.spec.ts`、`message.service.spec.ts`、`message.controller.spec.ts`（5/5 套通过）",
+          "静态检查通过：`pnpm run ci:static`（ESLint 0 warnings、tooling:test 9/9、tsc typecheck、geo/vocab/quality-ledger/business-rules 55 条规则全绿）",
+          "变更文件 Prettier & ESLint（含测试文件）通过，`pnpm run build` 通过，`git diff --check` 通过",
+          "未验证项：全量 `test:ci` 交由 GitHub Actions CI 执行；生产真实 Stride 回调与己方回推落库需在上线后复核"
         ],
-        "level": "minor"
+        "level": "patch"
       }
     ]
-  },
-  "lastAnalyzedSha": "ca5e175e6c52177009108d641670ae8965af2942"
+  }
 }
