@@ -746,6 +746,31 @@ it('Stride 等待消息锁时存档先落库，取锁后再解析会话和排队
   });
 });
 
+it('首次存档点查失败时写前仍核对对端，拒绝另起历史，重试只入队一次', async () => {
+  const { gateway, archive, stride, history, db, enqueue, fail } = firstContact();
+  await gateway.accept({ ...archive });
+  const lookup = history.archivedExternalUserId.bind(history);
+  jest.spyOn(history, 'archivedExternalUserId').mockImplementationOnce(async (...args) => {
+    fail(true);
+    try {
+      return await lookup(...args);
+    } finally {
+      fail(false);
+    }
+  });
+  await expect(stride()).rejects.toThrow('inbound_lookup_failed');
+  expect([...db.keys()]).toEqual([archive.messageId]);
+  expect(enqueue).not.toHaveBeenCalled();
+  jest.spyOn(history, 'conversation').mockResolvedValueOnce({
+    chatId: archive.chatId,
+    imContactId: archive.imContactId,
+  });
+  await stride();
+  expect([...db.keys()]).toEqual([archive.messageId]);
+  expect(enqueue).toHaveBeenCalledTimes(1);
+  expect(enqueue.mock.calls[0][0].messageId).toBe(archive.messageId);
+});
+
 it.each(['existing', 'pending', 'conflict'])(
   '不把存档身份写入不匹配或已隔离的 Stride 行 %s',
   async (kind) => {

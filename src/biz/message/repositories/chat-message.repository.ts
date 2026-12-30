@@ -179,7 +179,8 @@ export class ChatMessageRepository extends BaseRepository {
         return { duplicate: true };
       return { duplicate: false };
     }
-    if (!otherId || !message.externalUserId) return;
+    // 解析身份时点查失败也会得到空号。写前必须独立确认同一上游消息是否已经入档。
+    if (!otherId || (raw && !message.externalUserId)) return;
     const other = await this.lookupInbound(otherId);
     if (
       !other ||
@@ -208,11 +209,10 @@ export class ChatMessageRepository extends BaseRepository {
       if (error || count === 0) throw new Error('archive_link_failed');
       return { duplicate: true };
     }
-    if (
-      !raw &&
-      other.external_user_id === message.externalUserId &&
-      other.upstream_msgid === message.messageId
-    ) {
+    if (!raw && other.upstream_msgid === message.messageId) {
+      if (!message.externalUserId && other.external_user_id)
+        throw new Error('inbound_lookup_failed');
+      if (!message.externalUserId || other.external_user_id !== message.externalUserId) return;
       if (other.ingress_pending) throw new Error('inbound_claim_pending');
       return { duplicate: !!other.stride_chat_id, archiveId: otherId };
     }
