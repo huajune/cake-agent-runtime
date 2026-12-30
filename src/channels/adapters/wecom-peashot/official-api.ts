@@ -12,6 +12,13 @@ const pageSchema = customerSchema.extend({
   errcode: z.literal(0),
   next_cursor: z.string().max(2048).optional(),
 });
+const notExternalContact = z.object({
+  errcode: z.literal(84061),
+  external_contact: z.never().optional(),
+  follow_user: z.never().optional(),
+  next_cursor: z.never().optional(),
+});
+export const NOT_EXTERNAL_CONTACT = Symbol('wecom_not_external_contact');
 // exteranalopenid 是企微 check_single_agree 的线协议拼写。
 const consent = z.object({
   errcode: z.literal(0),
@@ -95,7 +102,10 @@ export class OfficialApi {
     return access_token;
   }
 
-  async profile(): Promise<{ detail: z.infer<typeof customerSchema>; avatarUrl: string }> {
+  async profile(): Promise<
+    | { detail: z.infer<typeof customerSchema>; avatarUrl: string }
+    | { detail: typeof NOT_EXTERNAL_CONTACT }
+  > {
     try {
       const access_token = await this.token('customerSecret');
       const { employeeUserId, externalUserId } = this.target;
@@ -107,13 +117,15 @@ export class OfficialApi {
         if (seen.has(cursor) || seen.size >= 10) throw new Error('customer_cursor');
         seen.add(cursor);
         await this.control?.before('profile');
-        const page = pageSchema.parse(
-          await this.api('externalcontact/get', {
-            access_token,
-            external_userid: externalUserId,
-            ...(cursor && { cursor }),
-          }),
-        );
+        const result = await this.api('externalcontact/get', {
+          access_token,
+          external_userid: externalUserId,
+          ...(cursor && { cursor }),
+        });
+        // 只认详情首页的明确错误码。翻页中途丢失关系时无法核实本次资料的一致性。
+        if (!cursor && notExternalContact.safeParse(result).success)
+          return { detail: NOT_EXTERNAL_CONTACT };
+        const page = pageSchema.parse(result);
         const info = page.external_contact;
         if (
           info.external_userid !== externalUserId ||
@@ -141,6 +153,7 @@ export class OfficialApi {
 
   async customer(): Promise<Customer> {
     const profile = await this.profile();
+    if (!('avatarUrl' in profile)) throw new Error('wecom_customer_unverified');
     try {
       await this.control?.before('avatar');
       const avatarBytes = await read(

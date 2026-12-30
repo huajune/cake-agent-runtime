@@ -7,7 +7,7 @@ import { ChannelGatewayService } from '../../gateway/ingress/channel-gateway.ser
 import { ArchiveCursor } from './archive-cursor';
 import { ArchiveSource } from './archive-source';
 import { FinanceError, validateOrder } from './finance-sdk.types';
-import { apiIntervals, type ApiControl } from './official-api';
+import { apiIntervals, NOT_EXTERNAL_CONTACT, type ApiControl } from './official-api';
 import { classify, officialMessage } from './archive-message';
 
 @Injectable()
@@ -94,6 +94,7 @@ export class ArchiveSync implements OnApplicationBootstrap, OnModuleDestroy {
       stored: 0,
       inserted: 0,
       duplicates: 0,
+      profileMissing: 0,
       blockers: 0,
       group: 0,
       internal: 0,
@@ -199,7 +200,14 @@ export class ArchiveSync implements OnApplicationBootstrap, OnModuleDestroy {
             if ((await api.archiveGrants([query])).get(id) !== since)
               throw new Error('archive_consent_changed');
           }
-          const message = officialMessage(row, pair, profiles.get(id), lease.history);
+          const detail = profiles.get(id);
+          if (detail === NOT_EXTERNAL_CONTACT) {
+            // 只依赖官方许可和已核实的双方同意。托管绑定不能替代存档许可。
+            if (!employees.has(query.employeeUserId) || employees.has(query.externalUserId))
+              throw new Error('archive_contact_unverified');
+            totals.profileMissing++;
+          }
+          const message = officialMessage(row, pair, detail, lease.history);
           totals.valid++;
           if (message.archive.blocker) totals.blockers++;
           await lease.renew();

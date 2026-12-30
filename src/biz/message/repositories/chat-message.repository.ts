@@ -11,6 +11,7 @@ import {
   toStorageMessageType,
   toStorageMessageSource,
   toStorageContactType,
+  StorageContactType,
   type StorageMessageSource,
   type StorageMessageType,
 } from '@enums/storage-message.enum';
@@ -99,7 +100,16 @@ export class ChatMessageRepository extends BaseRepository {
   /** 实时入站和已授权的测试历史导入共用同一格式及冲突判据。 */
   prepareInbound(message: ChatMessageInput, raw?: { msgid: string; seq: string }) {
     const record = this.toDbRecord(message);
-    const digest = createHash('sha256')
+    return {
+      ...record,
+      ingress_hash: this.inboundHash(record, raw),
+      upstream_msgid: raw?.msgid,
+      archive_seq: raw?.seq,
+    };
+  }
+
+  private inboundHash(record: ChatMessageRecord, raw?: { msgid: string; seq: string }) {
+    return createHash('sha256')
       .update(
         JSON.stringify([
           record.chat_id,
@@ -116,7 +126,6 @@ export class ChatMessageRepository extends BaseRepository {
         ]),
       )
       .digest('hex');
-    return { ...record, ingress_hash: digest, upstream_msgid: raw?.msgid, archive_seq: raw?.seq };
   }
 
   private async lookupInbound(id: string) {
@@ -309,11 +318,22 @@ export class ChatMessageRepository extends BaseRepository {
     const { data: row, error: lookup } = await db
       .from(this.tableName)
       .select(
-        'ingress_hash,ingress_version,ingress_pending,ingress_claim,role,im_bot_id,chat_id,content,hosting_connection_id,upstream_msgid,external_user_id',
+        'ingress_hash,ingress_version,ingress_pending,ingress_claim,role,im_bot_id,chat_id,content,hosting_connection_id,upstream_msgid,external_user_id,contact_type',
       )
       .eq('message_id', message.messageId)
       .eq('tenant_id', tenant)
       .maybeSingle();
+    // 官方页重放时客户关系可能已消失或恢复。只允许未知与已核实类型间切换，按首存类型复算完整摘要。
+    const matchesArchiveProfileChange =
+      raw &&
+      row?.ingress_hash &&
+      row.ingress_hash !== record.ingress_hash &&
+      [StorageContactType.PERSONAL_WECHAT, StorageContactType.ENTERPRISE_WECHAT].some(
+        (known) =>
+          (row.contact_type === StorageContactType.UNKNOWN && record.contact_type === known) ||
+          (row.contact_type === known && record.contact_type === StorageContactType.UNKNOWN),
+      ) &&
+      row.ingress_hash === this.inboundHash({ ...record, contact_type: row.contact_type }, raw);
     // 资料恢复或存档补号都可能让重投多出外部号。仅按首次缺号的完整摘要验真，不在重领时改号。
     const matchesOriginalWithoutExternal =
       !raw &&
@@ -331,7 +351,9 @@ export class ChatMessageRepository extends BaseRepository {
       !row ||
       row.hosting_connection_id !== record.hosting_connection_id ||
       (row.ingress_hash
-        ? row.ingress_hash !== record.ingress_hash && !matchesOriginalWithoutExternal
+        ? row.ingress_hash !== record.ingress_hash &&
+          !matchesArchiveProfileChange &&
+          !matchesOriginalWithoutExternal
         : row.im_bot_id !== record.im_bot_id ||
           row.chat_id !== record.chat_id ||
           row.role !== record.role ||
