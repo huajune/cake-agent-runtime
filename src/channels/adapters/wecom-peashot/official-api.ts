@@ -15,7 +15,8 @@ const pageSchema = customerSchema.extend({
 const notExternalContact = z.object({
   errcode: z.literal(84061),
   external_contact: z.never().optional(),
-  follow_user: z.never().optional(),
+  // 企微在 84061 响应中也会显式返回空跟进人数组。
+  follow_user: z.tuple([]).optional(),
   next_cursor: z.never().optional(),
 });
 export const NOT_EXTERNAL_CONTACT = Symbol('wecom_not_external_contact');
