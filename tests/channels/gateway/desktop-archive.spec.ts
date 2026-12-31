@@ -635,4 +635,52 @@ describe('PeaShot 派单前存档追平', () => {
     expect(failed.accepted).toBe(0);
     expect(failed.failed).toHaveBeenCalledTimes(1);
   });
+
+  it('派单尾段核验每次实时查询官方存档同意状态，客户撤销同意后下一段立即拒绝', async () => {
+    const { msg, archive } = sample();
+    const row = {
+      message_id: msg.messageId,
+      upstream_msgid: msg.messageId,
+      archive_seq: '3',
+      chat_id: msg.chatId,
+      im_contact_id: msg.imContactId,
+      external_user_id: msg.externalUserId,
+      timestamp: new Date(102).toISOString(),
+      content: archive.at(-1).text.content,
+      is_self: false,
+      contact_type: 'PERSONAL_WECHAT',
+      message_type: 'TEXT',
+    };
+    const consent = jest
+      .fn<Promise<number>, []>()
+      .mockResolvedValueOnce(1)
+      .mockRejectedValueOnce(new Error('archive_consent_missing'));
+    const membership = {
+      select: () => membership,
+      eq: () => membership,
+      abortSignal: () => membership,
+      maybeSingle: async () => ({ data: { id: binding.route.memberId } }),
+    };
+    const ledger = new DesktopLedger(
+      {
+        getSupabaseClient: () => ({
+          from: () => membership,
+          rpc: () => ({ abortSignal: async () => ({ data: [row] }) }),
+        }),
+      } as never,
+      { read: async () => directory } as never,
+      new ArchiveCursor({ eval: jest.fn().mockResolvedValue(1) } as never),
+      { api: async () => ({ archiveConsentTime: consent }) } as never,
+    );
+    const reader = ledger.reader(binding);
+    const query = {
+      ...grant,
+      chatId: msg.chatId,
+      imContactId: msg.imContactId,
+      externalUserId: msg.externalUserId,
+    };
+    await expect(reader.tail(query, 5)).resolves.toHaveLength(1);
+    await expect(reader.tail(query, 5)).rejects.toThrow('archive_consent_missing');
+    expect(consent).toHaveBeenCalledTimes(2);
+  });
 });

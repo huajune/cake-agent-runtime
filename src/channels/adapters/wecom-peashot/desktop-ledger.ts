@@ -192,9 +192,7 @@ export class DesktopLedger {
       tail: async (q, limit) => {
         const [records, since] = await Promise.all([
           this.tail(b, q.chatId),
-          typeof this.source.archiveConsentTime === 'function'
-            ? this.source.archiveConsentTime(b.corp, q)
-            : this.source.api(b.corp, q).then((api) => api.archiveConsentTime()),
+          this.source.api(b.corp, q).then((api) => api.archiveConsentTime()),
         ]);
         return records
           .slice(0, limit)
