@@ -261,6 +261,11 @@ export class ChannelIntakeService {
           payload.archiveCorpId = m.archive.corpId;
           payload.archiveWecomUserId = m.archive.employeeUserId;
           payload.archiveHistoryOnly = m.archive.historyOnly;
+          // 官方存档覆盖两种托管渠道。仅在发送时间落在已核实的绑定期内时留存渠道。
+          delete payload.archiveHostingChannel;
+          if (m.isSelf && !history && a && Number(m.timestamp) >= Date.parse(a.effectiveAt)) {
+            payload.archiveHostingChannel = a.channel;
+          }
         }
         const message: ChatMessageInput = {
           messageId: m.messageId,

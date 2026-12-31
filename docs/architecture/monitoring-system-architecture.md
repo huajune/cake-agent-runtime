@@ -55,8 +55,7 @@
 │   ├── monitoring_error_logs       失败快照                                   │
 │   └── user_activity               用户活跃 / Token 消耗                       │
 │                                                                             │
-│   → 已加入 supabase_realtime publication，Dashboard 通过 postgres_changes    │
-│     订阅增量变更                                                             │
+│   → Dashboard 通过后台接口按员工账号的可见范围读取业务数据                  │
 └─────────────────────────────────────────────────────────────────────────────┘
                                       │
                                       │ 聚合投影 (cron)
@@ -268,8 +267,7 @@ AnalyticsDashboardService
 │  ├── useClearData()               ─► POST /analytics/clear                  │
 │  └── useClearCache()              ─► POST /analytics/cache/clear            │
 │                                                                             │
-│  Supabase Realtime: postgres_changes 订阅 message_processing_records        │
-│  (migration 20260420130000_realtime_message_processing_records.sql)         │
+│  聊天记录、消息处理流水 → useDashboardUpdates → GET /dashboard/events (SSE) │
 └─────────────────────────────────────────────────────────────────────────────┘
                                       │
                                       ▼
@@ -287,6 +285,10 @@ AnalyticsDashboardService
 │  └── POST /analytics/cache/clear         → AnalyticsMaintenanceService      │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
+
+聊天记录页的绿色「实时」表示页面已连上[后台刷新通道](../../src/biz/center-dashboard/dashboard-access.controller.ts)。通道在连接时和之后每 15 秒发送一次刷新信号，不传会话内容。[页面](../../web/src/hooks/chat/useDashboardUpdates.ts)在可见时通过原有接口重新读取数据。断开时标签显示「连接中」，5 秒后尝试重连。
+
+每次信号只刷新当前日期和搜索条件下的[会话列表首页](../../web/src/hooks/chat/chat-session-pages.ts)、当前会话详情和顶部统计。已经翻页时，列表保留被挤出首页的会话，移除后续页中已上浮的重复项，继续下拉时沿用原末页游标。切换筛选条件复用同一条事件流。
 
 ### API 端点列表
 

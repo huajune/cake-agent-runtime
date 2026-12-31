@@ -1,14 +1,14 @@
-import type { ChatMessage } from '@/api/types/chat.types';
+import type { ChatMessage } from '../../../../../api/types/chat.types';
 
 /**
  * 托管号侧消息的发出者归属。
  *
- * 判定依据是 chat_messages.source（与后端 message-provenance.util 同口径）：
- * - human：招募经理在企微手机端 / 聚合聊天手打
- * - ai：Agent 经托管平台 API 发出（含复聊）
+ * 原生来源优先。企微官方存档缺少来源时，只使用后台核过的 PeaShot 归属。
+ * - human：真人回复，PeaShot 仅在个人号实时单聊且无发送许可时推断
+ * - ai：Agent 通过托管平台或 PeaShot 发出（含复聊）
  * - auto：托管平台 SOP / 定时 / 建群等自动化消息，既非真人也非本 Agent
  */
-export type ReplyProvenance = 'human' | 'ai' | 'auto';
+export type ReplyProvenance = NonNullable<ChatMessage['replySender']> | 'auto';
 
 const HUMAN_SOURCES = new Set(['MOBILE_PUSH', 'AGGREGATED_CHAT_MANUAL']);
 const AI_SOURCES = new Set(['API_SEND', 'AI_REPLY']);
@@ -26,11 +26,18 @@ const AUTO_SOURCES = new Set([
   'CREATE_GROUP',
 ]);
 
-export const REPLY_PROVENANCE_LABEL: Record<ReplyProvenance, string> = {
+const REPLY_PROVENANCE_LABEL: Record<ReplyProvenance, string> = {
   human: '真人',
   ai: 'AI',
   auto: '自动',
 };
+
+export function getReplyLabel(provenance: ReplyProvenance, channel: ChatMessage['channelType']) {
+  if (channel === 'wecom-peashot' && provenance !== 'auto') {
+    return provenance === 'ai' ? 'AI 发送' : '真人发送';
+  }
+  return REPLY_PROVENANCE_LABEL[provenance];
+}
 
 export const REPLY_PROVENANCE_TITLE: Record<ReplyProvenance, string> = {
   human: '招募经理手动回复',
@@ -44,11 +51,18 @@ export const REPLY_PROVENANCE_TITLE: Record<ReplyProvenance, string> = {
  */
 const PLATFORM_OPERATION_TYPES = new Set(['ROOM_INVITE', 'SYSTEM', 'WECOM_SYSTEM', 'REVOKE']);
 
-/** 只对托管号侧（isSelf / assistant）消息有意义；来源缺失或未知时返回 undefined，不打标。 */
+/** 仅用于托管号侧的消息。来源不明时保留空白，不能按气泡方向推断。 */
 export function getReplyProvenance(
-  message: Pick<ChatMessage, 'source' | 'messageType'>,
+  message: Pick<ChatMessage, 'source' | 'messageType' | 'channelType' | 'replySender'>,
 ): ReplyProvenance | undefined {
   const source = message.source;
+  if (
+    message.channelType === 'wecom-peashot' &&
+    message.messageType === 'TEXT' &&
+    source === 'UNKNOWN'
+  ) {
+    return message.replySender;
+  }
   if (!source) return undefined;
   if (HUMAN_SOURCES.has(source)) {
     return message.messageType && PLATFORM_OPERATION_TYPES.has(message.messageType)

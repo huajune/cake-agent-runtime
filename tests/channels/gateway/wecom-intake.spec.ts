@@ -442,6 +442,39 @@ it('同租户、同员工、同外部 ID、同 msgid 各自入库一次。关闭
   d.accounts[0].revision++;
   expect(canReply(d, a, 'shared')).toBe(false);
 });
+it('己方存档保留发送时的渠道，切换后重放和迟到的消息不能改归新渠道', async () => {
+  const { d, db, gateway, enqueue } = services();
+  const account = d.accounts[2];
+  const sent = official(d, 2, 'stride-before-switch', 'send', true);
+  const late = official(d, 2, 'late', 'send', true);
+  const switchedAt = Date.now() - 5000;
+  sent.timestamp = String(switchedAt - 1000);
+  late.timestamp = sent.timestamp;
+  Object.assign(late.payload, { archiveHostingChannel: 'wecom-peashot' });
+  await gateway.accept(sent);
+  expect(db.get(sent.messageId)?.payload).toMatchObject({ archiveHostingChannel: 'wecom-stride' });
+
+  account.channel = 'wecom-peashot';
+  account.effectiveAt = new Date(switchedAt).toISOString();
+  account.revision++;
+  account.strideVerified = false;
+  delete account.groupId;
+  const current = official(d, 2, 'after-switch', 'send', true);
+  const history = official(d, 2, 'history', 'send', true);
+  history.archive.historyOnly = true;
+  await gateway.accept(sent);
+  await gateway.accept(late);
+  await gateway.accept(history);
+  await gateway.accept(current);
+  expect(db.get(sent.messageId)?.payload).toMatchObject({ archiveHostingChannel: 'wecom-stride' });
+  expect(db.get(late.messageId)?.payload).not.toHaveProperty('archiveHostingChannel');
+  expect(db.get(history.messageId)?.payload).not.toHaveProperty('archiveHostingChannel');
+  expect(db.get(current.messageId)?.payload).toMatchObject({
+    archiveHostingChannel: 'wecom-peashot',
+  });
+  expect(enqueue).not.toHaveBeenCalled();
+});
+
 it('写库失败、入队前中断可重放。身份冲突、正文冲突或跨连接时阻断', async () => {
   const { d, fail, db, append, enqueue, gateway, intake } = services();
   const m = official(d);

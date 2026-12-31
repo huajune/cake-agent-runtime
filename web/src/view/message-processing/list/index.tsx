@@ -77,7 +77,7 @@ function matchesBotOption(
 }
 
 export default function MessageProcessingPage() {
-  // 订阅 Supabase Realtime，自动刷新数据
+  // 与聊天记录页共用后台刷新通道。
   useRealtimeMessageProcessing();
 
   const [timeRange, setTimeRange] = useState<'today' | 'week' | 'month'>('today');
@@ -202,8 +202,7 @@ export default function MessageProcessingPage() {
 
   const stats = statsData || { total: 0, success: 0, failed: 0, avgDuration: 0, avgTtft: 0 };
 
-  // 第 1 页"真相源"：固定 offset=0，Realtime invalidate 时会自动热刷新，
-  // 因此 UPDATE（例如 processing → success）能即时反映到列表头部。
+  // 第 1 页固定 offset=0，收到刷新信号后重新读取列表头部的处理状态。
   const { data: headMessages, isLoading: headLoading } = useMessageProcessingRecords({
     startDate: dateRange.startDate,
     endDate: dateRange.endDate,

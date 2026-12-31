@@ -3,6 +3,11 @@ import { z } from 'zod';
 export const WECOM_CHANNEL = { STRIDE: 'wecom-stride', PEASHOT: 'wecom-peashot' } as const;
 export const channelSchema = z.enum(WECOM_CHANNEL);
 export type WecomChannel = z.infer<typeof channelSchema>;
+
+/** 仅用于后台聊天详情。原始存档 source 及业务侧人工接管判据保持不变。 */
+export const replySenderSchema = z.enum(['ai', 'human']);
+export type ReplySender = z.infer<typeof replySenderSchema>;
+
 export const wecomId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_@.-]{0,95}$/);
 export const corpIdSchema = wecomId.max(80).refine((id) => id !== 'group_callback_org');
 export const corpFields = z.strictObject({
