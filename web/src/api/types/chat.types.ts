@@ -12,6 +12,8 @@ export interface ChatMessage {
   messageType?: string;
   payload?: Record<string, unknown>;
   source?: string;
+  /** 后台依据 PeaShot 发送许可和回执补充的展示归属。 */
+  replySender?: import('../../../../src/types/wecom-channel').ReplySender;
   channelType?: 'wecom-stride' | 'wecom-peashot' | null;
   contactType?: string;
   isSelf?: boolean;

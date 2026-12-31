@@ -6,6 +6,7 @@ import { CenterDashboardService } from './center-dashboard.service';
 import { CenterDashboardInterceptor } from './center-dashboard.interceptor';
 import { CenterScopeService } from './center-scope.service';
 import { DashboardAccessController } from './dashboard-access.controller';
+import { DashboardReplySenders } from './dashboard-reply-senders.repository';
 
 import { HostingBindingsRepository } from './hosting-bindings.repository';
 import { HostingBindingsController } from './hosting-bindings.controller';
@@ -20,6 +21,7 @@ import { HostingBindingsService } from './hosting-bindings.service';
     HostingBindingsRepository,
     HostingBindingsService,
     CenterDashboardRepository,
+    DashboardReplySenders,
     CenterDashboardService,
     { provide: APP_INTERCEPTOR, useClass: CenterDashboardInterceptor },
   ],

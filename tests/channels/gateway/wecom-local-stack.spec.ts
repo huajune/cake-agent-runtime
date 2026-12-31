@@ -32,6 +32,7 @@ import { ChannelGatewayService } from '@channels/gateway/ingress/channel-gateway
 import { SimpleMergeService } from '@channels/gateway/runtime/simple-merge.service';
 import { ChatMessageRepository } from '@biz/message/repositories/chat-message.repository';
 import { ChatSessionService } from '@biz/message/services/chat-session.service';
+import { DashboardReplySenders } from '@biz/center-dashboard/dashboard-reply-senders.repository';
 import { buildChatHistoryCacheKey } from '@/memory/short-term/chat-history-cache.util';
 import {
   classify,
@@ -61,7 +62,7 @@ const redisPort = Number(process.env.TEST_WECOM_REDIS_PORT);
         },
       },
     });
-    const db = { getSupabaseClient: () => client } as never;
+    const db = { getSupabaseClient: () => client, isClientInitialized: () => true } as never;
     const directory = new WecomDirectoryService(db);
     // 夹具入库与本套件启动之间可能经过其他测试。以当前账号重新发送真实心跳。
     const account = (await directory.read()).accounts.find((a) => a.imBotId === 'bot1');
@@ -187,6 +188,22 @@ const redisPort = Number(process.env.TEST_WECOM_REDIS_PORT);
       expect(add).toHaveBeenCalledTimes(2);
       expect(await redis.llen(cache(one))).toBe(4);
       expect(await redis.llen(cache(other))).toBe(2);
+      const replySenders = new DashboardReplySenders(db);
+      const chatDetail = async () => {
+        const data = await runForTenant('henan', () => history.getChatSessionMessages(one.chatId));
+        return replySenders.annotate({ success: true, data }, 'henan');
+      };
+      await expect(chatDetail()).resolves.toMatchObject({
+        data: {
+          messages: expect.arrayContaining([
+            expect.objectContaining({
+              messageId: self.messageId,
+              source: 'UNKNOWN',
+              replySender: 'human',
+            }),
+          ]),
+        },
+      });
       const queue = one.acceptedScope.queueKey;
       // 模拟已经 RPUSH、尚未收到 Bull 创建确认的重试。直接核对物理列表，不能只看去重后的视图。
       await merge.addMessage({ ...one, _receivedAtMs: Date.now() });
@@ -454,6 +471,16 @@ const redisPort = Number(process.env.TEST_WECOM_REDIS_PORT);
         response.payload = { text };
         await gateway.accept(response);
         expect((await evidence()).wecom_receipt_id).toBeNull();
+        await expect(chatDetail()).resolves.toMatchObject({
+          data: {
+            messages: expect.not.arrayContaining([
+              expect.objectContaining({
+                messageId: response.messageId,
+                replySender: expect.any(String),
+              }),
+            ]),
+          },
+        });
         const ack = {
           corpId: 'org1',
           requestId: req,
@@ -728,6 +755,9 @@ const redisPort = Number(process.env.TEST_WECOM_REDIS_PORT);
       const secondCustomer = randomUUID();
       const late = message(2, '102');
       await gateway.accept({ ...late });
+      // 只有官方存档、没有配对回调的 Stride 己方文本，切回 PeaShot 也不能推断为手发。
+      const strideSelf = message(2, '110', true, randomUUID());
+      await gateway.accept(strideSelf);
       const s05 = callbackB('103', instance, 'SC888', 'SU666');
       const s01 = callbackB('104', secondCustomer, 'SC001', 'SU001');
       for (const row of [s05, s01, s05, s01]) await webhook.handleMessage({ ...row });
@@ -762,9 +792,21 @@ const redisPort = Number(process.env.TEST_WECOM_REDIS_PORT);
         .eq('im_bot_id', 'bot2')
         .neq('message_id', 'message2'); // SQL 迁移样本在本轮入站前已存在
       expect(switched.error).toBeNull();
-      expect(switched.data).toHaveLength(9);
+      expect(switched.data).toHaveLength(10);
       const stored = (m: InboundMessage) =>
         switched.data.find((row) => row.message_id === m.messageId);
+      expect(stored(strideSelf)).toMatchObject({
+        channel_type: 'wecom-peashot',
+        stride_chat_id: null,
+        chat_id: strideSelf.chatId,
+      });
+      const senderResult = await client.rpc('dashboard_peashot_reply_senders', {
+        p_tenant_id: 'henan',
+        p_chat_id: strideSelf.chatId,
+        p_message_ids: [strideSelf.messageId],
+      });
+      expect(senderResult.error).toBeNull();
+      expect(senderResult.data).toEqual({});
       expect(stored(other)).toMatchObject({ stride_chat_id: null, stride_im_contact_id: null });
       expect(stored(s05)).toMatchObject({
         chat_id: other.chatId,
@@ -818,6 +860,13 @@ const redisPort = Number(process.env.TEST_WECOM_REDIS_PORT);
         .eq('action_id', instance)
         .not('wecom_receipt_id', 'is', null);
       expect(settled.error).toBeNull();
+      await expect(chatDetail()).resolves.toMatchObject({
+        data: {
+          messages: expect.arrayContaining([
+            expect.objectContaining({ content: text, source: 'UNKNOWN', replySender: 'ai' }),
+          ]),
+        },
+      });
       await directory.executionHeartbeat(
         actor,
         'bot1',
