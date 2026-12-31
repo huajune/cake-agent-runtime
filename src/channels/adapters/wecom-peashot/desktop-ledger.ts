@@ -55,6 +55,8 @@ export interface DesktopBinding {
 }
 @Injectable()
 export class DesktopLedger {
+  // 同一活跃成员 5 秒内复用 tenant_members 校验，仍每次实时校验托管目录摘要，消除单段 7 次重复查库。
+  private readonly memberVerifiedUntil = new Map<string, number>();
   constructor(
     private readonly db: SupabaseService,
     private readonly directory: WecomDirectoryService,
@@ -62,20 +64,28 @@ export class DesktopLedger {
     private readonly source: ArchiveSource,
   ) {}
   async current(b: DesktopBinding) {
+    const memberKey = `${b.route.memberId}:${b.userId}:${b.route.tenantId}`;
+    const cached = (this.memberVerifiedUntil.get(memberKey) ?? 0) > Date.now();
     const [d, member] = await Promise.all([
       this.directory.read(),
-      this.db
-        .getSupabaseClient()
-        .from('tenant_members')
-        .select('id')
-        .eq('id', b.route.memberId)
-        .eq('user_id', b.userId)
-        .eq('organization', b.route.tenantId)
-        .eq('disabled', false)
-        .abortSignal(AbortSignal.timeout(3000))
-        .maybeSingle(),
+      cached
+        ? Promise.resolve({ error: null, data: { id: b.route.memberId } })
+        : this.db
+            .getSupabaseClient()
+            .from('tenant_members')
+            .select('id')
+            .eq('id', b.route.memberId)
+            .eq('user_id', b.userId)
+            .eq('organization', b.route.tenantId)
+            .eq('disabled', false)
+            .abortSignal(AbortSignal.timeout(3000))
+            .maybeSingle(),
     ]);
-    if (member.error || !member.data) throw new Error('desktop_membership_revoked');
+    if (member.error || !member.data) {
+      this.memberVerifiedUntil.delete(memberKey);
+      throw new Error('desktop_membership_revoked');
+    }
+    if (!cached) this.memberVerifiedUntil.set(memberKey, Date.now() + 5_000);
     const route = observationFor(d, b.grant.imBotId, b.grant.tenantId);
     if (
       !route ||
@@ -133,22 +143,24 @@ export class DesktopLedger {
     return records;
   }
   async input(b: DesktopBinding, chatId: string): Promise<InboundMessage> {
-    if (!b.observeOnly) {
-      // 服务进程可能在发送许可后退出。新连接也不能为未决账号写下一份草稿。
-      const { data, error } = await this.db
-        .getSupabaseClient()
-        .from('agent_action_records')
-        .select('action_id')
-        .eq('account_id', b.grant.imBotId)
-        .eq('kind', 'wecom.reply_segment')
-        .eq('mode', 'execute')
-        .in('status', ['executing', 'unknown'])
-        .not('wecom_permit', 'is', null)
-        .limit(1)
-        .abortSignal(AbortSignal.timeout(3000));
-      if (error || data?.length) throw new Error('desktop_receipt_pending');
-    }
-    const r = (await this.tail(b, chatId)).find((row) => !row.is_self);
+    const pendingCheck = b.observeOnly
+      ? Promise.resolve(undefined)
+      : this.db
+          .getSupabaseClient()
+          .from('agent_action_records')
+          .select('action_id')
+          .eq('account_id', b.grant.imBotId)
+          .eq('kind', 'wecom.reply_segment')
+          .eq('mode', 'execute')
+          .in('status', ['executing', 'unknown'])
+          .not('wecom_permit', 'is', null)
+          .limit(1)
+          .abortSignal(AbortSignal.timeout(3000))
+          .then(({ data, error }) => {
+            if (error || data?.length) throw new Error('desktop_receipt_pending');
+          });
+    const [, records] = await Promise.all([pendingCheck, this.tail(b, chatId)]);
+    const r = records.find((row) => !row.is_self);
     const g = b.grant;
     if (!r) throw new Error('last_sender_is_self');
     return {
@@ -186,7 +198,9 @@ export class DesktopLedger {
       tail: async (q, limit) => {
         const [records, since] = await Promise.all([
           this.tail(b, q.chatId),
-          this.source.api(b.corp, q).then((api) => api.archiveConsentTime()),
+          typeof this.source.archiveConsentTime === 'function'
+            ? this.source.archiveConsentTime(b.corp, q)
+            : this.source.api(b.corp, q).then((api) => api.archiveConsentTime()),
         ]);
         return records
           .slice(0, limit)
@@ -221,8 +235,11 @@ export class DesktopLedger {
   ) {
     if (b.observeOnly) throw new Error('read_only_session');
     const { turn, actionId, dispatchAttemptId, recheck } = command.attempt;
-    await this.preflight(b);
-    if (!(await runForTenant(b.route.tenantId, recheck))) throw new Error('permission_revoked');
+    const [, allowed] = await Promise.all([
+      this.preflight(b),
+      runForTenant(b.route.tenantId, recheck),
+    ]);
+    if (!allowed) throw new Error('permission_revoked');
     const { data, error } = await this.db
       .getSupabaseClient()
       .rpc('wecom_issue_permit', {

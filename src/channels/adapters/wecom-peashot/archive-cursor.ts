@@ -35,6 +35,8 @@ const finish =
   if ARGV[5]=='1' then
     redis.call('del',KEYS[3])
     redis.call('set',KEYS[6],ARGV[4]..'/'..ARGV[7],'PX',12000)
+  elseif ARGV[5]=='2' and redis.call('get',KEYS[6])==(seq or '0')..'/'..ARGV[7] then
+    redis.call('set',KEYS[6],ARGV[4]..'/'..ARGV[7],'PX',12000)
   else redis.call('del',KEYS[6]) end
   return 1
 `;
@@ -103,7 +105,12 @@ export class ArchiveCursor {
       },
       behind: () => check(guard + "redis.call('del',KEYS[6]); return 1"),
       renew: () => check(guard + "return redis.call('pexpire',KEYS[2],60000)"),
-      commit: async (next: string, empty: boolean, covered?: { seq: string; msgid: string }) => {
+      commit: async (
+        next: string,
+        empty: boolean,
+        covered?: { seq: string; msgid: string },
+        preserveFresh = false,
+      ) => {
         if (expired) throw new Error('archive_window_unverified');
         if (BigInt(uint64.parse(next)) < BigInt(seq) || empty !== (seq === next))
           throw new Error('archive_progress_invalid');
@@ -111,7 +118,7 @@ export class ArchiveCursor {
           seq,
           history ? '1' : '0',
           next,
-          empty ? '1' : '0',
+          empty ? '1' : preserveFresh ? '2' : '0',
           covered ? JSON.stringify(covered) : '',
           String(revision),
           String(acquiredAt),

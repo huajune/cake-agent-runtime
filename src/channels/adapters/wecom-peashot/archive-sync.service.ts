@@ -126,7 +126,7 @@ export class ArchiveSync implements OnApplicationBootstrap, OnModuleDestroy {
         const raw = rows.length;
         totals.raw += raw;
         phase = 'sequence';
-        if (raw) await lease.behind();
+        if (raw && lease.history) await lease.behind();
         const next = validateOrder(lease.seq, rows);
         phase = 'coverage';
         const covered =
@@ -150,6 +150,8 @@ export class ArchiveSync implements OnApplicationBootstrap, OnModuleDestroy {
           }
           return [{ row, pair }];
         });
+        // 仅当本页存在受管员工外部单聊消息时才清空 fresh，避免公司无关群聊刷屏把派单存档新鲜窗反复踢失效。
+        if (candidates.length > 0) await lease.behind();
         const queries = new Map(candidates.map(({ pair }) => [pair.query.chatId, pair.query]));
         const profiles = new Map<string, unknown>();
         let grants: Map<string, number | null>;
@@ -234,7 +236,9 @@ export class ArchiveSync implements OnApplicationBootstrap, OnModuleDestroy {
             throw new Error('archive_account_changed');
         }
         await this.source.verifyRevision(c, revision);
-        await lease.commit(next, !raw, covered ? anchor : undefined);
+        const preserveFresh = !lease.history && raw > 0 && candidates.length === 0;
+        if (preserveFresh) await lease.commit(next, !raw, covered ? anchor : undefined, true);
+        else await lease.commit(next, !raw, covered ? anchor : undefined);
         if (covered) anchor = null;
         if (!raw) break;
       }

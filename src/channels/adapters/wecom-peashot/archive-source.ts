@@ -36,6 +36,7 @@ interface Client {
   corpRevision: number;
   tokens: ConstructorParameters<typeof OfficialApi>[3];
   employeesCache?: { ids: Set<string>; until: number };
+  consentCache?: Map<string, { since: number; until: number }>;
   finance: FinanceClient;
   media?: FinanceClient;
   mediaQueue?: Promise<void>;
@@ -157,6 +158,17 @@ export class ArchiveSource implements OnModuleDestroy {
       throw new Error('archive_scope_invalid');
     const { value, client } = await this.session(c, expected);
     return new OfficialApi(q, value, fetch, client.tokens, control);
+  }
+  async archiveConsentTime(c: WecomCorp, q: ContactQuery): Promise<number> {
+    if (c.corpId !== q.corpId || c.archiveConnectionId !== q.connectionId)
+      throw new Error('archive_scope_invalid');
+    const { value, client } = await this.session(c);
+    const key = `${q.employeeUserId}:${q.externalUserId}`;
+    const hit = client.consentCache?.get(key);
+    if (hit && hit.until > Date.now()) return hit.since;
+    const since = await new OfficialApi(q, value, fetch, client.tokens).archiveConsentTime();
+    (client.consentCache ??= new Map()).set(key, { since, until: Date.now() + 30_000 });
+    return since;
   }
   async verifyRevision(c: WecomCorp, expected: string): Promise<void> {
     await this.session(c, expected);
