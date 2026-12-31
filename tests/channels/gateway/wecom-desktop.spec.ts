@@ -18,7 +18,7 @@ describe('正式发送协议', () => {
     peer.close();
     await result;
   });
-  it.each(['direct', 'legacy', 'draft', 'unknown', 'repeated'])(
+  it.each(['direct', 'legacy', 'draft', 'legacy_not_sent', 'wrong_permit', 'unknown', 'repeated'])(
     '续发随帧签发一次许可 %s',
     async (mode) => {
       const { peer, prepared, frames, receipt, result, ledger } = await session(1);
@@ -36,6 +36,19 @@ describe('正式发送协议', () => {
         });
       }
       if (mode === 'repeated') peer.receive(prepared);
+      else if (mode === 'legacy_not_sent')
+        peer.receive({
+          ...receipt,
+          draftTouched: false,
+          outcome: 'not_sent',
+        });
+      else if (mode === 'wrong_permit')
+        peer.receive({
+          ...receipt,
+          permitId: randomUUID(),
+          draftTouched: false,
+          outcome: 'not_sent',
+        });
       else
         peer.receive({
           ...receipt,
@@ -43,7 +56,7 @@ describe('正式发送协议', () => {
           draftTouched: mode !== 'draft',
           outcome: mode === 'draft' ? 'not_sent' : mode === 'unknown' ? 'unknown' : 'ui_observed',
         });
-      if (mode === 'draft') {
+      if (mode === 'draft' || mode === 'legacy_not_sent') {
         expect(await result).toMatchObject({
           unknownResult: false,
           retryable: false,
@@ -58,7 +71,7 @@ describe('正式发送协议', () => {
         );
         await wait();
         expect(peer.available).toBe(true);
-      } else if (mode === 'unknown' || mode === 'repeated') {
+      } else if (mode === 'unknown' || mode === 'repeated' || mode === 'wrong_permit') {
         expect(await result).toMatchObject({ unknownResult: true });
         expect(peer.available).toBe(false);
       } else expect(await result).toMatchObject({ outcome: 'ui_observed', permitId });

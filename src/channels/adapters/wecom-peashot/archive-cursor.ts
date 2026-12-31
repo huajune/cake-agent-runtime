@@ -37,7 +37,9 @@ const finish =
     redis.call('del',KEYS[3])
     redis.call('set',KEYS[6],ARGV[4]..'/'..ARGV[7],'PX',12000)
   elseif ARGV[5]=='2' and redis.call('get',KEYS[6])==(seq or '0')..'/'..ARGV[7] then
-    redis.call('set',KEYS[6],ARGV[4]..'/'..ARGV[7],'PX',12000)
+    local ttl=redis.call('pttl',KEYS[6])
+    if ttl>0 then redis.call('set',KEYS[6],ARGV[4]..'/'..ARGV[7],'PX',ttl)
+    else redis.call('del',KEYS[6]) end
   else redis.call('del',KEYS[6]) end
   return 1
 `;

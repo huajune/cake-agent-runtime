@@ -31,7 +31,7 @@ type ArchivePage = {
   excludedEmployees: string[];
   revision: string;
 };
-type ArchiveDetail = Awaited<ReturnType<OfficialApi['profile']>>['detail'];
+export type ArchiveDetail = Awaited<ReturnType<OfficialApi['profile']>>['detail'];
 interface Client {
   revision: string;
   corpRevision: number;

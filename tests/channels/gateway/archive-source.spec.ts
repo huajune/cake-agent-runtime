@@ -205,3 +205,50 @@ it('常驻 IPC逐主体传递游标。凭据变更、错误主体、非法输出
     await rm(root, { recursive: true, force: true });
   }
 });
+
+it('OfficialApi.profile 保留匹配员工的客户备注名且不串用其他跟进人备注', async () => {
+  const api = new OfficialApi(
+    {
+      corpId: 'corp1',
+      connectionId: 'conn1',
+      employeeUserId: 'hr01',
+      externalUserId: 'ext01',
+      imBotId: 'b1',
+      deviceId: 'd1',
+      imContactId: 'c1',
+      chatId: 'chat1',
+      tenantId: 't1',
+    },
+    { archiveSecret: 's1', customerSecret: 's2' },
+    (async (input: string | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith('/gettoken'))
+        return Response.json({ errcode: 0, access_token: 'tok', expires_in: 7200 });
+      if (url.pathname.endsWith('/externalcontact/get'))
+        return Response.json({
+          errcode: 0,
+          external_contact: {
+            external_userid: 'ext01',
+            name: '原始昵称',
+            type: 1,
+            avatar: 'https://p.qlogo.cn/avatar',
+          },
+          follow_user: [
+            { userid: 'hr02', remark: '别人备注' },
+            { userid: 'hr01', remark: '员工备注A' },
+          ],
+        });
+      throw new Error('unexpected_url');
+    }) as typeof fetch,
+  );
+  const res = await api.profile();
+  expect(res.detail).toEqual({
+    external_contact: {
+      external_userid: 'ext01',
+      name: '原始昵称',
+      type: 1,
+      avatar: 'https://p.qlogo.cn/avatar',
+    },
+    follow_user: [{ userid: 'hr01', remark: '员工备注A' }],
+  });
+});

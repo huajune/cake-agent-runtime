@@ -5,6 +5,7 @@ import { WecomDirectoryService } from '@biz/hosting-config/services/wecom-direct
 import { REPLY_SEGMENT_PRECHECK_PENDING } from '@biz/action-execution/action-execution.types';
 import { DesktopConnection } from '@channels/adapters/wecom-peashot/desktop-connection';
 import { ArchiveCursor } from '@channels/adapters/wecom-peashot/archive-cursor';
+import { ArchiveSync } from '@channels/adapters/wecom-peashot/archive-sync.service';
 import { DesktopLedger } from '@channels/adapters/wecom-peashot/desktop-ledger';
 import { businessTenant, runForTenant } from '@infra/supabase/business-tenant';
 import { binding, directory, setup } from './desktop-session.fixture';
@@ -537,5 +538,101 @@ describe('PeaShot 派单前存档追平', () => {
     await expect(resB).resolves.toMatchObject({ retryable: false, unknownResult: false });
     expect(b.permit).not.toHaveBeenCalled();
     expect(b.frames.map((f) => f.type)).toEqual(['device.ready', 'task.dispatch']);
+  });
+
+  it('Disagree 会话预取资料异常不阻断同页已同意会话，已同意会话的预取异常照常上抛', async () => {
+    const corp = {
+      name: 'sample',
+      corpId: 'corp-prefetch',
+      credentialRef: 'key',
+      archiveConnectionId: 'conn',
+      revision: 1,
+    };
+    const account = {
+      corpId: corp.corpId,
+      employeeUserId: 'employee',
+      imBotId: 'bot1',
+      tenantId: 'org1',
+      archiveVerified: true,
+      channel: 'wecom-peashot',
+      memberId: 'm1',
+      memberActive: true,
+      revision: 1,
+    };
+    const row = (n: number, from: string) => ({
+      seq: String(n),
+      msgid: 'm-' + n,
+      from,
+      tolist: ['employee'],
+      roomid: '',
+      action: 'send',
+      msgtype: 'text',
+      msgtime: 5000 + n,
+      text: { content: 'hi' },
+    });
+    const runPage = async (failAgreed: boolean) => {
+      const commits: string[] = [];
+      let currentSeq = '10';
+      const lease = {
+        history: false,
+        expired: false,
+        get seq() {
+          return currentSeq;
+        },
+        pace: async () => {},
+        renew: async () => {},
+        behind: async () => {},
+        commit: async (next: string) => {
+          currentSeq = next;
+          commits.push(next);
+        },
+        failed: jest.fn(async () => {}),
+        release: async () => {},
+      };
+      const gateway = { accept: jest.fn(async () => {}) };
+      const sync = new ArchiveSync(
+        { get: () => 'true' } as never,
+        { read: async () => ({ corps: [corp], accounts: [account] }) } as never,
+        { acquire: async () => lease, fresh: async () => true } as never,
+        {
+          employees: async () => new Set<string>(),
+          page: async (_c: unknown, seq: string) => ({
+            rows: seq === '10' ? [row(11, 'refused'), row(12, 'agreed')] : [],
+            revision: 'r1',
+            excludedEmployees: [],
+          }),
+          archiveProfile: async (_c: unknown, q: { externalUserId: string }) => {
+            if (q.externalUserId === 'refused' || (failAgreed && q.externalUserId === 'agreed'))
+              throw new Error('wecom_customer_unverified');
+            return {
+              external_contact: {
+                type: 1,
+                avatar: 'https://p.qlogo.cn/demo',
+                name: 'ok',
+                external_userid: q.externalUserId,
+              },
+              follow_user: [{ userid: 'employee' }],
+            };
+          },
+          api: async () => ({
+            archiveGrants: async (qs: { chatId: string; externalUserId: string }[]) =>
+              new Map(qs.map((q) => [q.chatId, q.externalUserId === 'refused' ? null : 1000])),
+          }),
+          verifyRevision: async () => {},
+        } as never,
+        gateway as never,
+      );
+      await sync.wake(corp);
+      return { commits, accepted: gateway.accept.mock.calls.length, failed: lease.failed };
+    };
+    const ok = await runPage(false);
+    expect(ok.commits).toEqual(['12', '12']);
+    expect(ok.accepted).toBe(1);
+    expect(ok.failed).not.toHaveBeenCalled();
+
+    const failed = await runPage(true);
+    expect(failed.commits).toEqual([]);
+    expect(failed.accepted).toBe(0);
+    expect(failed.failed).toHaveBeenCalledTimes(1);
   });
 });

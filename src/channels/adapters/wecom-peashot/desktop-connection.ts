@@ -52,6 +52,7 @@ type Pending = {
   timer: NodeJS.Timeout;
   phase: 'preparing' | 'issuing' | 'committed';
   permit?: string;
+  preissued?: boolean;
   preparedReplied?: boolean;
   until: string;
 };
@@ -193,8 +194,15 @@ export class DesktopConnection implements DesktopPeer {
       this.replyCommit(p);
       return;
     }
+    // 兼容忽略续段随帧许可的旧 v4：在未走 task.prepared 握手前的 not_sent 允许省略 permitId。
+    // 所有执行器都消费随帧许可后与上方 task.prepared 兼容分支一并删除。
+    const legacyPrePreparedNotSent =
+      p.preissued === true &&
+      !p.preparedReplied &&
+      msg.outcome === 'not_sent' &&
+      msg.permitId === undefined;
     if (
-      msg.permitId !== p.permit ||
+      (!legacyPrePreparedNotSent && msg.permitId !== p.permit) ||
       (msg.outcome === 'ui_observed' && (p.phase !== 'committed' || !msg.draftTouched))
     )
       throw new Error('invalid_permit');
@@ -382,6 +390,7 @@ export class DesktopConnection implements DesktopPeer {
           until,
           phase: permit ? 'committed' : 'preparing',
           permit,
+          preissued: Boolean(permit),
           timer: setTimeout(() => this.wire.disconnect(), Date.parse(until) - Date.now()).unref(),
         };
         try {

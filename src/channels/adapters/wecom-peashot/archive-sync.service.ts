@@ -5,7 +5,7 @@ import { WecomDirectoryService } from '@biz/hosting-config/services/wecom-direct
 import type { WecomCorp } from '@/types/wecom-channel';
 import { ChannelGatewayService } from '../../gateway/ingress/channel-gateway.service';
 import { ArchiveCursor } from './archive-cursor';
-import { ArchiveSource } from './archive-source';
+import { ArchiveSource, type ArchiveDetail } from './archive-source';
 import { FinanceError, validateOrder } from './finance-sdk.types';
 import { apiIntervals, NOT_EXTERNAL_CONTACT, type ApiControl } from './official-api';
 import { classify, officialMessage } from './archive-message';
@@ -171,7 +171,8 @@ export class ArchiveSync implements OnApplicationBootstrap, OnModuleDestroy {
             .map(({ pair }) => [pair.query.chatId, pair.query]),
         );
 
-        let profiles: Map<string, unknown>;
+        type PrefetchedProfile = { ok: boolean; detail?: ArchiveDetail; error?: unknown };
+        let profiles: Map<string, PrefetchedProfile>;
         let grants: Map<string, number | null>;
         let expires = 0;
         for (const { row, pair } of candidates) {
@@ -182,20 +183,30 @@ export class ArchiveSync implements OnApplicationBootstrap, OnModuleDestroy {
           if (!grants || performance.now() >= expires) {
             const api = await this.source.api(c, query, revision, control);
             // 同意时间的有效期从官方响应起算，不能因详情请求慢而延长。
+            // 预取资料的失败暂存，待确认会话已同意后再传播，避免 Disagree 会话拖垮同页提交。
             const [permission, details] = await Promise.all([
               api
                 .archiveGrants(batch, !grants && employees.size ? employees : undefined)
                 .then((result) => ({ result, expires: performance.now() + 5000 })),
               Promise.all(
-                [...needed.values()].map(
-                  async (q) =>
-                    [q.chatId, await this.source.archiveProfile(c, q, revision, control)] as const,
-                ),
+                [...needed.values()].map(async (q): Promise<[string, PrefetchedProfile]> => {
+                  try {
+                    return [
+                      q.chatId,
+                      {
+                        ok: true,
+                        detail: await this.source.archiveProfile(c, q, revision, control),
+                      },
+                    ];
+                  } catch (error) {
+                    return [q.chatId, { ok: false, error }];
+                  }
+                }),
               ),
             ]);
             grants = permission.result;
             expires = permission.expires;
-            profiles = new Map(details);
+            profiles = new Map<string, PrefetchedProfile>(details);
           }
           const since = grants.get(id);
           if (since === undefined) throw new Error('archive_consent_missing');
@@ -209,8 +220,16 @@ export class ArchiveSync implements OnApplicationBootstrap, OnModuleDestroy {
           }
           if (row.msgtime < since) throw new Error('archive_consent_missing');
           phase = 'profile';
-          if (!profiles.has(id))
-            profiles.set(id, await this.source.archiveProfile(c, query, revision, control));
+          let detail: ArchiveDetail;
+          const prefetched = profiles.get(id);
+          if (!prefetched) {
+            detail = await this.source.archiveProfile(c, query, revision, control);
+            profiles.set(id, { ok: true, detail });
+          } else if (prefetched.ok) {
+            detail = prefetched.detail;
+          } else {
+            throw prefetched.error;
+          }
           phase = 'identity';
           const [current] = await Promise.all([
             this.current(c),
@@ -229,7 +248,6 @@ export class ArchiveSync implements OnApplicationBootstrap, OnModuleDestroy {
             if ((await api.archiveGrants([query])).get(id) !== since)
               throw new Error('archive_consent_changed');
           }
-          const detail = profiles.get(id);
           if (detail === NOT_EXTERNAL_CONTACT) {
             // 只依赖官方许可和已核实的双方同意。托管绑定不能替代存档许可。
             if (!employees.has(query.employeeUserId) || employees.has(query.externalUserId))
