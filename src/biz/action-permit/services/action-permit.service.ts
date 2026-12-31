@@ -43,31 +43,32 @@ export class ActionPermitService {
   async evaluate(input: ActionPermitInput): Promise<ActionPermit> {
     try {
       // 接管作用域是聊天，A bot 对话接管不得暂停同一候选人的 B bot 对话。
-      const pause = await this.hosting.getChatPause(input.chatId);
+      const botId = input.botImId?.trim();
+      const proactive = input.action === PERMITTED_ACTION.PROACTIVE;
+      const [pause, blacklisted, enabled, directory] = await Promise.all([
+        this.hosting.getChatPause(input.chatId),
+        this.blacklist.matchBlacklisted([input.chatId, ...(input.candidateIds ?? [])]),
+        proactive
+          ? this.systemConfig.getAgentReplyConfig().then((config) => config.reengagementEnabled)
+          : this.systemConfig.getAiReplyEnabled(),
+        botId ? this.directory.read() : Promise.resolve(undefined),
+      ]);
       if (pause.paused)
         return {
           allowed: false,
           reason: ACTION_DENIAL_REASON.HOSTING_PAUSED,
           pauseExpiresAt: pause.expiresAt,
         };
-      if (await this.blacklist.matchBlacklisted([input.chatId, ...(input.candidateIds ?? [])])) {
+      if (blacklisted) {
         return { allowed: false, reason: ACTION_DENIAL_REASON.CANDIDATE_BLACKLISTED };
       }
-      const enabled =
-        input.action === PERMITTED_ACTION.PROACTIVE
-          ? (await this.systemConfig.getAgentReplyConfig()).reengagementEnabled
-          : await this.systemConfig.getAiReplyEnabled();
       if (!enabled) return { allowed: false, reason: ACTION_DENIAL_REASON.GLOBAL_DISABLED };
-      if (!input.botImId?.trim())
-        return { allowed: false, reason: ACTION_DENIAL_REASON.RECEIVING_BOT_NOT_HOSTED };
-      const botId = input.botImId.trim();
-      const directory = await this.directory.read();
-      const account = directory.accounts.find((a) => a.imBotId === botId);
       const denied = {
         allowed: false,
         reason: ACTION_DENIAL_REASON.RECEIVING_BOT_NOT_HOSTED,
       } as const;
-      const proactive = input.action === PERMITTED_ACTION.PROACTIVE;
+      if (!botId || !directory) return denied;
+      const account = directory.accounts.find((a) => a.imBotId === botId);
       if (!account) return denied;
       if (account.channel === WECOM_CHANNEL.STRIDE) {
         if (

@@ -18,9 +18,11 @@ export const directory: WecomDirectory = {
   ],
   accounts: [
     {
-      ...grant,
+      imBotId: grant.imBotId,
+      employeeUserId: grant.employeeUserId,
+      tenantId: grant.tenantId,
+      corpId: grant.corpId,
       revision: 1,
-      groupId: 'group',
       channel: 'wecom-peashot',
       hostingEnabled: true,
       memberId: randomUUID(),
@@ -47,7 +49,7 @@ export function setup() {
     input: async () => msg,
     reader: () => reader,
     preflight: async () => {},
-    permit: jest.fn(async () => {}),
+    permit: jest.fn(async () => 'issued' as const),
     note: jest.fn(async () => {}),
   };
   const command = {
@@ -65,8 +67,12 @@ export function setup() {
   } as unknown as TextCommand;
   return { command, ledger, part };
 }
-export async function session() {
+export async function session(index = 0) {
   const { command, ledger, part } = setup();
+  if (index) {
+    command.attempt.index = index;
+    command.attempt.turn.recovery.replySegments = Array(index + 1).fill(command.text);
+  }
   const frames: Record<string, unknown>[] = [];
   const base = { ...grant, version: 4, sessionId: randomUUID() };
   let dispatched: () => void;

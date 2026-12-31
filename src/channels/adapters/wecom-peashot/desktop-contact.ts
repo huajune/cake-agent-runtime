@@ -68,7 +68,18 @@ export const customerSchema = z.object({
       .refine((n) => n === n.trim() && !n.includes('\0')),
     avatar: z.url({ protocol: /^https?$/ }),
   }),
-  follow_user: z.array(z.object({ userid: desktopId })).min(1),
+  follow_user: z
+    .array(
+      z.object({
+        userid: desktopId,
+        remark: z
+          .string()
+          .max(256)
+          .refine((r) => !r.includes('\0'))
+          .optional(),
+      }),
+    )
+    .min(1),
 });
 export const archiveKinds = {
   TEXT: 'text',
@@ -203,6 +214,12 @@ function verifyTurn(grant: DesktopGrant, turn: Turn, message: InboundMessage) {
   };
 }
 
+export type CachedCustomer = {
+  key: string;
+  contactName: string;
+  avatar: Avatar;
+};
+
 // 每次派发使用新资料和最后一段存档，不保留联系人映射或跨任务授权。
 export class DesktopContactSession {
   private readonly grant: DesktopGrant;
@@ -234,21 +251,35 @@ export class DesktopContactSession {
     turn: Turn,
     message: InboundMessage,
     previous: readonly string[] = [],
+    customerCache?: { value?: CachedCustomer },
   ): Promise<DesktopTarget> {
     requireMatch(!this.closed);
     const { target, kind, text, msgid } = verifyTurn(this.grant, turn, message);
     const query = Object.freeze({ ...this.grant, ...target });
     try {
-      const { detail, avatarUrl, avatarBytes } = await this.reader.customer(query);
-      const info = customerSchema.safeParse(detail);
-      requireMatch(
-        info.success &&
-          info.data.external_contact.external_userid === target.externalUserId &&
-          info.data.follow_user.some((u) => u.userid === query.employeeUserId) &&
-          query.employeeUserId !== target.externalUserId &&
-          info.data.external_contact.avatar === avatarUrl,
-      );
-      const avatar = await customerAvatar(avatarBytes);
+      const cacheKey = `${query.employeeUserId}:${target.externalUserId}`;
+      let contactName: string;
+      let avatar: Avatar;
+      if (customerCache?.value && customerCache.value.key === cacheKey) {
+        contactName = customerCache.value.contactName;
+        avatar = customerCache.value.avatar;
+      } else {
+        const { detail, avatarUrl, avatarBytes } = await this.reader.customer(query);
+        const info = customerSchema.safeParse(detail);
+        const follow = info.success
+          ? info.data.follow_user.find((u) => u.userid === query.employeeUserId)
+          : undefined;
+        requireMatch(
+          info.success &&
+            follow &&
+            info.data.external_contact.external_userid === target.externalUserId &&
+            query.employeeUserId !== target.externalUserId &&
+            info.data.external_contact.avatar === avatarUrl,
+        );
+        avatar = await customerAvatar(avatarBytes);
+        contactName = follow.remark?.trim() || info.data.external_contact.name;
+        if (customerCache) customerCache.value = { key: cacheKey, contactName, avatar };
+      }
       requireMatch(!this.closed);
       const rows = verifiedArchiveTail(
         query,
@@ -285,7 +316,7 @@ export class DesktopContactSession {
       return {
         ...this.scope,
         ...target,
-        contactName: info.data.external_contact.name,
+        contactName,
         avatar,
         recentMessages: recentMessages.slice(-Math.max(5, previous.length + 1)),
       };

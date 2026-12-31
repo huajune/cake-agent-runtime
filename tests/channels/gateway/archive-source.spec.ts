@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { ArchiveSource } from '@channels/adapters/wecom-peashot/archive-source';
 
+import { OfficialApi, NOT_EXTERNAL_CONTACT } from '@channels/adapters/wecom-peashot/official-api';
 import { FinanceClient } from '@channels/adapters/wecom-peashot/finance-client';
 
 it('常驻 IPC逐主体传递游标。凭据变更、错误主体、非法输出和文件权限均可检出', async () => {
@@ -125,6 +126,59 @@ it('常驻 IPC逐主体传递游标。凭据变更、错误主体、非法输出
     } finally {
       mock.mockRestore();
     }
+    const corp = config('two');
+    const { revision } = await source.page(corp, '0');
+    const query = {
+      corpId: corp.corpId,
+      connectionId: corp.archiveConnectionId,
+      employeeUserId: 'hr01',
+      externalUserId: 'client',
+      imBotId: 'b',
+      deviceId: 'fixture',
+      imContactId: 'id',
+      chatId: 'chat',
+      tenantId: 'tenant',
+    };
+    const detail = {
+      external_contact: {
+        type: 1 as const,
+        external_userid: query.externalUserId,
+        name: 'fixture',
+        avatar: 'https://p.qlogo.cn/test',
+      },
+      follow_user: [{ userid: query.employeeUserId }],
+    };
+    const profiles = jest
+      .spyOn(OfficialApi.prototype, 'profile')
+      .mockResolvedValue({ detail, avatarUrl: detail.external_contact.avatar });
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(1000);
+    const readProfile = (expected = revision) =>
+      source.archiveProfile(corp, query, expected, { before: async () => {} });
+    try {
+      profiles
+        .mockResolvedValueOnce({ detail: NOT_EXTERNAL_CONTACT })
+        .mockRejectedValueOnce(new Error('profile_failed'));
+      expect(await readProfile()).toBe(NOT_EXTERNAL_CONTACT);
+      await expect(readProfile()).rejects.toThrow('profile_failed');
+      await readProfile();
+      clock.mockReturnValue(30999);
+      await readProfile();
+      expect(profiles).toHaveBeenCalledTimes(3);
+      clock.mockReturnValue(31000);
+      await readProfile();
+      expect(profiles).toHaveBeenCalledTimes(4);
+      corp.revision++;
+      await readProfile();
+      expect(profiles).toHaveBeenCalledTimes(5);
+      await writeFile(join(root, 'example'), 'credential-update');
+      await expect(readProfile()).rejects.toThrow('archive_credentials_changed');
+      const rotated = await source.page(corp, '0');
+      await readProfile(rotated.revision);
+      expect(profiles).toHaveBeenCalledTimes(6);
+    } finally {
+      profiles.mockRestore();
+      clock.mockRestore();
+    }
     await write('one', 'revoked');
     await expect(source.page(config('one'), '0')).rejects.toThrow('finance_failed');
     await expect(source.page(config('two'), '0')).resolves.toMatchObject({
@@ -150,4 +204,51 @@ it('常驻 IPC逐主体传递游标。凭据变更、错误主体、非法输出
     closed.mockRestore();
     await rm(root, { recursive: true, force: true });
   }
+});
+
+it('OfficialApi.profile 保留匹配员工的客户备注名且不串用其他跟进人备注', async () => {
+  const api = new OfficialApi(
+    {
+      corpId: 'corp1',
+      connectionId: 'conn1',
+      employeeUserId: 'hr01',
+      externalUserId: 'ext01',
+      imBotId: 'b1',
+      deviceId: 'd1',
+      imContactId: 'c1',
+      chatId: 'chat1',
+      tenantId: 't1',
+    },
+    { archiveSecret: 's1', customerSecret: 's2' },
+    (async (input: string | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith('/gettoken'))
+        return Response.json({ errcode: 0, access_token: 'tok', expires_in: 7200 });
+      if (url.pathname.endsWith('/externalcontact/get'))
+        return Response.json({
+          errcode: 0,
+          external_contact: {
+            external_userid: 'ext01',
+            name: '原始昵称',
+            type: 1,
+            avatar: 'https://p.qlogo.cn/avatar',
+          },
+          follow_user: [
+            { userid: 'hr02', remark: '别人备注' },
+            { userid: 'hr01', remark: '员工备注A' },
+          ],
+        });
+      throw new Error('unexpected_url');
+    }) as typeof fetch,
+  );
+  const res = await api.profile();
+  expect(res.detail).toEqual({
+    external_contact: {
+      external_userid: 'ext01',
+      name: '原始昵称',
+      type: 1,
+      avatar: 'https://p.qlogo.cn/avatar',
+    },
+    follow_user: [{ userid: 'hr01', remark: '员工备注A' }],
+  });
 });

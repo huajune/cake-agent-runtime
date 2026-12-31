@@ -113,6 +113,7 @@ export class OfficialApi {
       const seen = new Set<string>();
       let cursor = '';
       let customer: z.infer<typeof customerSchema>['external_contact'] | undefined;
+      let matchedUser: z.infer<typeof customerSchema>['follow_user'][number] | undefined;
       let matches = 0;
       do {
         if (seen.has(cursor) || seen.size >= 10) throw new Error('customer_cursor');
@@ -137,13 +138,23 @@ export class OfficialApi {
         )
           throw new Error('customer_mismatch');
         customer = info;
-        matches += page.follow_user.filter((user) => user.userid === employeeUserId).length;
+        const hits = page.follow_user.filter((user) => user.userid === employeeUserId);
+        matches += hits.length;
+        if (hits[0]) matchedUser = hits[0];
         cursor = page.next_cursor ?? '';
       } while (cursor);
-      if (matches !== 1) throw new Error('customer_invisible');
+      if (matches !== 1 || !matchedUser) throw new Error('customer_invisible');
       avatarEndpoint(customer.avatar);
       return {
-        detail: { external_contact: customer, follow_user: [{ userid: employeeUserId }] },
+        detail: {
+          external_contact: customer,
+          follow_user: [
+            {
+              userid: employeeUserId,
+              ...(matchedUser.remark !== undefined ? { remark: matchedUser.remark } : {}),
+            },
+          ],
+        },
         avatarUrl: customer.avatar,
       };
     } catch {

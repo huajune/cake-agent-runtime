@@ -55,6 +55,14 @@ describe('PeaShot 企微当前会话交叉核验', () => {
     await resolve();
     expect(reader.customer).toHaveBeenCalledTimes(2);
   });
+  it('员工设置了客户备注时优先下发备注名，空白或缺失则回退客户昵称', async () => {
+    const { customer, resolve } = setup();
+    (customer.detail.follow_user[0] as { userid: string; remark?: string }).remark =
+      '  张三-上海兼职  ';
+    expect((await resolve()).contactName).toBe('张三-上海兼职');
+    (customer.detail.follow_user[0] as { userid: string; remark?: string }).remark = '   ';
+    expect((await resolve()).contactName).toBe(person.name);
+  });
   it('存档原始消息 ID 保留斜杠、加号与等号', async () => {
     const { archive, resolve } = setup();
     const messageId = 'abc/+1=';

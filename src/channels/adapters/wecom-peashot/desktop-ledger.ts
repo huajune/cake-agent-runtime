@@ -18,7 +18,7 @@ import {
   MessageType,
   type InboundMessage,
 } from '../../gateway/contracts/inbound-message';
-import type { TextCommand } from '../../gateway/contracts/channel-adapter';
+import type { ReplyAttempt, TextCommand } from '../../gateway/contracts/channel-adapter';
 import { ArchiveSource } from './archive-source';
 import { ArchiveCursor } from './archive-cursor';
 import {
@@ -61,7 +61,7 @@ export class DesktopLedger {
     private readonly cursor: ArchiveCursor,
     private readonly source: ArchiveSource,
   ) {}
-  async current(b: DesktopBinding) {
+  async current(b: DesktopBinding, requireHosting = false): Promise<void> {
     const [d, member] = await Promise.all([
       this.directory.read(),
       this.db
@@ -76,7 +76,9 @@ export class DesktopLedger {
         .maybeSingle(),
     ]);
     if (member.error || !member.data) throw new Error('desktop_membership_revoked');
-    const route = observationFor(d, b.grant.imBotId, b.grant.tenantId);
+    // deliveryFor 额外核验开托状态。目录与成员仅在本次检查内共享，不跨帧缓存。
+    const resolve = requireHosting && !b.observeOnly ? deliveryFor : observationFor;
+    const route = resolve(d, b.grant.imBotId, b.grant.tenantId);
     if (
       !route ||
       route.channel !== WECOM_CHANNEL.PEASHOT ||
@@ -96,13 +98,18 @@ export class DesktopLedger {
   archiveCurrent(b: DesktopBinding): Promise<boolean> {
     return this.cursor.fresh(b.corp.corpId, b.corp.revision);
   }
-  async preflight(b: DesktopBinding) {
-    await this.current(b);
-    if (!b.observeOnly) {
-      const route = deliveryFor(await this.directory.read(), b.grant.imBotId, b.grant.tenantId);
-      if (!route || actionDigest(route) !== actionDigest(b.route))
-        throw new Error('desktop_binding_revoked');
-    }
+  waitForCheckpoint(b: DesktopBinding, pollMs: number) {
+    return this.cursor.waitForCheckpoint(b.corp.corpId, b.corp.revision, pollMs);
+  }
+  private async checkAccess(b: DesktopBinding, attempt?: ReplyAttempt) {
+    const [, allowed] = await Promise.all([
+      this.current(b, true),
+      attempt ? runForTenant(b.route.tenantId, attempt.recheck) : true,
+    ]);
+    if (!allowed) throw new Error('permission_revoked');
+  }
+  async preflight(b: DesktopBinding, attempt?: ReplyAttempt): Promise<void> {
+    await this.checkAccess(b, attempt);
     if (!(await this.archiveCurrent(b))) throw new ArchiveNotCurrentError('archive_not_current');
   }
   private async tail(b: DesktopBinding, chat: string) {
@@ -130,22 +137,24 @@ export class DesktopLedger {
     return records;
   }
   async input(b: DesktopBinding, chatId: string): Promise<InboundMessage> {
-    if (!b.observeOnly) {
-      // 服务进程可能在发送许可后退出。新连接也不能为未决账号写下一份草稿。
-      const { data, error } = await this.db
-        .getSupabaseClient()
-        .from('agent_action_records')
-        .select('action_id')
-        .eq('account_id', b.grant.imBotId)
-        .eq('kind', 'wecom.reply_segment')
-        .eq('mode', 'execute')
-        .in('status', ['executing', 'unknown'])
-        .not('wecom_permit', 'is', null)
-        .limit(1)
-        .abortSignal(AbortSignal.timeout(3000));
-      if (error || data?.length) throw new Error('desktop_receipt_pending');
-    }
-    const r = (await this.tail(b, chatId)).find((row) => !row.is_self);
+    const pendingCheck = b.observeOnly
+      ? Promise.resolve(undefined)
+      : this.db
+          .getSupabaseClient()
+          .from('agent_action_records')
+          .select('action_id')
+          .eq('account_id', b.grant.imBotId)
+          .eq('kind', 'wecom.reply_segment')
+          .eq('mode', 'execute')
+          .in('status', ['executing', 'unknown'])
+          .not('wecom_permit', 'is', null)
+          .limit(1)
+          .abortSignal(AbortSignal.timeout(3000))
+          .then(({ data, error }) => {
+            if (error || data?.length) throw new Error('desktop_receipt_pending');
+          });
+    const [, records] = await Promise.all([pendingCheck, this.tail(b, chatId)]);
+    const r = records.find((row) => !row.is_self);
     const g = b.grant;
     if (!r) throw new Error('last_sender_is_self');
     return {
@@ -181,8 +190,10 @@ export class DesktopLedger {
         return (await this.source.api(b.corp, q)).customer();
       },
       tail: async (q, limit) => {
-        const records = await this.tail(b, q.chatId);
-        const since = await (await this.source.api(b.corp, q)).archiveConsentTime();
+        const [records, since] = await Promise.all([
+          this.tail(b, q.chatId),
+          this.source.api(b.corp, q).then((api) => api.archiveConsentTime()),
+        ]);
         return records
           .slice(0, limit)
           .reverse()
@@ -213,11 +224,16 @@ export class DesktopLedger {
     session: string,
     permit: string,
     until: string,
-  ) {
+    beforeIssue: () => void,
+  ): Promise<'archive_behind' | 'issued'> {
     if (b.observeOnly) throw new Error('read_only_session');
-    const { turn, actionId, dispatchAttemptId, recheck } = command.attempt;
-    await this.preflight(b);
-    if (!(await runForTenant(b.route.tenantId, recheck))) throw new Error('permission_revoked');
+    const { turn, actionId, dispatchAttemptId } = command.attempt;
+    // 首段写后、续段派发前都必须重新核验，不能用 resolveTarget 的结果代替。
+    // 只有存档明确落后且尚未调用签发事务，才允许连接等待后重新核验。
+    await this.checkAccess(b, command.attempt);
+    if (!(await this.archiveCurrent(b))) return 'archive_behind';
+    if (Date.now() >= Date.parse(until)) throw new Error('stale_permit');
+    beforeIssue();
     const { data, error } = await this.db
       .getSupabaseClient()
       .rpc('wecom_issue_permit', {
@@ -238,6 +254,7 @@ export class DesktopLedger {
       })
       .abortSignal(AbortSignal.timeout(3000));
     if (error || data !== true) throw new Error('permit_refused');
+    return 'issued';
   }
   async note(
     b: DesktopBinding,

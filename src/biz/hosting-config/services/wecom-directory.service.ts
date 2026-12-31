@@ -23,7 +23,14 @@ export class WecomDirectoryService {
     if (!db) throw new ServiceUnavailableException('企微账号配置不可用');
     return db;
   }
-  async read(): Promise<WecomDirectory> {
+  private inflightRead?: Promise<WecomDirectory>;
+  read(): Promise<WecomDirectory> {
+    // 只共享尚未返回的 RPC。包括失败在内，下一次检查都重新读取路由。
+    return (this.inflightRead ??= this.fetchDirectory().finally(() => {
+      this.inflightRead = undefined;
+    }));
+  }
+  private async fetchDirectory(): Promise<WecomDirectory> {
     const { data, error } = await this.db()
       .rpc('wecom_channel_directory')
       .abortSignal(AbortSignal.timeout(5000));

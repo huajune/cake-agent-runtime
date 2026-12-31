@@ -96,6 +96,7 @@ const ledger = {
       await Reflect.get(host, 'prune').call(host);
       assert.equal(online(), item);
     }
+    return 'issued';
   },
   note: async (
     _b: unknown,
@@ -170,7 +171,7 @@ const durable = new DurableReplyDeliveryService(
 const delivery = new MessageDeliveryService(
   router,
   null,
-  { calculateDelay: () => 20 } as never,
+  { calculateDelay: () => assert.fail('PeaShot 不应读取 Stride 打字延迟') } as never,
   { markFirstSegmentSent: async () => {} } as never,
   permit as never,
   durable,

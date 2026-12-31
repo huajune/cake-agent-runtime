@@ -65,23 +65,13 @@ export class DurableReplyDeliveryService implements OnModuleInit {
 
   /** Recovery walks the same immutable action identities. The executor returns accepted
    * segments without calling WeCom and holds the suffix behind any in-flight segment. */
-  async resumeSegments(
-    turn: ReplyTurn,
-    context: RecoveryDeliveryContext,
-    beforeSegment?: (text: string, index: number) => Promise<void>,
-  ): Promise<ReplyTurn> {
+  async resumeSegments(turn: ReplyTurn, context: RecoveryDeliveryContext): Promise<ReplyTurn> {
     const segments = turn.recovery.replySegments;
     if (!segments?.length) throw new ReplyDeferredError('missing_reply_segments');
     let accepted = 0;
     for (const segment of segments) {
       try {
-        await this.sendOrdinarySegment(
-          turn,
-          context,
-          segment,
-          accepted,
-          beforeSegment && (() => beforeSegment(segment, accepted)),
-        );
+        await this.sendOrdinarySegment(turn, context, segment, accepted);
       } catch (error) {
         if (!(error instanceof ReplySendError) || error.unknownResult)
           throw new ReplyDeliveryDeferredError(error, accepted);
@@ -111,7 +101,6 @@ export class DurableReplyDeliveryService implements OnModuleInit {
     context: DeliveryContext | RecoveryDeliveryContext,
     text: string,
     index: number,
-    beforeClaim?: () => Promise<void>,
   ): Promise<void> {
     if (turn.mode !== ACTION_MODE.EXECUTE)
       throw new ReplyDeferredError('ordinary_reply_not_executable');
@@ -217,7 +206,6 @@ export class DurableReplyDeliveryService implements OnModuleInit {
             turn,
             beforeClaim: async () => {
               if ('resolveToken' in context) token = await context.resolveToken();
-              await beforeClaim?.();
               await context.assertOwned?.();
             },
           },

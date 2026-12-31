@@ -4,7 +4,7 @@ import { isAbsolute, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { type WecomCorp, corpIdSchema, wecomId } from '@/types/wecom-channel';
-import { OfficialApi, type ApiControl } from './official-api';
+import { OfficialApi, NOT_EXTERNAL_CONTACT, type ApiControl } from './official-api';
 import { FinanceClient } from './finance-client';
 import { financeRevision, protectedFile } from './finance-files';
 import { financeConfig, secret, type ArchiveRow } from './finance-sdk.types';
@@ -31,10 +31,13 @@ type ArchivePage = {
   excludedEmployees: string[];
   revision: string;
 };
+export type ArchiveDetail = Awaited<ReturnType<OfficialApi['profile']>>['detail'];
 interface Client {
   revision: string;
   corpRevision: number;
   tokens: ConstructorParameters<typeof OfficialApi>[3];
+  employeesCache?: { ids: Set<string>; until: number };
+  profileCache?: Map<string, { detail: ArchiveDetail; until: number }>;
   finance: FinanceClient;
   media?: FinanceClient;
   mediaQueue?: Promise<void>;
@@ -114,13 +117,18 @@ export class ArchiveSource implements OnModuleDestroy {
   }
   async employees(c: WecomCorp, expected: string, control: ApiControl): Promise<Set<string>> {
     const { value, client } = await this.session(c, expected);
-    return new OfficialApi(
+    if (client.employeesCache && client.employeesCache.until > Date.now()) {
+      return new Set(client.employeesCache.ids);
+    }
+    const ids = await new OfficialApi(
       { corpId: c.corpId, connectionId: c.archiveConnectionId },
       value,
       fetch,
       client.tokens,
       control,
     ).employees();
+    client.employeesCache = { ids: new Set(ids), until: Date.now() + 30_000 };
+    return ids;
   }
   async image(c: WecomCorp, id: string): Promise<string> {
     const { client, sdk } = await this.session(c);
@@ -151,6 +159,27 @@ export class ArchiveSource implements OnModuleDestroy {
       throw new Error('archive_scope_invalid');
     const { value, client } = await this.session(c, expected);
     return new OfficialApi(q, value, fetch, client.tokens, control);
+  }
+  // 仅用于存档分类。授权、派发时的客户身份和头像不从此缓存读取。
+  async archiveProfile(
+    c: WecomCorp,
+    q: ContactQuery,
+    expected: string,
+    control: ApiControl,
+  ): Promise<ArchiveDetail> {
+    if (c.corpId !== q.corpId || c.archiveConnectionId !== q.connectionId)
+      throw new Error('archive_scope_invalid');
+    const { value, client } = await this.session(c, expected);
+    const key = `${q.employeeUserId}/${q.externalUserId}`;
+    const cache = (client.profileCache ??= new Map());
+    const hit = cache.get(key);
+    if (hit && hit.until > Date.now()) return hit.detail;
+    const { detail } = await new OfficialApi(q, value, fetch, client.tokens, control).profile();
+    if (this.clients.get(c.corpId) !== client) throw new Error('archive_credentials_changed');
+    const now = Date.now();
+    for (const [id, entry] of cache) if (entry.until <= now) cache.delete(id);
+    if (detail !== NOT_EXTERNAL_CONTACT) cache.set(key, { detail, until: now + 30_000 });
+    return detail;
   }
   async verifyRevision(c: WecomCorp, expected: string): Promise<void> {
     await this.session(c, expected);
