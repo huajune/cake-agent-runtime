@@ -4,6 +4,7 @@
 
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import * as chatService from '@/api/services/chat.service';
+import { chatSessionPages } from './chat-session-pages';
 
 export type {
   ChatMessage,
@@ -12,7 +13,6 @@ export type {
   ChatSessionCursor,
   ChatSessionPage,
 } from '@/api/services/chat.service';
-import type { ChatSessionCursor } from '@/api/services/chat.service';
 
 export function useChatMessages(date?: string, page = 1, pageSize = 50) {
   return useQuery({
@@ -50,8 +50,7 @@ export function useChatSummaryStats(startDate: string, endDate: string) {
   });
 }
 
-/** 会话列表页大小：DB 侧按整个时间窗聚合后再切片，页越大翻页越少；须 ≤ 后端 MAX_SESSION_PAGE_SIZE。 */
-export const CHAT_SESSION_PAGE_SIZE = 600;
+export { CHAT_SESSION_PAGE_SIZE } from './chat-session-pages';
 
 /**
  * 会话列表（游标分页 + 服务端搜索）。
@@ -68,17 +67,7 @@ export function useChatSessionsOptimized(
   search = '',
 ) {
   return useInfiniteQuery({
-    queryKey: ['chat-sessions-optimized', startDate, endDate, search],
-    queryFn: ({ pageParam }) =>
-      chatService.getChatSessionsOptimized({
-        startDate,
-        endDate,
-        limit: CHAT_SESSION_PAGE_SIZE,
-        search,
-        cursor: pageParam,
-      }),
-    initialPageParam: null as ChatSessionCursor | null,
-    getNextPageParam: (lastPage) => lastPage.nextCursor,
+    ...chatSessionPages({ startDate, endDate, search }, chatService.getChatSessionsOptimized),
     enabled,
   });
 }

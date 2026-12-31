@@ -62,6 +62,13 @@ bash tests/channels/gateway/wecom-full.sh regression
 
 [会话详情](../../src/biz/message/repositories/chat-message.repository.ts)在新投影读失败时只重查一次原字段集，始终沿用相同的租户可见视图和会话过滤。旧视图中的 `stride-primary` 可确定来源，其余缺少证据的行显示未知。该兼容仅用于历史展示。授权和发送不会在缺少关系表、冻结路由或许可字段时跳过校验。
 
+聊天记录将官方存档渠道显示为 **PeaShot**。总部和组织账号都在权限过滤后调用[发送方查询](../../supabase/migrations/20261230183000_peashot_reply_senders.sql)，仅为己方单聊文本补充可选的 `replySender`。原始 `source`、人工接管与自动回复逻辑不变。
+
+- **AI 发送**要求动作成功，并有指向该条存档的核验回执，或桌面回执和许可时段内的存档原文一一对应。核对范围限定在同一组织、账号、连接和会话。
+- **真人发送**是推断。己方实时存档入库时，只有身份已核实且消息时间不早于本次绑定生效时间，才将当时的托管渠道写入 `payload.archiveHostingChannel`。仅在快照为 PeaShot、企业与员工身份匹配、发送时没有对应的桌面发送许可时显示真人。企微存档本身不提供操作人身份。
+- 切换渠道后不按账号当前配置反推历史。缺少渠道快照的旧消息、切换后才到达的切换前消息仍可凭回执核实 AI，无法核实时只显示渠道。Stride 回调沿用原有来源标签。
+- 候选人来信、回执未定、同文冲突及查询失败时只显示渠道。发送方查询超时不重试，连续失败达到熔断阈值后只暂停该查询，聊天记录照常返回。
+
 | 位置 | 保存内容 |
 | --- | --- |
 | `chat_messages` | 复用 `hosting_connection_id`，由数据库按已登记的连接写入 `channel_type`。保留 `upstream_msgid / archive_seq` 作为逐条来源证据。`ingress_hash / ingress_version / ingress_pending / ingress_claim / ingress_expires` 用于冲突识别和恢复 |

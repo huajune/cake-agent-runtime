@@ -75,6 +75,29 @@ BEGIN
  ASSERT wecom_delivery_route(bot) IS NULL;
  PERFORM save_hosting_bindings('stride-primary',mid,'henan',admin,NULL,personal);
  ASSERT (SELECT peashot_bot_im_id=bot AND jsonb_array_length(wecom_details)=3 FROM dashboard_member_bindings WHERE id=mid);
+
+ -- 暂停 Stride 后仍需切换渠道，不能通过个人绑定直接接管。
+ PERFORM set_hosting_group_blacklisted('G',true,'fixture');
+ ASSERT (SELECT NOT hosting_enabled FROM hosting_accounts WHERE bot_im_id='A');
+ BEGIN
+  PERFORM save_hosting_bindings('stride-primary',other_member,'henan',admin,NULL,
+   '{"corpId":"ww_test","employeeUserId":"A"}');
+  RAISE EXCEPTION 'accepted paused Stride account';
+ EXCEPTION WHEN check_violation THEN
+  ASSERT SQLERRM='该企微号已归属 Stride，请联系运维切换到 PeaShot 后再绑定。', SQLERRM;
+ END;
+ -- 跨组织时只提示归属问题，同时提交的小组交接也要回滚。
+ INSERT INTO hosting_accounts(bot_im_id,corp_id,wecom_user_id,tenant_id,group_id,channel)
+ VALUES('outside','ww_elsewhere','A','headquarters','H','wecom-stride');
+ BEGIN
+  PERFORM save_hosting_bindings('stride-primary',other_member,'henan',admin,
+   picked||jsonb_build_object('previousOwnerId',mid),'{"corpId":"ww_elsewhere","employeeUserId":"A"}');
+  RAISE EXCEPTION 'accepted cross-tenant account';
+ EXCEPTION WHEN check_violation THEN
+  ASSERT SQLERRM='该企微号属于其他组织，请核对成员所属组织、企业 CorpID 和员工 UserID。', SQLERRM;
+ END;
+ ASSERT (SELECT hosting_group_id='G' AND peashot_bot_im_id=bot FROM dashboard_member_bindings WHERE id=mid);
+ ASSERT (SELECT hosting_group_id IS NULL AND peashot_bot_im_id IS NULL FROM dashboard_member_bindings WHERE id=other_member);
  ASSERT NOT has_table_privilege('authenticated','public.wecom_archive_connections','SELECT');
  ASSERT NOT has_function_privilege('anon','public.save_hosting_bindings(text,uuid,text,uuid,jsonb,jsonb)','EXECUTE');
 END $$;

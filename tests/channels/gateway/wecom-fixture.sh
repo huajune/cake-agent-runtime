@@ -16,6 +16,7 @@ ACCOUNT
   sed '/^BEGIN;$/d;/^SET LOCAL /d;/^COMMIT;$/d' "$migration/20261229110000_desktop_receipts.sql"
   # 最小网关夹具没有长期记忆表。回填与事务重放由 hosting-isolated.sh 覆盖。
   sed -n '/^DROP FUNCTION IF EXISTS public.wecom_conversation(/,/^NOTIFY pgrst/p' "$migration/20261230120000_stride_conversation_continuity.sql"
+  cat "$migration/20261230160000_hosting_binding_messages.sql"
 }
 if [ "${1:-}" = accounts ]; then
   account_migration
@@ -88,4 +89,6 @@ END $$;
 SELECT wecom_execution_heartbeat(m.user_id,h.bot_im_id,h.revision,true) FROM hosting_accounts h JOIN tenant_members m ON m.id=h.member_id WHERE h.bot_im_id='bot1';
 AFTER
 cat tests/channels/gateway/wecom-segments.sql
+sed '/^BEGIN;$/d;/^COMMIT;$/d' "$migration/20261230183000_peashot_reply_senders.sql"
+cat tests/channels/gateway/wecom-senders.sql
 echo 'ROLLBACK;'

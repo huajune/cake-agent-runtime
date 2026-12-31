@@ -117,12 +117,10 @@ export default function ChatRecords() {
   const [timeRangeIndex, setTimeRangeIndex] = useState<number>(0);
   const [analyticsMonthIndex, setAnalyticsMonthIndex] = useState<number>(0);
 
-  // Supabase Realtime：chat_messages 变更时自动刷新数据，并标记刚收到消息的会话
-  const { isLive, activeChatIds } = useRealtimeChatRecords();
-
   // 根据时间范围获取会话列表数据
   const currentRange = TIME_RANGE_OPTIONS[timeRangeIndex];
   const { startDate, endDate } = getDateRange(currentRange.days);
+  const { isLive, activeChatIds } = useRealtimeChatRecords(startDate, endDate, debouncedSearchTerm);
 
   // 根据月度选项获取数据分析数据
   const currentMonthOption = ANALYTICS_MONTH_OPTIONS[analyticsMonthIndex];

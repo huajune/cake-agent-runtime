@@ -11,6 +11,9 @@ import { UnauthorizedException } from '@nestjs/common';
 import { DashboardAccountsController } from '@infra/server/dashboard-access/dashboard-accounts.controller';
 import { CenterDashboardInterceptor } from '@biz/center-dashboard/center-dashboard.interceptor';
 import { CenterDashboardService } from '@biz/center-dashboard/center-dashboard.service';
+import { DashboardReplySenders } from '@biz/center-dashboard/dashboard-reply-senders.repository';
+import { SupabaseService } from '@infra/supabase/supabase.service';
+import { supabaseCircuitBreaker } from '@infra/supabase/supabase-circuit-breaker';
 import { DashboardAccessController } from '@biz/center-dashboard/dashboard-access.controller';
 import { ResponseInterceptor } from '@infra/server/response/interceptors/response.interceptor';
 import type { INestApplication } from '@nestjs/common';
@@ -24,6 +27,25 @@ import { UserController } from '@biz/user/user.controller';
 import { UserHostingService } from '@biz/user/services/user-hosting.service';
 
 let legacyCalls = 0;
+const outbound = {
+  channelType: 'wecom-peashot',
+  source: 'UNKNOWN',
+  isSelf: true,
+  role: 'assistant',
+  messageType: 'TEXT',
+};
+const detail = {
+  chatId: 'chat',
+  messages: [
+    { ...outbound, messageId: 'candidate', isSelf: false, role: 'user' },
+    { ...outbound, messageId: 'segment' },
+    { ...outbound, messageId: 'manual' },
+    { ...outbound, messageId: 'uncertain' },
+    { ...outbound, messageId: 'stride', channelType: 'wecom-stride' },
+    { ...outbound, messageId: 'known', source: 'API_SEND' },
+    { ...outbound, messageId: 'image', messageType: 'IMAGE' },
+  ],
+};
 @Controller()
 class LegacyController {
   @Get('group/list') groups() {
@@ -41,13 +63,14 @@ class LegacyController {
   }
   @Get('analytics/chat-sessions/:chatId/messages') messages() {
     legacyCalls++;
-    return { leaked: true };
+    return detail;
   }
 }
 
 describe('Real HTTP routing preserves HQ and scopes center before old handlers', () => {
   let app: INestApplication;
   const center = { handle: jest.fn() };
+  const rpc = jest.fn();
   const globalStatus = jest.fn().mockResolvedValue(true);
   const globalToggle = jest.fn().mockResolvedValue({ enabled: false });
   const adminGroupSwitch = jest.fn().mockResolvedValue({ message: '小组开关已保存' });
@@ -119,6 +142,11 @@ describe('Real HTTP routing preserves HQ and scopes center before old handlers',
           },
         },
         CenterDashboardInterceptor,
+        DashboardReplySenders,
+        {
+          provide: SupabaseService,
+          useValue: { getSupabaseClient: () => ({ rpc }) },
+        },
         {
           provide: ConfigService,
           useValue: new ConfigService(),
@@ -138,6 +166,7 @@ describe('Real HTTP routing preserves HQ and scopes center before old handlers',
   afterAll(() => app.close());
   beforeEach(() => {
     legacyCalls = 0;
+    rpc.mockReset();
     center.handle.mockReset().mockResolvedValue([{ id: 'own' }]);
   });
   it.each([
@@ -157,6 +186,27 @@ describe('Real HTTP routing preserves HQ and scopes center before old handlers',
     });
     expect(result.text).not.toContain('+12025550118');
     expect(result.headers['cache-control']).toBe('no-store');
+  });
+  it('requires an employee session before opening the refresh stream', async () => {
+    await request(app.getHttpServer()).get('/dashboard/events').expect(401);
+  });
+  it.each(['hq', 'henan-one'])('streams a refresh signal to %s without caching', async (token) => {
+    const response = await fetch(`${await app.getUrl()}/dashboard/events`, {
+      headers: { Authorization: 'Bearer ' + token },
+      signal: AbortSignal.timeout(3000),
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toContain('text/event-stream');
+    expect(response.headers.get('cache-control')).toContain('no-store');
+
+    // Nest 先发 200 和空行，即使随后流内报错。读到首个完整事件再断开。
+    let frame = '';
+    for await (const chunk of response.body) {
+      frame += Buffer.from(chunk).toString();
+      if (frame.includes('\n\n')) break;
+    }
+    expect(frame).toContain('data: {"type":"refresh"}');
+    expect(center.handle).not.toHaveBeenCalled();
   });
   it.each(['request', 'model-calls', 'model-calls/7e690820-cd8c-4ed4-941c-e7c096658067'])(
     'keeps %s outside center access',
@@ -388,6 +438,110 @@ describe('Real HTTP routing preserves HQ and scopes center before old handlers',
       'henan',
     );
     expect(legacyCalls).toBe(0);
+  });
+  it.each([
+    ['hq', null],
+    ['henan-one', 'henan'],
+  ])('annotates only authorized outgoing PeaShot texts for %s', async (token, tenant) => {
+    center.handle.mockResolvedValue(detail);
+    rpc.mockReturnValue({
+      abortSignal: async () => ({
+        data: { segment: 'ai', manual: 'human', candidate: 'ai', stride: 'ai' },
+      }),
+    });
+    const res = await request(app.getHttpServer())
+      .get('/analytics/chat-sessions/chat/messages?tenantId=ignored')
+      .set('Authorization', 'Bearer ' + token)
+      .expect(200);
+    expect(legacyCalls).toBe(tenant ? 0 : 1);
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(rpc).toHaveBeenCalledWith('dashboard_peashot_reply_senders', {
+      p_tenant_id: tenant,
+      p_chat_id: 'chat',
+      p_message_ids: ['segment', 'manual', 'uncertain'],
+    });
+    expect(res.body.data).toEqual({
+      chatId: 'chat',
+      messages: [
+        detail.messages[0],
+        { ...detail.messages[1], replySender: 'ai' },
+        { ...detail.messages[2], replySender: 'human' },
+        ...detail.messages.slice(3),
+      ],
+    });
+    expect(detail.messages[1]).not.toHaveProperty('replySender');
+  });
+  it.each([{ error: { code: '57014' } }, { data: { manual: 'invalid' } }])(
+    'keeps original messages on unavailable or invalid sender evidence (%j)',
+    async (result) => {
+      rpc.mockReturnValue({ abortSignal: async () => result });
+      const res = await request(app.getHttpServer())
+        .get('/analytics/chat-sessions/chat/messages')
+        .set('Authorization', 'Bearer hq')
+        .expect(200);
+      expect(res.body.data).toEqual(detail);
+      expect(rpc).toHaveBeenCalledTimes(1);
+    },
+  );
+  it('skips sender lookup for candidate and Stride messages', async () => {
+    const chat = { chatId: 'chat', messages: [detail.messages[0], detail.messages[4]] };
+    center.handle.mockResolvedValue(chat);
+    const res = await request(app.getHttpServer())
+      .get('/analytics/chat-sessions/chat/messages')
+      .set('Authorization', 'Bearer henan-one')
+      .expect(200);
+    expect(res.body.data).toEqual(chat);
+    expect(rpc).not.toHaveBeenCalled();
+  });
+  it.each([
+    { code: '57014', message: 'canceling statement due to statement timeout' },
+    { code: '', message: 'TimeoutError: The operation was aborted due to timeout' },
+    new DOMException('The operation was aborted due to timeout', 'TimeoutError'),
+  ])(
+    'opens only the sender circuit after consecutive timeouts and recovers (%p)',
+    async (error) => {
+      const operation = 'RPC:dashboard_peashot_reply_senders';
+      const senders = app.get(DashboardReplySenders);
+      const response = { success: true, data: detail };
+      const now = jest.spyOn(Date, 'now').mockReturnValue(Date.now());
+      supabaseCircuitBreaker.recordSuccess(operation);
+      rpc.mockReturnValue({ abortSignal: async () => ({ error }) });
+      try {
+        for (let i = 0; i < 6; i++) {
+          await expect(senders.annotate(response, 'henan')).resolves.toBe(response);
+        }
+        expect(rpc).toHaveBeenCalledTimes(5);
+        expect(supabaseCircuitBreaker.isOpen(operation)).toBe(true);
+        expect(supabaseCircuitBreaker.canRequest('SELECT:chat_messages')).toBe(true);
+
+        now.mockReturnValue(Date.now() + 10_001);
+        rpc.mockReturnValue({ abortSignal: async () => ({ data: { segment: 'ai' } }) });
+        await expect(senders.annotate(response, 'henan')).resolves.toMatchObject({
+          data: {
+            messages: expect.arrayContaining([expect.objectContaining({ replySender: 'ai' })]),
+          },
+        });
+        expect(rpc).toHaveBeenCalledTimes(6);
+        expect(supabaseCircuitBreaker.getState(operation)).toBe('closed');
+      } finally {
+        now.mockRestore();
+        supabaseCircuitBreaker.recordSuccess(operation);
+      }
+    },
+  );
+  it('serves the chat without a second lookup while sender queries are blocked', async () => {
+    const circuit = jest.spyOn(supabaseCircuitBreaker, 'canRequest').mockReturnValueOnce(false);
+    try {
+      const res = await request(app.getHttpServer())
+        .get('/analytics/chat-sessions/chat/messages')
+        .set('Authorization', 'Bearer hq')
+        .expect(200);
+      expect(res.body.data).toEqual(detail);
+      expect(circuit).toHaveBeenCalledWith('RPC:dashboard_peashot_reply_senders');
+      expect(rpc).not.toHaveBeenCalled();
+    } finally {
+      circuit.mockRestore();
+    }
   });
   it('only cakeadmin can read and change the global AI reply switch', async () => {
     const api = request(app.getHttpServer());

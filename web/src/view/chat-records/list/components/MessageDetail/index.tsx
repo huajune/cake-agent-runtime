@@ -12,8 +12,8 @@ import { formatLocaleDate, formatLocaleDateTime } from '@/utils/format';
 import { MessageBubbleContent } from './MessageBubbleContent';
 import { getBubbleVariant } from './bubble-variant';
 import {
-  REPLY_PROVENANCE_LABEL,
   REPLY_PROVENANCE_TITLE,
+  getReplyLabel,
   getReplyProvenance,
 } from './reply-provenance';
 import styles from './index.module.scss';
@@ -308,14 +308,21 @@ export default function MessageDetail({
                       {provenance && (
                         <span
                           className={`${styles.provenanceTag} ${styles[provenance]}`}
-                          title={REPLY_PROVENANCE_TITLE[provenance]}
+                          title={
+                            msg.replySender === 'human'
+                              ? '根据企微单聊存档及该时段无 PeaShot 发送许可判断'
+                              : REPLY_PROVENANCE_TITLE[provenance]
+                          }
                         >
-                          {REPLY_PROVENANCE_LABEL[provenance]}
+                          {getReplyLabel(provenance, msg.channelType)}
                         </span>
                       )}
-                      <span className={styles.messageTime} title="消息接入渠道">
+                      <span
+                        className={styles.messageTime}
+                        title={msg.channelType === 'wecom-peashot' ? '企微官方会话存档' : '消息接入渠道'}
+                      >
                         {msg.channelType === 'wecom-peashot'
-                          ? '企微官方存档'
+                          ? 'PeaShot'
                           : msg.channelType === 'wecom-stride'
                             ? 'Stride'
                             : '来源未知'}
