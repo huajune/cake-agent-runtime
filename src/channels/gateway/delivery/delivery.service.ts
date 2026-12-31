@@ -35,11 +35,11 @@ import { PERMITTED_ACTION } from '@shared-types/action-permit.types';
 
 /**
  * 消息发送服务
- * 统一处理消息分段发送、模拟打字延迟、监控埋点
+ * 统一处理消息分段发送、Stride 模拟打字延迟、监控埋点
  *
  * 职责：
  * - 根据配置决定是否分段发送
- * - 为每个片段计算智能延迟
+ * - 仅为 Stride 多段回复计算模拟打字延迟
  * - 记录发送监控指标
  * - 处理发送失败重试
  */
@@ -289,24 +289,18 @@ export class MessageDeliveryService implements OnModuleInit {
     let pauseInterrupted: ActionDenialReason | undefined;
     let failureReason: DeliveryResult['failureReason'];
 
-    const isDesktopConnection = Boolean(
-      context.connectionId && context.connectionId !== STRIDE_PRIMARY_CONNECTION,
-    );
+    // 与 ChannelRouter 一致，未带连接字段的历史请求仍走 Stride。
+    const simulateTyping =
+      (context.connectionId ?? STRIDE_PRIMARY_CONNECTION) === STRIDE_PRIMARY_CONNECTION;
 
     for (let i = 0; i < segments.length; i++) {
       const segment = segments[i];
-      const isFirstSegment = i === 0;
-
-      // 桌面受管渠道单段本身含端侧核验、写稿与确认耗时，无需再叠加人工打字死等。
-      const delayMs = isDesktopConnection ? 0 : this.calculateDelay(segment, isFirstSegment);
-      if (delayMs > 0) {
-        this.logger.debug(`等待 ${delayMs}ms 后发送第 ${i + 1}/${segments.length} 条消息`);
-        await this.sleep(delayMs);
+      if (simulateTyping) {
+        const delayMs = this.calculateDelay(segment, i === 0);
+        if (delayMs > 0) await this.sleep(delayMs);
       }
 
-      // 段间打字延迟 + 段间 paragraph gap 加起来可达数秒，运营在分段过程中点
-      // 关托管时必须立刻止损，避免循环把后续段一段段发出。每段发送前复查
-      // isUserPaused，命中则截断（已发出的段保留）。
+      // 两个渠道均逐段复查人工接管，保留已发送的前缀。
       const denied = await this.deniedActionReason(context).catch((error: unknown) => {
         if (context.replyTurn?.recovery.replySegments)
           throw new ReplyDeliveryDeferredError(error, accepted.length);

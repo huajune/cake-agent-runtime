@@ -4,7 +4,7 @@ import { isAbsolute, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { type WecomCorp, corpIdSchema, wecomId } from '@/types/wecom-channel';
-import { OfficialApi, type ApiControl } from './official-api';
+import { OfficialApi, NOT_EXTERNAL_CONTACT, type ApiControl } from './official-api';
 import { FinanceClient } from './finance-client';
 import { financeRevision, protectedFile } from './finance-files';
 import { financeConfig, secret, type ArchiveRow } from './finance-sdk.types';
@@ -31,12 +31,14 @@ type ArchivePage = {
   excludedEmployees: string[];
   revision: string;
 };
+type ArchiveDetail = Awaited<ReturnType<OfficialApi['profile']>>['detail'];
 interface Client {
   revision: string;
   corpRevision: number;
   tokens: ConstructorParameters<typeof OfficialApi>[3];
   employeesCache?: { ids: Set<string>; until: number };
   consentCache?: Map<string, { since: number; until: number }>;
+  profileCache?: Map<string, { detail: ArchiveDetail; until: number }>;
   finance: FinanceClient;
   media?: FinanceClient;
   mediaQueue?: Promise<void>;
@@ -158,6 +160,27 @@ export class ArchiveSource implements OnModuleDestroy {
       throw new Error('archive_scope_invalid');
     const { value, client } = await this.session(c, expected);
     return new OfficialApi(q, value, fetch, client.tokens, control);
+  }
+  // 仅用于存档分类。授权、派发时的客户身份和头像不从此缓存读取。
+  async archiveProfile(
+    c: WecomCorp,
+    q: ContactQuery,
+    expected: string,
+    control: ApiControl,
+  ): Promise<ArchiveDetail> {
+    if (c.corpId !== q.corpId || c.archiveConnectionId !== q.connectionId)
+      throw new Error('archive_scope_invalid');
+    const { value, client } = await this.session(c, expected);
+    const key = `${q.employeeUserId}/${q.externalUserId}`;
+    const cache = (client.profileCache ??= new Map());
+    const hit = cache.get(key);
+    if (hit && hit.until > Date.now()) return hit.detail;
+    const { detail } = await new OfficialApi(q, value, fetch, client.tokens, control).profile();
+    if (this.clients.get(c.corpId) !== client) throw new Error('archive_credentials_changed');
+    const now = Date.now();
+    for (const [id, entry] of cache) if (entry.until <= now) cache.delete(id);
+    if (detail !== NOT_EXTERNAL_CONTACT) cache.set(key, { detail, until: now + 30_000 });
+    return detail;
   }
   async archiveConsentTime(c: WecomCorp, q: ContactQuery): Promise<number> {
     if (c.corpId !== q.corpId || c.archiveConnectionId !== q.connectionId)

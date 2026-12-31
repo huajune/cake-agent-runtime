@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { ArchiveSource } from '@channels/adapters/wecom-peashot/archive-source';
 
+import { OfficialApi, NOT_EXTERNAL_CONTACT } from '@channels/adapters/wecom-peashot/official-api';
 import { FinanceClient } from '@channels/adapters/wecom-peashot/finance-client';
 
 it('常驻 IPC逐主体传递游标。凭据变更、错误主体、非法输出和文件权限均可检出', async () => {
@@ -124,6 +125,59 @@ it('常驻 IPC逐主体传递游标。凭据变更、错误主体、非法输出
       expect(issued).toEqual(['one', 'two', 'one', 'one']);
     } finally {
       mock.mockRestore();
+    }
+    const corp = config('two');
+    const { revision } = await source.page(corp, '0');
+    const query = {
+      corpId: corp.corpId,
+      connectionId: corp.archiveConnectionId,
+      employeeUserId: 'hr01',
+      externalUserId: 'client',
+      imBotId: 'b',
+      deviceId: 'fixture',
+      imContactId: 'id',
+      chatId: 'chat',
+      tenantId: 'tenant',
+    };
+    const detail = {
+      external_contact: {
+        type: 1 as const,
+        external_userid: query.externalUserId,
+        name: 'fixture',
+        avatar: 'https://p.qlogo.cn/test',
+      },
+      follow_user: [{ userid: query.employeeUserId }],
+    };
+    const profiles = jest
+      .spyOn(OfficialApi.prototype, 'profile')
+      .mockResolvedValue({ detail, avatarUrl: detail.external_contact.avatar });
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(1000);
+    const readProfile = (expected = revision) =>
+      source.archiveProfile(corp, query, expected, { before: async () => {} });
+    try {
+      profiles
+        .mockResolvedValueOnce({ detail: NOT_EXTERNAL_CONTACT })
+        .mockRejectedValueOnce(new Error('profile_failed'));
+      expect(await readProfile()).toBe(NOT_EXTERNAL_CONTACT);
+      await expect(readProfile()).rejects.toThrow('profile_failed');
+      await readProfile();
+      clock.mockReturnValue(30999);
+      await readProfile();
+      expect(profiles).toHaveBeenCalledTimes(3);
+      clock.mockReturnValue(31000);
+      await readProfile();
+      expect(profiles).toHaveBeenCalledTimes(4);
+      corp.revision++;
+      await readProfile();
+      expect(profiles).toHaveBeenCalledTimes(5);
+      await writeFile(join(root, 'example'), 'credential-update');
+      await expect(readProfile()).rejects.toThrow('archive_credentials_changed');
+      const rotated = await source.page(corp, '0');
+      await readProfile(rotated.revision);
+      expect(profiles).toHaveBeenCalledTimes(6);
+    } finally {
+      profiles.mockRestore();
+      clock.mockRestore();
     }
     await write('one', 'revoked');
     await expect(source.page(config('one'), '0')).rejects.toThrow('finance_failed');

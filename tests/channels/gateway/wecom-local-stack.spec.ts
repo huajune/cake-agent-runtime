@@ -890,9 +890,9 @@ const redisPort = Number(process.env.TEST_WECOM_REDIS_PORT);
             page,
             employees: async () => new Set(['hr01']),
             verifyRevision: async () => {},
+            archiveProfile: async () => (await profile()).detail,
             api: async () => ({
               archiveGrants: grants,
-              profile,
             }),
           } as never,
           gateway,

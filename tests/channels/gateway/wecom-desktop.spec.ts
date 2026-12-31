@@ -8,13 +8,75 @@ import { grant, scope } from './desktop.fixture';
 import { binding, directory, setup, session, wait } from './desktop-session.fixture';
 
 describe('正式发送协议', () => {
+  it('首段派发没有许可，收到准备帧后才签发', async () => {
+    const { peer, prepared, frames, result, ledger } = await session();
+    expect(frames[1]).not.toHaveProperty('permitId');
+    expect(ledger.permit).not.toHaveBeenCalled();
+    peer.receive(prepared);
+    await wait();
+    expect(frames[2]).toMatchObject({ type: 'task.commit', permitId: expect.any(String) });
+    peer.close();
+    await result;
+  });
+  it.each(['direct', 'legacy', 'draft', 'unknown', 'repeated'])(
+    '续发随帧签发一次许可 %s',
+    async (mode) => {
+      const { peer, prepared, frames, receipt, result, ledger } = await session(1);
+      const permitId = frames[1].permitId;
+      expect(permitId).toEqual(expect.any(String));
+      if (mode === 'legacy' || mode === 'repeated') {
+        peer.receive(prepared);
+        await wait();
+        expect(frames[2]).toMatchObject({
+          externalRequestId: prepared.externalRequestId,
+          dispatchAttemptId: prepared.dispatchAttemptId,
+          type: 'task.commit',
+          permitId,
+          dispatchUntil: frames[1].dispatchUntil,
+        });
+      }
+      if (mode === 'repeated') peer.receive(prepared);
+      else
+        peer.receive({
+          ...receipt,
+          permitId,
+          draftTouched: mode !== 'draft',
+          outcome: mode === 'draft' ? 'not_sent' : mode === 'unknown' ? 'unknown' : 'ui_observed',
+        });
+      if (mode === 'draft') {
+        expect(await result).toMatchObject({
+          unknownResult: false,
+          retryable: false,
+          message: 'desktop_not_sent',
+        });
+        expect(ledger.note).toHaveBeenCalledWith(
+          binding,
+          expect.anything(),
+          prepared.sessionId,
+          'not_sent',
+          false,
+        );
+        await wait();
+        expect(peer.available).toBe(true);
+      } else if (mode === 'unknown' || mode === 'repeated') {
+        expect(await result).toMatchObject({ unknownResult: true });
+        expect(peer.available).toBe(false);
+      } else expect(await result).toMatchObject({ outcome: 'ui_observed', permitId });
+      expect(ledger.permit).toHaveBeenCalledTimes(1);
+      expect(ledger.note).toHaveBeenCalledTimes(1);
+      expect(frames.filter((f) => f.type === 'task.commit')).toHaveLength(
+        ['legacy', 'repeated'].includes(mode) ? 1 : 0,
+      );
+      peer.close();
+    },
+  );
   it('许可落库途中暂停，晚到的成功响应不能发出 commit', async () => {
     const { peer, prepared, ledger, frames, result } = await session();
     let release: () => void;
     ledger.permit.mockImplementationOnce(
       () =>
-        new Promise<void>((resolve) => {
-          release = resolve;
+        new Promise<'issued'>((resolve) => {
+          release = () => resolve('issued');
         }),
     );
     peer.receive(prepared);
@@ -31,6 +93,7 @@ describe('正式发送协议', () => {
     const { result, peer, ledger, frames, prepared, receipt } = await session();
     ledger.permit.mockImplementationOnce(async () => {
       expect(frames).toHaveLength(2);
+      return 'issued' as const;
     });
     peer.receive(prepared);
     await wait();

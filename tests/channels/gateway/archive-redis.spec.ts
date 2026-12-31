@@ -231,6 +231,7 @@ const port = Number(process.env.TEST_WECOM_REDIS_PORT);
       verifyRevision: async () => {
         if (fault === 'rotation') throw new Error('archive_credentials_changed');
       },
+      archiveProfile: async () => (await (await source.api()).profile()).detail,
       api: async () => ({
         archiveGrants: async (qs: { chatId: string }[]) =>
           new Map(qs.map((q) => [q.chatId, fault === 'consent' ? 6000 : 1000])),
@@ -329,6 +330,7 @@ const port = Number(process.env.TEST_WECOM_REDIS_PORT);
         employees: async () => new Set<string>(),
         page,
         verifyRevision: async () => {},
+        archiveProfile: async () => (await (await source.api()).profile()).detail,
         api: async () => ({
           archiveGrants: async (qs: { chatId: string }[]) => new Map(qs.map((q) => [q.chatId, 1])),
           profile: async () => ({
@@ -494,6 +496,8 @@ const port = Number(process.env.TEST_WECOM_REDIS_PORT);
         seen.push(seq);
         return { rows, revision: 'r', excludedEmployees: ['excluded'] };
       },
+      archiveProfile: async (_c: unknown, q: Parameters<typeof profile>[0]) =>
+        (await profile(q)).detail,
       api: async (_c: unknown, q: Parameters<typeof profile>[0]) => ({
         archiveGrants,
         profile: () => profile(q),

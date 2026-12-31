@@ -74,6 +74,60 @@
       "type": "task.commit",
       "dispatchUntil": "2030-01-01T00:00:00.000Z",
       "permitId": "40000000-0000-4000-8000-000000000001"
+    },
+    {
+      "version": 4,
+      "sessionId": "30000000-0000-4000-8000-000000000001",
+      "deviceId": "test-device",
+      "corpId": "test-corp",
+      "imBotId": "test-bot",
+      "tenantId": "test-tenant",
+      "connectionId": "wecom-peashot-test",
+      "employeeUserId": "hr01",
+      "externalRequestId": "cake_002",
+      "dispatchAttemptId": "attempt_2",
+      "type": "task.dispatch",
+      "dispatchUntil": "2030-01-01T00:00:00.000Z",
+      "task": {
+        "type": "wecom.send_text",
+        "deviceId": "test-device",
+        "corpId": "test-corp",
+        "imBotId": "test-bot",
+        "chatId": "test-chat-A",
+        "imContactId": "test-contact-A",
+        "text": "PeaShot 验证 A",
+        "logicalTurnId": "turn_1",
+        "index": 1,
+        "recentMessages": [
+          {
+            "isSelf": false,
+            "text": "隔离样例一"
+          },
+          {
+            "isSelf": true,
+            "text": "隔离样例二"
+          },
+          {
+            "isSelf": false,
+            "text": "隔离样例三"
+          },
+          {
+            "isSelf": true,
+            "text": "PeaShot 验证 A"
+          }
+        ],
+        "externalUserId": "test-external-A",
+        "contactName": "小麦",
+        "tenantId": "test-tenant",
+        "connectionId": "wecom-peashot-test",
+        "avatar": {
+          "algorithm": "gradient-v1",
+          "rgb": [180, 118, 89],
+          "bits": "02a000280028000b001e40bc55f01750",
+          "contrast": 59
+        }
+      },
+      "permitId": "40000000-0000-4000-8000-000000000002"
     }
   ],
   "device": [
@@ -132,6 +186,22 @@
       "outcome": "ui_observed",
       "draftTouched": true,
       "permitId": "40000000-0000-4000-8000-000000000001"
+    },
+    {
+      "version": 4,
+      "sessionId": "30000000-0000-4000-8000-000000000001",
+      "deviceId": "test-device",
+      "corpId": "test-corp",
+      "imBotId": "test-bot",
+      "tenantId": "test-tenant",
+      "connectionId": "wecom-peashot-test",
+      "employeeUserId": "hr01",
+      "externalRequestId": "cake_002",
+      "dispatchAttemptId": "attempt_2",
+      "type": "task.result",
+      "outcome": "ui_observed",
+      "draftTouched": true,
+      "permitId": "40000000-0000-4000-8000-000000000002"
     }
   ],
   "reject": [
@@ -278,6 +348,114 @@
         },
         "dispatchAttemptId": "attempt_1"
       }
+    },
+    {
+      "version": 4,
+      "sessionId": "30000000-0000-4000-8000-000000000001",
+      "deviceId": "test-device",
+      "corpId": "test-corp",
+      "imBotId": "test-bot",
+      "tenantId": "test-tenant",
+      "connectionId": "wecom-peashot-test",
+      "employeeUserId": "hr01",
+      "externalRequestId": "cake_001",
+      "dispatchAttemptId": "attempt_1",
+      "type": "task.dispatch",
+      "dispatchUntil": "2030-01-01T00:00:00.000Z",
+      "task": {
+        "type": "wecom.send_text",
+        "deviceId": "test-device",
+        "corpId": "test-corp",
+        "imBotId": "test-bot",
+        "chatId": "test-chat-A",
+        "imContactId": "test-contact-A",
+        "text": "PeaShot 验证 A",
+        "logicalTurnId": "turn_1",
+        "index": 0,
+        "recentMessages": [
+          {
+            "isSelf": false,
+            "text": "隔离样例一"
+          },
+          {
+            "isSelf": true,
+            "text": "隔离样例二"
+          },
+          {
+            "isSelf": false,
+            "text": "隔离样例三"
+          }
+        ],
+        "externalUserId": "test-external-A",
+        "contactName": "小麦",
+        "tenantId": "test-tenant",
+        "connectionId": "wecom-peashot-test",
+        "avatar": {
+          "algorithm": "gradient-v1",
+          "rgb": [180, 118, 89],
+          "bits": "02a000280028000b001e40bc55f01750",
+          "contrast": 59
+        }
+      },
+      "permitId": "40000000-0000-4000-8000-000000000002"
     }
-  ]
+  ],
+  "rejectReplay": {
+    "version": 4,
+    "sessionId": "30000000-0000-4000-8000-000000000001",
+    "deviceId": "test-device",
+    "corpId": "test-corp",
+    "imBotId": "test-bot",
+    "tenantId": "test-tenant",
+    "connectionId": "wecom-peashot-test",
+    "employeeUserId": "hr01",
+    "externalRequestId": "cake_003",
+    "dispatchAttemptId": "attempt_3",
+    "type": "task.dispatch",
+    "dispatchUntil": "2030-01-01T00:00:00.000Z",
+    "task": {
+      "type": "wecom.send_text",
+      "deviceId": "test-device",
+      "corpId": "test-corp",
+      "imBotId": "test-bot",
+      "chatId": "test-chat-A",
+      "imContactId": "test-contact-A",
+      "text": "PeaShot 验证 A",
+      "logicalTurnId": "turn_1",
+      "index": 2,
+      "recentMessages": [
+        {
+          "isSelf": false,
+          "text": "隔离样例一"
+        },
+        {
+          "isSelf": true,
+          "text": "隔离样例二"
+        },
+        {
+          "isSelf": false,
+          "text": "隔离样例三"
+        },
+        {
+          "isSelf": true,
+          "text": "PeaShot 验证 A"
+        },
+        {
+          "isSelf": true,
+          "text": "PeaShot 验证 A"
+        }
+      ],
+      "externalUserId": "test-external-A",
+      "contactName": "小麦",
+      "tenantId": "test-tenant",
+      "connectionId": "wecom-peashot-test",
+      "avatar": {
+        "algorithm": "gradient-v1",
+        "rgb": [180, 118, 89],
+        "bits": "02a000280028000b001e40bc55f01750",
+        "contrast": 59
+      }
+    },
+    "permitId": "40000000-0000-4000-8000-000000000002"
+  }
 }

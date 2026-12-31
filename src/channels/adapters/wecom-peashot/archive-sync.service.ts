@@ -103,10 +103,15 @@ export class ArchiveSync implements OnApplicationBootstrap, OnModuleDestroy {
       disagree: 0,
       consentEvent: 0,
     };
+    // 同接口并发请求只串行领取速率配额，网络请求仍可重叠。
+    const pacing = new Map<string, Promise<void>>();
     const control: ApiControl = {
       before: async (stage) => {
         phase = stage;
-        await lease.pace(stage, apiIntervals[stage]);
+        const previous = pacing.get(stage) ?? Promise.resolve();
+        const turn = previous.then(() => lease.pace(stage, apiIntervals[stage]));
+        pacing.set(stage, turn);
+        await turn;
       },
     };
     try {
@@ -117,8 +122,7 @@ export class ArchiveSync implements OnApplicationBootstrap, OnModuleDestroy {
       if (anchor) this.log.warn({ event: 'archive_replay_required', scope });
       while (requests < 8) {
         phase = 'configuration';
-        await this.current(c);
-        await lease.renew();
+        await Promise.all([this.current(c), lease.renew()]);
         await lease.pace('sdk', 25);
         phase = 'sdk';
         requests++;
@@ -135,7 +139,8 @@ export class ArchiveSync implements OnApplicationBootstrap, OnModuleDestroy {
           throw new Error('archive_window_unverified');
 
         phase = 'identity';
-        const accounts = await this.current(c);
+        // 空页没有待分类的消息，仍在提交游标前复核最新目录与凭据版本。
+        const accounts = raw ? await this.current(c) : [];
         const excluded = new Set(excludedEmployees);
         // 单聊双方可能包含目录尚未登记的员工，按当前凭据版本核实许可名单。
         const employees = rows.some((r) => !r.roomid && !!r.from && r.tolist?.length === 1)
@@ -153,7 +158,20 @@ export class ArchiveSync implements OnApplicationBootstrap, OnModuleDestroy {
         // 仅当本页存在受管员工外部单聊消息时才清空 fresh，避免公司无关群聊刷屏把派单存档新鲜窗反复踢失效。
         if (candidates.length > 0) await lease.behind();
         const queries = new Map(candidates.map(({ pair }) => [pair.query.chatId, pair.query]));
-        const profiles = new Map<string, unknown>();
+        const batch = [...queries.values()];
+        // 页内已明确拒绝的会话不预取资料。仅同意事件也无需下载联系人。
+        const declined = new Set(
+          candidates
+            .filter(({ row }) => row.msgtype === 'disagree')
+            .map(({ pair }) => pair.query.chatId),
+        );
+        const needed = new Map(
+          candidates
+            .filter(({ row, pair }) => row.msgtype !== 'agree' && !declined.has(pair.query.chatId))
+            .map(({ pair }) => [pair.query.chatId, pair.query]),
+        );
+
+        let profiles: Map<string, unknown>;
         let grants: Map<string, number | null>;
         let expires = 0;
         for (const { row, pair } of candidates) {
@@ -162,13 +180,22 @@ export class ArchiveSync implements OnApplicationBootstrap, OnModuleDestroy {
           phase = 'permission';
           await lease.renew();
           if (!grants || performance.now() >= expires) {
-            profiles.clear();
             const api = await this.source.api(c, query, revision, control);
-            grants = await api.archiveGrants(
-              [...queries.values()],
-              !grants && employees.size ? employees : undefined,
-            );
-            expires = performance.now() + 5000;
+            // 同意时间的有效期从官方响应起算，不能因详情请求慢而延长。
+            const [permission, details] = await Promise.all([
+              api
+                .archiveGrants(batch, !grants && employees.size ? employees : undefined)
+                .then((result) => ({ result, expires: performance.now() + 5000 })),
+              Promise.all(
+                [...needed.values()].map(
+                  async (q) =>
+                    [q.chatId, await this.source.archiveProfile(c, q, revision, control)] as const,
+                ),
+              ),
+            ]);
+            grants = permission.result;
+            expires = permission.expires;
+            profiles = new Map(details);
           }
           const since = grants.get(id);
           if (since === undefined) throw new Error('archive_consent_missing');
@@ -182,20 +209,20 @@ export class ArchiveSync implements OnApplicationBootstrap, OnModuleDestroy {
           }
           if (row.msgtime < since) throw new Error('archive_consent_missing');
           phase = 'profile';
-          if (!profiles.has(id)) {
-            const api = await this.source.api(c, query, revision, control);
-            const { detail } = await api.profile();
-            profiles.set(id, detail);
-          }
+          if (!profiles.has(id))
+            profiles.set(id, await this.source.archiveProfile(c, query, revision, control));
           phase = 'identity';
-          const latest = classify(c, await this.current(c), row, excluded, employees);
+          const [current] = await Promise.all([
+            this.current(c),
+            this.source.verifyRevision(c, revision),
+          ]);
+          const latest = classify(c, current, row, excluded, employees);
           if (
             typeof latest === 'string' ||
             latest.a.revision !== pair.a.revision ||
             latest.query.chatId !== id
           )
             throw new Error('archive_account_changed');
-          await this.source.verifyRevision(c, revision);
           if (performance.now() >= expires) {
             phase = 'permission';
             const api = await this.source.api(c, query, revision, control);
@@ -221,7 +248,10 @@ export class ArchiveSync implements OnApplicationBootstrap, OnModuleDestroy {
           totals.stored++;
         }
         phase = 'checkpoint';
-        const finalAccounts = await this.current(c);
+        const [finalAccounts] = await Promise.all([
+          this.current(c),
+          this.source.verifyRevision(c, revision),
+        ]);
         // 过滤项也要复核。处理其他行期间登记或撤销员工时不能沿用旧分类提交整页。
         for (const [index, row] of rows.entries()) {
           const before = classified[index],
@@ -235,7 +265,6 @@ export class ArchiveSync implements OnApplicationBootstrap, OnModuleDestroy {
           )
             throw new Error('archive_account_changed');
         }
-        await this.source.verifyRevision(c, revision);
         const preserveFresh = !lease.history && raw > 0 && candidates.length === 0;
         if (preserveFresh) await lease.commit(next, !raw, covered ? anchor : undefined, true);
         else await lease.commit(next, !raw, covered ? anchor : undefined);

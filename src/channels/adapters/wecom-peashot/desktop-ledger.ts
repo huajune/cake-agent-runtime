@@ -18,7 +18,7 @@ import {
   MessageType,
   type InboundMessage,
 } from '../../gateway/contracts/inbound-message';
-import type { TextCommand } from '../../gateway/contracts/channel-adapter';
+import type { ReplyAttempt, TextCommand } from '../../gateway/contracts/channel-adapter';
 import { ArchiveSource } from './archive-source';
 import { ArchiveCursor } from './archive-cursor';
 import {
@@ -55,38 +55,30 @@ export interface DesktopBinding {
 }
 @Injectable()
 export class DesktopLedger {
-  // 同一活跃成员 5 秒内复用 tenant_members 校验，仍每次实时校验托管目录摘要，消除单段 7 次重复查库。
-  private readonly memberVerifiedUntil = new Map<string, number>();
   constructor(
     private readonly db: SupabaseService,
     private readonly directory: WecomDirectoryService,
     private readonly cursor: ArchiveCursor,
     private readonly source: ArchiveSource,
   ) {}
-  async current(b: DesktopBinding) {
-    const memberKey = `${b.route.memberId}:${b.userId}:${b.route.tenantId}`;
-    const cached = (this.memberVerifiedUntil.get(memberKey) ?? 0) > Date.now();
+  async current(b: DesktopBinding, requireHosting = false): Promise<void> {
     const [d, member] = await Promise.all([
       this.directory.read(),
-      cached
-        ? Promise.resolve({ error: null, data: { id: b.route.memberId } })
-        : this.db
-            .getSupabaseClient()
-            .from('tenant_members')
-            .select('id')
-            .eq('id', b.route.memberId)
-            .eq('user_id', b.userId)
-            .eq('organization', b.route.tenantId)
-            .eq('disabled', false)
-            .abortSignal(AbortSignal.timeout(3000))
-            .maybeSingle(),
+      this.db
+        .getSupabaseClient()
+        .from('tenant_members')
+        .select('id')
+        .eq('id', b.route.memberId)
+        .eq('user_id', b.userId)
+        .eq('organization', b.route.tenantId)
+        .eq('disabled', false)
+        .abortSignal(AbortSignal.timeout(3000))
+        .maybeSingle(),
     ]);
-    if (member.error || !member.data) {
-      this.memberVerifiedUntil.delete(memberKey);
-      throw new Error('desktop_membership_revoked');
-    }
-    if (!cached) this.memberVerifiedUntil.set(memberKey, Date.now() + 5_000);
-    const route = observationFor(d, b.grant.imBotId, b.grant.tenantId);
+    if (member.error || !member.data) throw new Error('desktop_membership_revoked');
+    // deliveryFor 额外核验开托状态。目录与成员仅在本次检查内共享，不跨帧缓存。
+    const resolve = requireHosting && !b.observeOnly ? deliveryFor : observationFor;
+    const route = resolve(d, b.grant.imBotId, b.grant.tenantId);
     if (
       !route ||
       route.channel !== WECOM_CHANNEL.PEASHOT ||
@@ -106,16 +98,18 @@ export class DesktopLedger {
   archiveCurrent(b: DesktopBinding): Promise<boolean> {
     return this.cursor.fresh(b.corp.corpId, b.corp.revision);
   }
-  async preflight(b: DesktopBinding) {
-    const [, d] = await Promise.all([
-      this.current(b),
-      b.observeOnly ? Promise.resolve(undefined) : this.directory.read(),
+  waitForCheckpoint(b: DesktopBinding, pollMs: number) {
+    return this.cursor.waitForCheckpoint(b.corp.corpId, b.corp.revision, pollMs);
+  }
+  private async checkAccess(b: DesktopBinding, attempt?: ReplyAttempt) {
+    const [, allowed] = await Promise.all([
+      this.current(b, true),
+      attempt ? runForTenant(b.route.tenantId, attempt.recheck) : true,
     ]);
-    if (d) {
-      const route = deliveryFor(d, b.grant.imBotId, b.grant.tenantId);
-      if (!route || actionDigest(route) !== actionDigest(b.route))
-        throw new Error('desktop_binding_revoked');
-    }
+    if (!allowed) throw new Error('permission_revoked');
+  }
+  async preflight(b: DesktopBinding, attempt?: ReplyAttempt): Promise<void> {
+    await this.checkAccess(b, attempt);
     if (!(await this.archiveCurrent(b))) throw new ArchiveNotCurrentError('archive_not_current');
   }
   private async tail(b: DesktopBinding, chat: string) {
@@ -232,14 +226,16 @@ export class DesktopLedger {
     session: string,
     permit: string,
     until: string,
-  ) {
+    beforeIssue: () => void,
+  ): Promise<'archive_behind' | 'issued'> {
     if (b.observeOnly) throw new Error('read_only_session');
-    const { turn, actionId, dispatchAttemptId, recheck } = command.attempt;
-    const [, allowed] = await Promise.all([
-      this.preflight(b),
-      runForTenant(b.route.tenantId, recheck),
-    ]);
-    if (!allowed) throw new Error('permission_revoked');
+    const { turn, actionId, dispatchAttemptId } = command.attempt;
+    // 首段写后、续段派发前都必须重新核验，不能用 resolveTarget 的结果代替。
+    // 只有存档明确落后且尚未调用签发事务，才允许连接等待后重新核验。
+    await this.checkAccess(b, command.attempt);
+    if (!(await this.archiveCurrent(b))) return 'archive_behind';
+    if (Date.now() >= Date.parse(until)) throw new Error('stale_permit');
+    beforeIssue();
     const { data, error } = await this.db
       .getSupabaseClient()
       .rpc('wecom_issue_permit', {
@@ -260,6 +256,7 @@ export class DesktopLedger {
       })
       .abortSignal(AbortSignal.timeout(3000));
     if (error || data !== true) throw new Error('permit_refused');
+    return 'issued';
   }
   async note(
     b: DesktopBinding,

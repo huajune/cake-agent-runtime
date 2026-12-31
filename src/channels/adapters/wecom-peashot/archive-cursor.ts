@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { setTimeout as wait } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { RedisService } from '@infra/redis/redis.service';
 import { corpIdSchema } from '@/types/wecom-channel';
 import { z } from 'zod';
@@ -46,7 +47,21 @@ const cooldown =
 
 @Injectable()
 export class ArchiveCursor {
+  private readonly checkpoints = new EventEmitter();
   constructor(private readonly redis: RedisService) {}
+  // 本进程提交空页时提前唤醒。跨进程仍定时复查，通知本身不能作为追平证据。
+  waitForCheckpoint(corp: string, revision: number, pollMs: number): Promise<void> {
+    const key = `${corp}/${revision}`;
+    return new Promise<void>((resolve) => {
+      const wake = () => {
+        clearTimeout(timer);
+        this.checkpoints.off(key, wake);
+        resolve();
+      };
+      const timer = setTimeout(wake, pollMs);
+      this.checkpoints.on(key, wake);
+    });
+  }
   async acquire(corp: string, revision = 1) {
     const k = keys(corp),
       owner = randomUUID();
@@ -124,6 +139,7 @@ export class ArchiveCursor {
           String(acquiredAt),
         ]);
         seq = next;
+        if (empty) this.checkpoints.emit(`${corp}/${revision}`);
       },
       failed: () => this.redis.eval(cooldown, k, [owner]),
       release: () => this.redis.eval(guard + "return redis.call('del',KEYS[2])", k, [owner]),
