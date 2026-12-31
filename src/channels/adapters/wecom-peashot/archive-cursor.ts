@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { setTimeout as wait } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { RedisService } from '@infra/redis/redis.service';
 import { corpIdSchema } from '@/types/wecom-channel';
 import { z } from 'zod';
@@ -34,7 +35,11 @@ const finish =
   redis.call('del',KEYS[5])
   if ARGV[5]=='1' then
     redis.call('del',KEYS[3])
-    redis.call('set',KEYS[6],ARGV[4]..'/'..ARGV[7],'PX',5000)
+    redis.call('set',KEYS[6],ARGV[4]..'/'..ARGV[7],'PX',12000)
+  elseif ARGV[5]=='2' and redis.call('get',KEYS[6])==(seq or '0')..'/'..ARGV[7] then
+    local ttl=redis.call('pttl',KEYS[6])
+    if ttl>0 then redis.call('set',KEYS[6],ARGV[4]..'/'..ARGV[7],'PX',ttl)
+    else redis.call('del',KEYS[6]) end
   else redis.call('del',KEYS[6]) end
   return 1
 `;
@@ -44,7 +49,21 @@ const cooldown =
 
 @Injectable()
 export class ArchiveCursor {
+  private readonly checkpoints = new EventEmitter();
   constructor(private readonly redis: RedisService) {}
+  // 本进程提交空页时提前唤醒。跨进程仍定时复查，通知本身不能作为追平证据。
+  waitForCheckpoint(corp: string, revision: number, pollMs: number): Promise<void> {
+    const key = `${corp}/${revision}`;
+    return new Promise<void>((resolve) => {
+      const wake = () => {
+        clearTimeout(timer);
+        this.checkpoints.off(key, wake);
+        resolve();
+      };
+      const timer = setTimeout(wake, pollMs);
+      this.checkpoints.on(key, wake);
+    });
+  }
   async acquire(corp: string, revision = 1) {
     const k = keys(corp),
       owner = randomUUID();
@@ -103,7 +122,12 @@ export class ArchiveCursor {
       },
       behind: () => check(guard + "redis.call('del',KEYS[6]); return 1"),
       renew: () => check(guard + "return redis.call('pexpire',KEYS[2],60000)"),
-      commit: async (next: string, empty: boolean, covered?: { seq: string; msgid: string }) => {
+      commit: async (
+        next: string,
+        empty: boolean,
+        covered?: { seq: string; msgid: string },
+        preserveFresh = false,
+      ) => {
         if (expired) throw new Error('archive_window_unverified');
         if (BigInt(uint64.parse(next)) < BigInt(seq) || empty !== (seq === next))
           throw new Error('archive_progress_invalid');
@@ -111,12 +135,13 @@ export class ArchiveCursor {
           seq,
           history ? '1' : '0',
           next,
-          empty ? '1' : '0',
+          empty ? '1' : preserveFresh ? '2' : '0',
           covered ? JSON.stringify(covered) : '',
           String(revision),
           String(acquiredAt),
         ]);
         seq = next;
+        if (empty) this.checkpoints.emit(`${corp}/${revision}`);
       },
       failed: () => this.redis.eval(cooldown, k, [owner]),
       release: () => this.redis.eval(guard + "return redis.call('del',KEYS[2])", k, [owner]),

@@ -38,6 +38,7 @@ import { WecomDirectoryController } from '@channels/gateway/routing/wecom-direct
 import { MessageIngressController } from '@channels/adapters/wecom-stride/ingress/message-ingress.controller';
 import { WecomDirectoryService } from '@biz/hosting-config/services/wecom-directory.service';
 import { HostingBindingsService } from '@biz/center-dashboard/hosting-bindings.service';
+import { SimpleMergeService } from '@channels/gateway/runtime/simple-merge.service';
 import { MessageProcessor } from '@channels/gateway/runtime/message.processor';
 import { MessageRuntimeConfigService } from '@channels/gateway/runtime/message-runtime-config.service';
 import { DurableReplyDeliveryService } from '@channels/gateway/delivery/durable-reply-delivery.service';
@@ -232,6 +233,8 @@ const source = {
       ),
     ),
   }),
+  archiveProfile: async (_c: unknown, q: { externalUserId: string; employeeUserId: string }) =>
+    (await (await source.api(_c, q)).customer()).detail,
   api: async (_c: unknown, q: { externalUserId: string; employeeUserId: string }) => ({
     archiveGrants: async (qs: { chatId: string }[]) => new Map(qs.map((q) => [q.chatId, 1])),
     profile: async () => (await source.api(_c, q)).customer(),
@@ -503,6 +506,21 @@ async function main() {
         process.kill(process.pid, 'SIGKILL');
       return value;
     };
+    // 保存与分派在生产中并行。仅这三个故障点指定先写库，再允许入队，
+    // 否则 Redis 可能先返回，导致强杀落在另一个边界。恢复进程不插桩。
+    if (['cache', 'before', 'pending'].includes(point)) {
+      const history = root.get(ChatSessionService);
+      const receive = history.receive.bind(history);
+      let writing: ReturnType<ChatSessionService['receive']>;
+      history.receive = (...args) => (writing = receive(...args));
+      const merge = root.get(SimpleMergeService);
+      const add = merge.addMessage.bind(merge);
+      merge.addMessage = async (message) => {
+        ensure(writing, 'history_not_started');
+        await writing;
+        return add(message);
+      };
+    }
     await worker.wake(c);
     ensure(point === 'resume', 'missed_fault');
     process.exit(0);
@@ -696,9 +714,13 @@ async function main() {
     ['hr04', 'hr05'].map((id) => bind(otherMember, 'standalone', id)),
   );
   ensure(results.filter((r) => !r.error).length === 1, 'member_conflict');
-  const winner = (await directory.read()).accounts.find(
-    (a) => a.channel === 'wecom-peashot' && a.memberId === otherMember,
-  ).imBotId;
+  // 绑定事务独立于后台同步。若共享了提交前发出的在途读取，下一次必须立即读到新绑定。
+  const boundBot = async () =>
+    (await directory.read()).accounts.find(
+      (a) => a.channel === 'wecom-peashot' && a.memberId === otherMember,
+    )?.imBotId;
+  const winner = (await boundBot()) ?? (await boundBot());
+  ensure(winner, 'member_binding_visible');
   const corp = d.corps[0];
   const shanghai = 'ww_demo_sh';
   if (mode === 'e2e') {

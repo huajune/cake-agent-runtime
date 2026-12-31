@@ -342,7 +342,13 @@ export class DesktopHost implements OnApplicationBootstrap, OnModuleDestroy {
       const until = Math.min(rotation.until, Date.parse(command.attempt.dispatchUntil));
       while (Date.now() < until && this.rotations.get(bot) === rotation) {
         c = this.online.get(bot);
-        if (c?.peer instanceof DesktopConnection && c.peer.available) break;
+        if (
+          c &&
+          c.expires - Date.now() > 65000 &&
+          c.peer instanceof DesktopConnection &&
+          c.peer.available
+        )
+          break;
         await sleep(50);
       }
       this.rotations.delete(bot);

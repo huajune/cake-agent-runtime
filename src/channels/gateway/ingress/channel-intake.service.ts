@@ -88,7 +88,21 @@ export class ChannelIntakeService {
     const route = m[VERIFIED_HOSTING_ROUTE];
     if (!route || route.connectionId !== m.connectionId || !envelope.safeParse(m).success)
       throw new ServiceUnavailableException('untrusted_inbound');
-    const d = await this.config.read();
+    const resolveTenant = () =>
+      this.tenants.resolve([
+        {
+          connectionId: route.connectionId,
+          botId: m.imBotId,
+          messageId: m.messageId,
+          at: Number(m.timestamp),
+          groupId: route.groupId,
+        },
+      ]);
+    // 存档已带内部账号，可并行核对目录和事件归属。Stride 要先将平台号映射到内部账号。
+    const [d, archiveTenants] = await Promise.all([
+      this.config.read(),
+      m.archive ? resolveTenant() : undefined,
+    ]);
     const platformId = m.imBotId;
     const matches = d.accounts.filter(
       (x) => x.imBotId === platformId || (!m.archive && x.strideBotId === platformId),
@@ -110,15 +124,7 @@ export class ChannelIntakeService {
       m.imBotId = a.imBotId;
       m.botUserId = a.employeeUserId;
     }
-    const [tenant] = await this.tenants.resolve([
-      {
-        connectionId: route.connectionId,
-        botId: m.imBotId,
-        messageId: m.messageId,
-        at: Number(m.timestamp),
-        groupId: route.groupId,
-      },
-    ]);
+    const [tenant] = archiveTenants ?? (await resolveTenant());
 
     const c = d.corps.find((x) => x.corpId === (m.archive?.corpId ?? a?.corpId));
     if (a && !m.archive && m.orgId !== 'group_callback_org' && m.orgId !== a.corpId) {

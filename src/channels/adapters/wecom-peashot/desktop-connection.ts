@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { Logger } from '@nestjs/common';
 import { REPLY_SEGMENT_PRECHECK_PENDING } from '@biz/action-execution/action-execution.types';
 import { z } from 'zod';
 import type { DesktopReceipt, TextCommand } from '../../gateway/contracts/channel-adapter';
@@ -6,6 +7,7 @@ import { ReplySendError } from '../../gateway/delivery/reply-send-error';
 import type { DesktopWire, DesktopPeer } from './desktop-wss';
 import {
   ArchiveNotCurrentError,
+  type CachedCustomer,
   DesktopContactSession,
   type DesktopTarget,
   desktopId,
@@ -50,19 +52,23 @@ type Pending = {
   timer: NodeJS.Timeout;
   phase: 'preparing' | 'issuing' | 'committed';
   permit?: string;
+  preissued?: boolean;
+  preparedReplied?: boolean;
   until: string;
 };
 const refused = (reason: string) => new ReplySendError(false, false, reason);
-const ARCHIVE_WAIT_MS = 4000;
+const ARCHIVE_WAIT_MS = 12000;
 const ARCHIVE_POLL_MS = 250;
 
 /** v4 独立校验，拒绝测试帧。只接纳当前许可对应且已入账的回执。 */
 export class DesktopConnection implements DesktopPeer {
+  private readonly logger = new Logger(DesktopConnection.name);
   private ready = false;
   private hosting = false;
   private closed = false;
   private sending?: Promise<DesktopReceipt>;
   private rotating = false;
+  private turnCustomer?: { turnId: string; cache: { value?: CachedCustomer } };
   private readonly completed = new Map<string, string>();
   get available() {
     return this.ready && !this.closed && !this.sending;
@@ -70,6 +76,7 @@ export class DesktopConnection implements DesktopPeer {
   rotate() {
     if (!this.available) return false;
     this.rotating = true;
+    this.ready = false;
     this.wire.disconnect(4001);
     return true;
   }
@@ -101,14 +108,15 @@ export class DesktopConnection implements DesktopPeer {
       this.wire.disconnect();
       return;
     }
+    const receivedAt = performance.now();
     this.serial = this.serial
-      .then(() => this.process(raw))
+      .then(() => this.process(raw, receivedAt))
       .catch(() => {
         this.close();
         this.wire.disconnect();
       });
   }
-  private async process(raw: unknown) {
+  private async process(raw: unknown, receivedAt: number) {
     const msg = desktopDeviceFrame.parse(raw);
     if (
       this.closed ||
@@ -116,12 +124,13 @@ export class DesktopConnection implements DesktopPeer {
       scope.keyof().options.some((k) => this.id[k] !== msg[k])
     )
       throw new Error('session_mismatch');
-    await this.ledger.current(this.binding);
+    // prepared 先核对会话和尝试，随后在签发前与行动许可并行实时核验绑定。
+    if (msg.type !== 'task.prepared') await this.ledger.current(this.binding);
     if (this.closed) return;
     if (Date.now() >= this.expires) throw new Error('desktop_expired');
     if (msg.type === 'device.register' && !this.contact) {
       const { employeeUserId: _, ...bound } = this.binding.grant;
-      // 复用只读联系人核验器，写权限只由本连接上的 task.commit 提供。
+      // 复用只读联系人核验器，写权限只由本连接上的独立分段许可提供。
       this.contact = new DesktopContactSession(
         this.binding.grant,
         {
@@ -166,27 +175,34 @@ export class DesktopConnection implements DesktopPeer {
     )
       throw new Error('unmatched_attempt');
     if (msg.type === 'task.prepared') {
+      // 兼容能忽略扩展字段的旧 v4。所有执行器都消费随帧许可后可删除这条分支。
+      if (
+        p.phase === 'committed' &&
+        p.permit &&
+        p.command.attempt.index >= 1 &&
+        !p.preparedReplied
+      ) {
+        this.replyCommit(p);
+        return;
+      }
       if (p.phase !== 'preparing') throw new Error('permit_consumed');
       p.phase = 'issuing';
-      const permit = randomUUID();
-      await this.ledger.permit(this.binding, p.command, this.id.sessionId, permit, p.until);
-      await this.ledger.preflight(this.binding);
-      if (this.closed || p !== this.pending || !this.ready || Date.parse(p.until) <= Date.now())
+      p.permit = await this.issuePermit(p.command, p.until, receivedAt, p);
+      if (this.closed || this.pending !== p || Date.now() >= Date.parse(p.until))
         throw new Error('stale_permit');
-      p.permit = permit;
       p.phase = 'committed';
-      this.wire.send({
-        ...this.id,
-        type: 'task.commit',
-        permitId: permit,
-        externalRequestId: msg.externalRequestId,
-        dispatchAttemptId: msg.dispatchAttemptId,
-        dispatchUntil: p.until,
-      });
+      this.replyCommit(p);
       return;
     }
+    // 兼容忽略续段随帧许可的旧 v4：在未走 task.prepared 握手前的 not_sent 允许省略 permitId。
+    // 所有执行器都消费随帧许可后与上方 task.prepared 兼容分支一并删除。
+    const legacyPrePreparedNotSent =
+      p.preissued === true &&
+      !p.preparedReplied &&
+      msg.outcome === 'not_sent' &&
+      msg.permitId === undefined;
     if (
-      msg.permitId !== p.permit ||
+      (!legacyPrePreparedNotSent && msg.permitId !== p.permit) ||
       (msg.outcome === 'ui_observed' && (p.phase !== 'committed' || !msg.draftTouched))
     )
       throw new Error('invalid_permit');
@@ -213,7 +229,7 @@ export class DesktopConnection implements DesktopPeer {
     });
     try {
       while (Date.now() + ARCHIVE_POLL_MS < until) {
-        await new Promise<void>((resolve) => setTimeout(resolve, ARCHIVE_POLL_MS));
+        await this.ledger.waitForCheckpoint(this.binding, ARCHIVE_POLL_MS);
         if (this.closed || !this.ready) throw refused('desktop_revoked');
         if (Date.now() >= until) return false;
         if (await Promise.race([this.ledger.archiveCurrent(this.binding), expired]))
@@ -224,9 +240,91 @@ export class DesktopConnection implements DesktopPeer {
       clearTimeout(timer);
     }
   }
+  private replyCommit(p: Pending): void {
+    p.preparedReplied = true;
+    this.wire.send({
+      ...this.id,
+      type: 'task.commit',
+      permitId: p.permit,
+      externalRequestId: p.command.externalRequestId,
+      dispatchAttemptId: p.command.attempt.dispatchAttemptId,
+      dispatchUntil: p.until,
+    });
+  }
+  private async issuePermit(
+    command: TextCommand,
+    dispatchUntil: string,
+    receivedAt: number,
+    pending?: Pending,
+  ): Promise<string> {
+    const preissued = !pending;
+    let committed = false;
+    const permit = randomUUID();
+    const until = Math.min(Date.parse(dispatchUntil), this.expires);
+    const active = () =>
+      this.ready && !this.closed && pending === this.pending && Date.now() < until;
+    const started = performance.now();
+    let archiveWaitMs = 0;
+    let retryUntil: number | undefined;
+    let issuingAt: number | undefined;
+    let issuedAt: number | undefined;
+    const beforeIssue = () => {
+      if (!active()) throw new Error('stale_permit');
+      issuingAt = performance.now();
+    };
+    try {
+      while (active()) {
+        const result = await this.ledger.permit(
+          this.binding,
+          command,
+          this.id.sessionId,
+          permit,
+          dispatchUntil,
+          beforeIssue,
+        );
+        if (result === 'issued') {
+          issuedAt = performance.now();
+          // 签发后重新读取成员、绑定和开托状态。失效时绝不发 commit，也不再签发。
+          await this.ledger.current(this.binding, true);
+          if (!active()) throw new Error('stale_permit');
+          committed = true;
+          return permit;
+        }
+        if (result !== 'archive_behind' || !active()) throw new Error('stale_permit');
+        if (preissued && retryUntil !== undefined)
+          throw new ArchiveNotCurrentError('archive_not_current');
+        retryUntil ??= Math.min(Date.now() + ARCHIVE_WAIT_MS, until - 1000);
+        const waiting = performance.now();
+        try {
+          if (!(await this.waitForArchive(retryUntil)))
+            throw new ArchiveNotCurrentError('archive_not_current');
+        } finally {
+          archiveWaitMs += performance.now() - waiting;
+        }
+      }
+      throw new Error('stale_permit');
+    } finally {
+      const end = performance.now();
+      this.logger.log({
+        event: 'desktop_permit_timing',
+        segment: command.attempt.index,
+        preissued,
+        committed,
+        queueMs: Math.round(started - receivedAt),
+        archiveWaitMs: Math.round(archiveWaitMs),
+        checkMs: Math.round((issuingAt ?? issuedAt ?? end) - started - archiveWaitMs),
+        issueMs: issuingAt === undefined ? 0 : Math.round((issuedAt ?? end) - issuingAt),
+        postCheckMs: issuedAt === undefined ? 0 : Math.round(end - issuedAt),
+        totalMs: Math.round(end - receivedAt),
+      });
+    }
+  }
   private async resolveTarget(command: TextCommand): Promise<DesktopTarget> {
     const { turn, index, dispatchUntil } = command.attempt;
     let retryUntil: number | undefined;
+    if (this.turnCustomer?.turnId !== turn.logicalTurnId)
+      this.turnCustomer = { turnId: turn.logicalTurnId, cache: {} };
+    const customerCache = this.turnCustomer.cache;
     for (;;) {
       try {
         const message = await this.ledger.input(this.binding, turn.chatId);
@@ -240,12 +338,13 @@ export class DesktopConnection implements DesktopPeer {
           turn,
           message,
           turn.recovery.replySegments.slice(0, index),
+          customerCache,
         );
-        await this.ledger.preflight(this.binding);
+        await this.ledger.preflight(this.binding, command.attempt);
         return target;
       } catch (error) {
         if (!(error instanceof ArchiveNotCurrentError)) throw error;
-        // 所有派单前检查共享首次落后起的窗口。追平后重读绑定、来信和会话末尾。
+        // 所有派单前检查共享首次落后起的窗口。追平后复读绑定、来信和会话末尾，同段内复用已核验头像避免重复下载。
         retryUntil ??= Math.min(
           Date.now() + ARCHIVE_WAIT_MS,
           Date.parse(dispatchUntil),
@@ -274,11 +373,13 @@ export class DesktopConnection implements DesktopPeer {
         60000,
         this.expires - Date.now(),
       );
-      if (!(remaining > 0) || !this.ready || this.closed || !(await command.attempt.recheck()))
-        throw refused('desktop_revoked');
+      if (!(remaining > 0) || !this.ready || this.closed) throw refused('desktop_revoked');
       const until = new Date(
         Math.min(Date.parse(dispatchUntil), Date.now() + remaining, this.expires),
       ).toISOString();
+      // 首段等写稿完成，续发在派发前签发。没有下发就不进入等待回执的状态。
+      const permit =
+        index >= 1 ? await this.issuePermit(command, until, performance.now()) : undefined;
       if (this.closed || !this.ready || Date.parse(until) <= Date.now())
         throw refused('desktop_expired');
       return await new Promise<DesktopReceipt>((resolve, reject) => {
@@ -287,13 +388,16 @@ export class DesktopConnection implements DesktopPeer {
           resolve,
           reject,
           until,
-          phase: 'preparing',
+          phase: permit ? 'committed' : 'preparing',
+          permit,
+          preissued: Boolean(permit),
           timer: setTimeout(() => this.wire.disconnect(), Date.parse(until) - Date.now()).unref(),
         };
         try {
           this.wire.send({
             ...this.id,
             type: 'task.dispatch',
+            ...(permit && { permitId: permit }),
             externalRequestId: command.externalRequestId,
             dispatchAttemptId,
             dispatchUntil: until,
@@ -368,6 +472,7 @@ export class DesktopConnection implements DesktopPeer {
         /* 换绑已使旧版本失效，异常断电由数据库租期限制。 */
       });
     this.ready = false;
+    this.turnCustomer = undefined;
     clearTimeout(this.timer);
     this.contact?.close();
     const p = this.pending;

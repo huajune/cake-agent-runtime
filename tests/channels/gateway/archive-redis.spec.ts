@@ -231,6 +231,7 @@ const port = Number(process.env.TEST_WECOM_REDIS_PORT);
       verifyRevision: async () => {
         if (fault === 'rotation') throw new Error('archive_credentials_changed');
       },
+      archiveProfile: async () => (await (await source.api()).profile()).detail,
       api: async () => ({
         archiveGrants: async (qs: { chatId: string }[]) =>
           new Map(qs.map((q) => [q.chatId, fault === 'consent' ? 6000 : 1000])),
@@ -329,6 +330,7 @@ const port = Number(process.env.TEST_WECOM_REDIS_PORT);
         employees: async () => new Set<string>(),
         page,
         verifyRevision: async () => {},
+        archiveProfile: async () => (await (await source.api()).profile()).detail,
         api: async () => ({
           archiveGrants: async (qs: { chatId: string }[]) => new Map(qs.map((q) => [q.chatId, 1])),
           profile: async () => ({
@@ -494,6 +496,8 @@ const port = Number(process.env.TEST_WECOM_REDIS_PORT);
         seen.push(seq);
         return { rows, revision: 'r', excludedEmployees: ['excluded'] };
       },
+      archiveProfile: async (_c: unknown, q: Parameters<typeof profile>[0]) =>
+        (await profile(q)).detail,
       api: async (_c: unknown, q: Parameters<typeof profile>[0]) => ({
         archiveGrants,
         profile: () => profile(q),
@@ -519,6 +523,104 @@ const port = Number(process.env.TEST_WECOM_REDIS_PORT);
       seq: '101',
       historyOnly: false,
     });
+    await reader.onModuleDestroy();
+  });
+
+  it('非空无关存档页保留原剩余新鲜度 TTL，不会在未追平时不断续期', async () => {
+    const id = 'keep-ttl';
+    const freshKey = prefix + 'wecom:archive:fresh:{' + id + '}';
+    const one = await cursor.acquire(id);
+    await one.commit('50', false);
+    await one.commit('50', true);
+    await one.release();
+    await client.pexpire(freshKey, 3000);
+    const beforeTtl = await client.pttl(freshKey);
+    expect(beforeTtl).toBeGreaterThan(0);
+    expect(beforeTtl).toBeLessThanOrEqual(3000);
+    const two = await cursor.acquire(id);
+    await two.commit('55', false, undefined, true);
+    await two.release();
+    const afterTtl = await client.pttl(freshKey);
+    expect(afterTtl).toBeGreaterThan(0);
+    expect(afterTtl).toBeLessThanOrEqual(beforeTtl);
+    expect(await client.get(freshKey)).toBe('55/1');
+  });
+
+  it('Disagree 会话的客户资料预取失败不阻塞同页其他已同意会话提交', async () => {
+    const id = 'disagree-prefetch';
+    const c = {
+      name: 'disagree-prefetch',
+      corpId: id,
+      credentialRef: 'key',
+      archiveConnectionId: 'conn',
+      revision: 1,
+    };
+    const a = {
+      corpId: id,
+      employeeUserId: 'employee',
+      imBotId: 'b',
+      tenantId: 'org',
+      archiveVerified: true,
+      channel: 'wecom-peashot',
+      memberId: 'fixture',
+      memberActive: true,
+      revision: 1,
+    };
+    const one = await cursor.acquire(id);
+    await one.commit('200', false);
+    await one.commit('200', true);
+    await one.release();
+    const row = (n: number, from: string) => ({
+      seq: String(n),
+      msgid: 'dp-' + n,
+      from,
+      tolist: ['employee'],
+      roomid: '',
+      action: 'send',
+      msgtype: 'text',
+      msgtime: 5000 + n,
+      text: { content: 'fixture' },
+    });
+    const archiveGrants = jest.fn(
+      async (q: { chatId: string; externalUserId: string }[]) =>
+        new Map(q.map((p) => [p.chatId, p.externalUserId === 'refused' ? null : 1000])),
+    );
+    const archiveProfile = jest.fn(async (_c: unknown, q: { externalUserId: string }) => {
+      if (q.externalUserId === 'refused') throw new Error('wecom_customer_unverified');
+      return {
+        external_contact: {
+          type: 1,
+          avatar: 'https://p.qlogo.cn/demo',
+          name: 'test',
+          external_userid: q.externalUserId,
+        },
+        follow_user: [{ userid: 'employee' }],
+      };
+    });
+    const source = {
+      employees: async () => new Set<string>(),
+      page: async (_corp: unknown, seq: string) => ({
+        rows: seq === '200' ? [row(201, 'refused'), row(202, 'agreed')] : [],
+        revision: 'r',
+        excludedEmployees: [],
+      }),
+      archiveProfile,
+      api: async () => ({ archiveGrants }),
+      verifyRevision: async () => {},
+    };
+    const gateway = { accept: jest.fn() };
+    const reader = new ArchiveSync(
+      { get: () => 'true' } as never,
+      { read: async () => ({ corps: [c], accounts: [a] }) } as never,
+      cursor,
+      source as never,
+      gateway as never,
+    );
+    await reader.wake(c);
+    expect(await client.get(key(id))).toBe('202');
+    expect(await cursor.fresh(id)).toBe(true);
+    expect(gateway.accept).toHaveBeenCalledTimes(1);
+    expect(gateway.accept.mock.calls[0][0].archive.seq).toBe('202');
     await reader.onModuleDestroy();
   });
 });
