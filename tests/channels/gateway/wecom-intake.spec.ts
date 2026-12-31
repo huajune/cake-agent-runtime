@@ -7,7 +7,7 @@ import { ChatMessageRepository } from '@biz/message/repositories/chat-message.re
 import { ChatSessionService } from '@biz/message/services/chat-session.service';
 import { identify, officialMessage } from '@channels/adapters/wecom-peashot/archive-message';
 import { ArchiveSync } from '@channels/adapters/wecom-peashot/archive-sync.service';
-import { OfficialApi } from '@channels/adapters/wecom-peashot/official-api';
+import { NOT_EXTERNAL_CONTACT, OfficialApi } from '@channels/adapters/wecom-peashot/official-api';
 import type { ContactQuery } from '@channels/adapters/wecom-peashot/desktop-contact';
 import {
   directorySchema,
@@ -225,6 +225,7 @@ function services() {
 
 const token = { errcode: 0, access_token: 'fixture', expires_in: 7200 };
 const missing = { errcode: 84061, errmsg: 'not external contact' };
+const emptyFollowers = { ...missing, follow_user: [] };
 const visible = {
   errcode: 0,
   external_contact: {
@@ -245,10 +246,17 @@ it('客户详情仅首页明确的数字 84061 可供存档使用，桌面核验
   };
   const api = (...responses: unknown[]) =>
     new OfficialApi(target, secrets, async () => Response.json(responses.shift()));
-  await expect(api(token, missing).customer()).rejects.toThrow('wecom_customer_unverified');
+  for (const response of [missing, emptyFollowers]) {
+    await expect(api(token, response).profile()).resolves.toEqual({ detail: NOT_EXTERNAL_CONTACT });
+    await expect(api(token, response).customer()).rejects.toThrow('wecom_customer_unverified');
+  }
   for (const pages of [
     [missing],
     [token, { ...visible, next_cursor: 'more' }, missing],
+    [token, { ...visible, next_cursor: 'more' }, emptyFollowers],
+    [token, { ...missing, follow_user: visible.follow_user }],
+    [token, { ...missing, follow_user: null }],
+    [token, { ...emptyFollowers, external_contact: visible.external_contact }],
     [token, { ...visible, errcode: 84061 }],
     [token, { errcode: '84061' }],
     [token, { errcode: 48002 }],
@@ -258,7 +266,7 @@ it('客户详情仅首页明确的数字 84061 可供存档使用，桌面核验
     await expect(api(...pages).profile()).rejects.toThrow('wecom_customer_unverified');
 });
 
-function archiveFixture() {
+function archiveFixture(beforeGrants?: () => Promise<void>) {
   const s = services();
   const corp = s.d.corps[0];
   const rows = Array.from({ length: 17 }, (_, i) => ({
@@ -279,12 +287,14 @@ function archiveFixture() {
     status_change_time: 1,
   }));
   const employees = new Set(['hr01']);
-  const profile = jest.fn((id: string) => (id === 'gone' ? missing : visible));
+  const profile = jest.fn((id: string): unknown => (id === 'gone' ? emptyFollowers : visible));
   const request: typeof fetch = async (url) => {
     const { pathname, searchParams } = new URL(String(url));
     if (pathname.endsWith('/gettoken')) return Response.json(token);
-    if (pathname.endsWith('/check_single_agree'))
+    if (pathname.endsWith('/check_single_agree')) {
+      await beforeGrants?.();
       return Response.json({ errcode: 0, agreeinfo: agree });
+    }
     if (pathname.endsWith('/externalcontact/get'))
       return Response.json(profile(searchParams.get('external_userid')));
     throw new Error('unexpected_request');
@@ -301,9 +311,10 @@ function archiveFixture() {
       lease.seq = seq;
     }),
   };
+  const read = jest.fn(async () => s.d);
   const sync = new ArchiveSync(
     { get: () => 'true' } as never,
-    { read: async () => s.d } as never,
+    { read } as never,
     { acquire: async () => lease, fresh: async () => true } as never,
     {
       page: async () => ({
@@ -314,11 +325,61 @@ function archiveFixture() {
       employees: async () => employees,
       verifyRevision: async () => {},
       api: async (_c: unknown, q: ContactQuery) => new OfficialApi(q, secrets, request),
+      archiveProfile: async (_c: unknown, q: ContactQuery) =>
+        (await new OfficialApi(q, secrets, request).profile()).detail,
     } as never,
     s.gateway,
   );
-  return { ...s, rows, agree, employees, profile, lease, run: () => sync.wake(corp) };
+  return { ...s, rows, agree, employees, profile, lease, read, run: () => sync.wake(corp) };
 }
+
+it('同意核验在途时并发获取各会话资料，授权未返回前不入库、不提交游标', async () => {
+  let release: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const started = jest.fn(() => gate);
+  const { run, profile, lease, db } = archiveFixture(started);
+  const done = run();
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(started).toHaveBeenCalledTimes(1);
+  expect(profile).toHaveBeenCalledTimes(2);
+  expect(db.size).toBe(0);
+  expect(lease.commit).not.toHaveBeenCalled();
+  release();
+  await done;
+  expect(lease.failed).not.toHaveBeenCalled();
+  expect(lease.seq).toBe('17');
+});
+
+it('存档只有一条己方消息也要先置为落后，入库后继续拉到空页才允许签发', async () => {
+  const { rows, agree, lease, profile, db, run, enqueue } = archiveFixture();
+  rows.splice(1);
+  Object.assign(rows[0], { from: 'hr01', tolist: ['visible'] });
+  agree.shift();
+  await run();
+  expect(lease.failed).not.toHaveBeenCalled();
+  expect(lease.behind).toHaveBeenCalledTimes(1);
+  expect(lease.behind.mock.invocationCallOrder[0]).toBeLessThan(
+    profile.mock.invocationCallOrder[0],
+  );
+  expect(lease.commit.mock.calls).toEqual([
+    ['1', false, undefined],
+    ['1', true, undefined],
+  ]);
+  expect(db.size).toBe(1);
+  expect(enqueue).not.toHaveBeenCalled();
+});
+
+it('空页只在拉取前和提交前各查一次目录，提交前撤销凭据仍然阻止追平', async () => {
+  const { rows, lease, read, d, run } = archiveFixture();
+  rows.splice(0);
+  read.mockResolvedValueOnce(d).mockResolvedValueOnce({ ...d, corps: [] });
+  await run();
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(lease.failed).toHaveBeenCalledTimes(1);
+  expect(lease.commit).not.toHaveBeenCalled();
+});
 
 it('已许可单聊遇到 84061 只存历史，同页其余客户正常处理，资料恢复重放不追发', async () => {
   const { db, run, profile, lease, enqueue } = archiveFixture();
@@ -358,7 +419,7 @@ it('已许可单聊遇到 84061 只存历史，同页其余客户正常处理，
   expect(enqueue).toHaveBeenCalledTimes(1);
 });
 
-it('员工、外部双方、同意时间或资料错误码不能核实时整页保留，明确拒绝时不查资料不存正文', async () => {
+it('员工、外部双方、同意时间或资料错误码不能核实时整页保留，同意检查返回拒绝时丢弃并行读取的资料且不存正文', async () => {
   for (const scenario of ['staff', 'pair', 'late', 'profile', 'denied']) {
     const { db, run, employees, agree, rows, lease, profile } = archiveFixture();
     if (scenario === 'staff') {
@@ -372,7 +433,8 @@ it('员工、外部双方、同意时间或资料错误码不能核实时整页�
     if (scenario === 'denied') agree[0].agree_status = 'Disagree';
     await run();
     if (scenario === 'denied') {
-      expect(profile.mock.calls).toEqual([['visible']]);
+      expect(profile).toHaveBeenCalledTimes(2);
+      expect([...db.values()].map((m) => m.external_user_id)).toEqual(['visible']);
       expect(db.size).toBe(1);
       expect(lease.seq).toBe('17');
     } else {
@@ -729,6 +791,22 @@ it('开关读取失败仍保存，恢复后不追发。已迁移的小组回调�
   group[VERIFIED_HOSTING_ROUTE].verifiedCorpId = d.corps[2].corpId;
   await gateway.accept(group);
   expect(enqueue.mock.calls[0][0].orgId).toBe(d.corps[2].corpId);
+});
+
+it('目录只合并在途 RPC，完成或失败后立即回源', async () => {
+  const data = directory();
+  const abortSignal = jest.fn().mockResolvedValue({ data });
+  const rpc = jest.fn(() => ({ abortSignal }));
+  const reader = new WecomDirectoryService({ getSupabaseClient: () => ({ rpc }) } as never);
+  const first = reader.read();
+  expect(reader.read()).toBe(first);
+  await first;
+  expect(rpc).toHaveBeenCalledTimes(1);
+  abortSignal.mockRejectedValueOnce(new Error('offline'));
+  await expect(reader.read()).rejects.toThrow('offline');
+  await reader.read();
+  expect(rpc).toHaveBeenCalledTimes(3);
+  expect(rpc).toHaveBeenCalledWith('wecom_channel_directory');
 });
 
 it.each(['table', 'bot', 'credential', 'member', 'corp'])(

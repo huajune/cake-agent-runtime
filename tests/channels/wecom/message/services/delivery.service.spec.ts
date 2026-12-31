@@ -3,6 +3,8 @@ import { HttpRequestError } from '@infra/client-http/http-request-error';
 import { ProviderBusinessError } from '@infra/client-http/provider-business-error';
 import { Test, TestingModule } from '@nestjs/testing';
 import { MessageDeliveryService } from '@channels/gateway/delivery/delivery.service';
+import { DurableReplyDeliveryService } from '@channels/gateway/delivery/durable-reply-delivery.service';
+import type { ReplyTurn } from '@biz/reply-execution/reply-execution.types';
 import { StrideAdapter } from '@channels/adapters/wecom-stride/stride.adapter';
 import { ChannelRouter } from '@channels/gateway/routing/channel-router';
 import { MessageTrackingService } from '@biz/monitoring/services/tracking/message-tracking.service';
@@ -561,4 +563,84 @@ describe('MessageDeliveryService', () => {
       deliveredSegments: 1,
     });
   });
+
+  it('PeaShot 正常连发两段，即使 Stride 设置较长也不计算或等待打字时间', async () => {
+    mockTypingPolicyService.calculateDelay.mockReturnValue(10000);
+    const send = jest.spyOn(service['router'], 'sendText').mockResolvedValue(undefined);
+    const result = await service.deliverReply(
+      { content: '第一段\n\n第二段' },
+      { ...deliveryContext, connectionId: 'wecom-peashot-test' },
+      false,
+    );
+    expect(result.deliveredSegments).toBe(2);
+    expect(send.mock.calls.map(([, command]) => command.text)).toEqual(['第一段', '第二段']);
+    expect(mockTypingPolicyService.calculateDelay).not.toHaveBeenCalled();
+    expect(service['sleep']).not.toHaveBeenCalled();
+  });
+
+  it('PeaShot 分段不计算打字时间，仍在第二段前检查暂停', async () => {
+    mockTypingPolicyService.calculateDelay.mockReturnValue(10000);
+    mockActionPermitService.evaluate
+      .mockResolvedValueOnce({ allowed: true })
+      .mockResolvedValueOnce({ allowed: true })
+      .mockResolvedValueOnce({ allowed: false, reason: 'hosting_paused' });
+    const send = jest.spyOn(service['router'], 'sendText').mockResolvedValue(undefined);
+    const result = await service.deliverReply(
+      { content: '第一段\n\n第二段' },
+      { ...deliveryContext, connectionId: 'wecom-peashot-test' },
+      false,
+    );
+    expect(result).toMatchObject({ deliveredSegments: 1, skipReason: 'hosting_paused' });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(mockTypingPolicyService.calculateDelay).not.toHaveBeenCalled();
+    expect(service['sleep']).not.toHaveBeenCalled();
+  });
+
+  it('PeaShot 恢复已审核的多段回复时不读取打字设置', async () => {
+    const turn = {
+      accountId: 'bot',
+      logicalTurnId: 'turn',
+      recovery: { replySegments: ['第一段', '第二段'] },
+    } as ReplyTurn;
+    const durable = new DurableReplyDeliveryService(
+      { settle: jest.fn().mockResolvedValue(turn) } as never,
+      null,
+      null,
+      null,
+      null,
+    );
+    const send = jest.spyOn(durable, 'sendOrdinarySegment').mockResolvedValue(undefined);
+    const delivery = new MessageDeliveryService(
+      null,
+      null,
+      mockTypingPolicyService as never,
+      null,
+      null,
+      durable,
+    );
+    await delivery.resumeDelivery(turn, {
+      ...deliveryContext,
+      connectionId: 'wecom-peashot-test',
+      resolveToken: async () => '',
+    });
+    expect(send.mock.calls.map((call) => call[3])).toEqual([0, 1]);
+    expect(mockTypingPolicyService.calculateDelay).not.toHaveBeenCalled();
+  });
+
+  it.each([STRIDE_PRIMARY_CONNECTION, undefined])(
+    'Stride 和旧请求保留打字间隔 %s',
+    async (connectionId) => {
+      mockTypingPolicyService.calculateDelay.mockImplementation((_t: string, first: boolean) =>
+        first ? 0 : 2500,
+      );
+      await service.deliverReply(
+        { content: '第一段\n\n第二段' },
+        { ...deliveryContext, connectionId },
+        false,
+      );
+      expect(mockMessageSenderService.sendMessage).toHaveBeenCalledTimes(2);
+      expect(service['sleep']).toHaveBeenCalledTimes(1);
+      expect(service['sleep']).toHaveBeenCalledWith(2500);
+    },
+  );
 });

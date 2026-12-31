@@ -56,8 +56,8 @@ const numberConfigMeta: Record<NumberConfigKey, NumberConfigMeta> = {
   },
   typingSpeedCharsPerSec: {
     key: 'typingSpeedCharsPerSec',
-    label: '打字速度',
-    description: '模拟真人打字节奏。',
+    label: 'Stride 打字速度',
+    description: '按后续每段的字数计算模拟打字时间。',
     unit: '字符/秒',
     min: 1,
     max: 50,
@@ -65,8 +65,8 @@ const numberConfigMeta: Record<NumberConfigKey, NumberConfigMeta> = {
   },
   paragraphGapMs: {
     key: 'paragraphGapMs',
-    label: '段落间隔',
-    description: '多段回复之间的停顿。',
+    label: 'Stride 段落间隔',
+    description: '多段回复之间的最短模拟等待时间。',
     unit: 'ms',
     min: 0,
     max: 10000,
@@ -780,7 +780,9 @@ export default function Config() {
                   回复节奏
                   {renderSectionModeBadge('save')}
                 </h3>
-                <p className={styles.moduleDescription}>回复偏速度还是偏推理，以及发送节奏。</p>
+                <p className={styles.moduleDescription}>
+                  打字速度和段落间隔仅对 Stride 生效。PeaShot 每段核验通过后直接发送。
+                </p>
               </div>
             </div>
 

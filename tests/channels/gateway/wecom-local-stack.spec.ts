@@ -365,9 +365,23 @@ const redisPort = Number(process.env.TEST_WECOM_REDIS_PORT);
           },
         } as unknown as TextCommand;
         const dispatch = () => runForTenant('henan', () => router.sendText('archive1', cmd));
+        // 无关员工的存档页使首次派单检查失效，随后读到空页。同一尝试须能继续。
+        const page = await cursor.acquire('org1');
+        await page.behind();
+        const readFresh = cursor.fresh.bind(cursor);
+        const firstCheck = jest
+          .spyOn(cursor, 'fresh')
+          .mockImplementationOnce(async (corp, revision) => {
+            const fresh = await readFresh(corp, revision);
+            await page.commit(page.seq, true);
+            await page.release();
+            return fresh;
+          });
         const outcome = dispatch().catch((e) => e);
         const frame = await Promise.race([next(), outcome]);
         expect(frame).toMatchObject({ type: 'task.dispatch', task: { text } });
+        await expect(firstCheck.mock.results[0].value).resolves.toBe(false);
+        firstCheck.mockRestore();
         const ids = { externalRequestId: req, dispatchAttemptId: attempt };
         send({ ...ids, type: 'task.prepared', draftMatches: true, targetMatches: true });
         const permit = await Promise.race([next(), outcome]);
@@ -876,9 +890,9 @@ const redisPort = Number(process.env.TEST_WECOM_REDIS_PORT);
             page,
             employees: async () => new Set(['hr01']),
             verifyRevision: async () => {},
+            archiveProfile: async () => (await profile()).detail,
             api: async () => ({
               archiveGrants: grants,
-              profile,
             }),
           } as never,
           gateway,

@@ -22,7 +22,7 @@ describe('ActionPermitService', () => {
     strideRevision: 123,
     hostingEnabled: true,
   };
-  const directory = { read: async () => ({ accounts: [account], corps: [] }) };
+  const directory = { read: jest.fn() };
   const blacklist = { matchBlacklisted: jest.fn() };
   const bots = { getConfiguredBotList: jest.fn() };
   let service: ActionPermitService;
@@ -37,6 +37,7 @@ describe('ActionPermitService', () => {
   beforeEach(() => {
     jest.resetAllMocks();
     service = createService();
+    directory.read.mockResolvedValue({ accounts: [account], corps: [] });
     hosting.getChatPause.mockResolvedValue({ paused: false });
     config.getAiReplyEnabled.mockResolvedValue(true);
     config.getAgentReplyConfig.mockResolvedValue({ reengagementEnabled: true });
@@ -93,16 +94,45 @@ describe('ActionPermitService', () => {
     bots.getConfiguredBotList.mockRejectedValue(new Error('unavailable'));
     expect(await service.evaluate(input)).toMatchObject({ reason: 'permit_unavailable' });
   });
-  it.each(['disabled', 'unavailable'])(
-    'prioritizes blacklist when the switch is %s',
-    async (state) => {
-      blacklist.matchBlacklisted.mockResolvedValue({ target_id: 'candidate' });
-      if (state === 'disabled') config.getAiReplyEnabled.mockResolvedValue(false);
-      else config.getAiReplyEnabled.mockRejectedValue(new Error('offline'));
-      expect(await service.evaluate(input)).toMatchObject({ reason: 'candidate_blacklisted' });
-      expect(config.getAiReplyEnabled).not.toHaveBeenCalled();
-    },
-  );
+  it('四项实时读在首个等待前启动，按暂停、黑名单、全局和账号次序裁决', async () => {
+    hosting.getChatPause.mockResolvedValueOnce({ paused: true, expiresAt: 17 });
+    blacklist.matchBlacklisted.mockResolvedValueOnce(true).mockResolvedValueOnce(true);
+    config.getAiReplyEnabled.mockResolvedValue(false);
+    directory.read.mockResolvedValue({ accounts: [], corps: [] });
+    const pending = service.evaluate(input);
+    for (const read of [
+      hosting.getChatPause,
+      blacklist.matchBlacklisted,
+      config.getAiReplyEnabled,
+      directory.read,
+    ])
+      expect(read).toHaveBeenCalledTimes(1);
+    expect(await pending).toEqual({ allowed: false, reason: 'hosting_paused', pauseExpiresAt: 17 });
+    expect(await service.evaluate(input)).toMatchObject({ reason: 'candidate_blacklisted' });
+    expect(await service.evaluate(input)).toMatchObject({ reason: 'global_disabled' });
+    config.getAiReplyEnabled.mockResolvedValue(true);
+    expect(await service.evaluate(input)).toMatchObject({ reason: 'receiving_bot_not_hosted' });
+    expect(directory.read).toHaveBeenCalledTimes(4);
+    expect(await service.evaluate({ ...input, botImId: ' ' })).toMatchObject({
+      reason: 'receiving_bot_not_hosted',
+    });
+    expect(directory.read).toHaveBeenCalledTimes(4);
+  });
+  it('任一读取失败均拒绝许可，包括其他检查已有拒绝结果时', async () => {
+    for (const read of [
+      hosting.getChatPause,
+      blacklist.matchBlacklisted,
+      config.getAiReplyEnabled,
+      directory.read,
+    ]) {
+      blacklist.matchBlacklisted.mockResolvedValue(true);
+      read.mockRejectedValueOnce(new Error('offline'));
+      expect(await service.evaluate(input)).toEqual({
+        allowed: false,
+        reason: 'permit_unavailable',
+      });
+    }
+  });
   it('coalesces roster reads but rechecks other gates and refreshes after TTL', async () => {
     const now = jest.spyOn(Date, 'now').mockReturnValue(10000);
     try {
@@ -119,10 +149,10 @@ describe('ActionPermitService', () => {
       now.mockRestore();
     }
   });
-  it('does not repeat blacklist enforcement on an already paused chat', async () => {
+  it('preserves pause priority over concurrent blacklist checks', async () => {
     hosting.getChatPause.mockResolvedValue({ paused: true, expiresAt: null });
     blacklist.matchBlacklisted.mockResolvedValue({ target_id: 'candidate' });
     expect(await service.evaluate(input)).toMatchObject({ reason: 'hosting_paused' });
-    expect(blacklist.matchBlacklisted).not.toHaveBeenCalled();
+    expect(blacklist.matchBlacklisted).toHaveBeenCalledTimes(1);
   });
 });

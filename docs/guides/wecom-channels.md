@@ -25,7 +25,7 @@ bash tests/channels/gateway/wecom-full.sh regression
 ```
 
 - [入口](../../tests/channels/gateway/wecom-full.ts)在正常、断线与歧义场景启动实际 AppModule，经过全局鉴权与组织拦截器、Bull MessageProcessor、AgentRunner、出站审核和原恢复器，通过独立 Node 子进程启动 PeaShot。正常场景由轮询读入合成页，业务窗口查询建立暖缓存。核对正式回执、账本、重放和恢复结果。强杀与页面场景单独控制初始化顺序。HTTP 转接本地 PostgREST 与 Redis。独立进程通过 WSS 通信。IPC 只为模拟宿主提供票据、物理窗口和观测。主链不插入预审回复、动作或许可。
-- `e2e` 中 `independent_stride` 的 `totals` 依次是历史、输入归属、回合、动作、证据，单段回复预期为 `[15,5,3,3,3]`。随后跨主体同消息测试只增加一行历史。`interrupt` 在桌面点击后丢回执，核对停托和原尝试恢复。`ambiguous` 用两个原始 ID 的己方同文阻止确认。`stride-restart` 在两条已核实的 Stride 路由收到应答后强杀回调进程。重新消费后再重放 HTTP 己方回执，检查 `stride-exact-callback` 只多一份完成证据。五个存档故障点分别在镜像前、首次入队前、写入待处理列表后创建 Bull 任务前、半页及整页提交前终止读取者，等待租约自然失效。
+- `e2e` 中 `independent_stride` 的 `totals` 依次是历史、输入归属、回合、动作、证据，单段回复预期为 `[15,5,3,3,3]`。随后跨主体同消息测试只增加一行历史。`interrupt` 在桌面点击后丢回执，核对停托和原尝试恢复。`ambiguous` 用两个原始 ID 的己方同文阻止确认。`stride-restart` 在两条已核实的 Stride 路由收到应答后强杀回调进程。重新消费后再重放 HTTP 己方回执，检查 `stride-exact-callback` 只多一份完成证据。五个存档故障点分别在镜像前、首次入队前、写入待处理列表后创建 Bull 任务前、半页及整页提交前终止读取者，等待租约自然失效。前三个中断点只在注入故障的读取进程中控制写库与入队的先后，避免并发时错过指定位置。恢复进程沿用正常并发。
 - `regression` 为原 Stride、鉴权、消息和账本测试提供隔离容器。Gateway 另跑 `wecom-local.sh`。页面回归使用已安装的 Playwright 和 Chromium，设置 `TEST_PLAYWRIGHT_DIR` 指向含 `playwright` 的 node_modules，再执行 `bash tests/channels/gateway/wecom-full.sh pc`。使用真实配置组件与隔离 HTTP 接口，桌面验收视口为 1440×900 和 1920×1080。
 - 外部边界由合成存档页、客户资料、Stride 测试端、模型、登录身份和隔离桌面代替。这些脚本不接真实存档、Roll SSO、物理桌面和收件端。官方库加载另见[禁网测试](../../tests/channels/gateway/finance-native.ts)。模拟对端的 SQL 分项测试可构造记录，不能代替上面的双进程验收。
 
@@ -116,14 +116,22 @@ bash tests/channels/gateway/wecom-full.sh regression
 
 - 只对确认的群聊、内部互聊、已批准排除的员工、企业切换和授权事件分类过滤。明确不同意不存正文，身份或同意无法核实则停页。保留七类内容。图片和表情保存 SDK 引用，调用模型前读取媒体。撤回和不支持的类型仅保留历史，不能作为执行依据。原始页全被过滤仍提交末序号，仅明确空页能追平。已知五天未追平时停止并告警。
 
-- 每秒检查已启用企业，每轮最多连续读 8 页，每页最多 100 条。慢请求不会在同一企业重入。单页未全部持久化、解密失败或无法核实归属时不前移该页进度。租约 60 秒，操作间续租，过期持有者不能提交。首次启动或丢失进度先补历史。丢键时 `wecom_archive_anchor` 只取最后入库的原序号和原消息号，重放必须同时命中两者并追到空页。若可读取窗口已越过原记录、返回空页或相同序号对应其他记录，保留核对位置，告警、退避并拒绝派发。序号可以稀疏，不能仅凭跳号推定丢失。只有追平后的 5 秒内可使用匹配进度的证据，非空页开始处理即失效。
+- 每秒检查已启用企业，每轮最多连续读 8 页，每页最多 100 条。慢请求不会在同一企业重入。单页未全部持久化、解密失败或无法核实归属时不前移该页进度。租约 60 秒，操作间续租，过期持有者不能提交。首次启动或丢失进度先补历史。丢键时 `wecom_archive_anchor` 只取最后入库的原序号和原消息号，重放必须同时命中两者并追到空页。若可读取窗口已越过原记录、返回空页或相同序号对应其他记录，保留核对位置，告警、退避并拒绝派发。序号可以稀疏，不能仅凭跳号推定丢失。
+- [存档游标](../../src/channels/adapters/wecom-peashot/archive-cursor.ts)的追平标记有效期为 12 秒。实时页没有受管外部单聊时，只能延续与原进度、企业版本相符的有效标记。只要有受管单聊，包括只有一条己方消息的短页，都先清除标记，完成入库后继续拉到空页。空页提交前再次核验目录和凭据版本。
 - `GET /channels/wecom-peashot/archive/:corpId` 验签并返回解密回显。`POST` 只接受已核实的 `msgaudit_notify`，会合并重复唤醒。通知不写正文、不推进序号、不绕过退避。应用普通消息回调不能代替读取器。
 - 员工存档许可、外部单聊双方和消息发生时的客户同意均已核实，且 `externalcontact/get` 首页明确返回数字错误码 `84061` 时，保留原会话及消息，仅存历史。客户类型记为未知，昵称和头像留空，不触发回复或接管。资料恢复或消失后重放，按首存类型核对完整消息摘要，保留原记录。续页异常、其他错误和身份冲突仍停页。
 - 排查时看 `archive_progress` 的脱敏主体、页请求数、原始条数、各类过滤、有效数、插入与重复计数、末序号及追平标记。`profileMissing` 统计按上述规则处理的消息数。遇到 `archive_page_held` 先查阶段和权限。不能根据最大序号估算精确积压数，不能手工跳过疑难页。若第一批包含绑定前历史，先确认历史归属和可读时间边界。
 
 ## 同号整轮与空闲轮换
 
-[投递服务](../../src/channels/gateway/delivery/delivery.service.ts)在领取动作前按 `imBotId` 排队，首发和恢复共用同一入口。当前 Cake 进程按 `logicalTurnId` 保留整轮次序，包括段间等待、换票和结算。同轮重复领取会延期，其他号可以并行。每段单独领许可。A1 后出现新来信或人工接管时，A2、A3 停止，B、C 仍可执行。
+[投递服务](../../src/channels/gateway/delivery/delivery.service.ts)按账号串行处理同一轮的全部分段、换票和结算。打字速度和段落间隔仅用于 Stride。PeaShot 正常发送和断点续发都跳过模拟打字，每段仍要等待前段确认、复查暂停并单独取得许可。来信聚合、错误退避和授权期限保持原有规则。
+
+[PeaShot v4](../../src/channels/adapters/wecom-peashot/desktop-connection.ts)在派单前和每次签发前都检查存档。落后时每 250 毫秒复查一次，同进程的同企业、同版本空页提交可提前唤醒复查。唤醒后仍须核对 Redis 的进度、版本和追平标记。两个阶段各自从首次发现落后起最多等 12 秒，受原派单和连接期限约束，许可等待还要预留 1 秒。
+
+- 派单前追平后重新核对绑定、来信、联系人和会话末尾。未追平则保留 `reply_pre_dispatch_check_unconfirmed`，不下发任务。同轮重复领取会延期，其他号可以并行。
+- 首段填稿后申请许可。后续段在派发前按段申请，存档落后时允许等追平后再查一次。暂停、黑名单、全局开关和目录并发读取，目录只合并在途 RPC。等待存档追平后整组重查。仅在调用 `wecom_issue_permit` 前允许等待，签发请求发出后禁止重试。签发成功后再次核对当前绑定、成员、开托状态、会话和期限，再随首段的 `task.commit` 或后续段的 `task.dispatch` 下发许可。若 A1 后出现客户来信或人工接管，后续段停止。
+
+排查许可耗时可查看 `desktop_permit_timing`。首段从收到准备帧、后续段从预签发开始计时。`preissued` 标记预签发。到签发复核结束或停止的 `totalMs` 包括排队 `queueMs`、存档等待 `archiveWaitMs`、检查 `checkMs`、签发事务 `issueMs` 及签发后复核 `postCheckMs`。事件另含段序号和是否进入提交阶段，不记录会话、许可标识或聊天内容。提交不代表桌面已发送。
 
 [联系人核验](../../src/channels/adapters/wecom-peashot/desktop-contact.ts)以最后一条本轮来信为锚点，按方向、正文或媒体类型核对连续记录。单条与同文均有效。锚点后的官方记录必须按顺序匹配本轮已成功的前几段，只有尚未归档的部分才从账本补入。即使两段内容相同，也按段序逐条计算。[许可和回执事务](../../supabase/migrations/20261229110000_desktop_receipts.sql)在发许可时重查输入与接管状态，回执按连接、企微号、`externalRequestId`、`dispatchAttemptId` 和 `permitId` 核对。匹配的 `ui_observed` 直接结算，无需等待存档。`duplicate` 不重复推进，`not_sent` 结束该次尝试，`unknown` 停派整号，保留原尝试待核实。
 
@@ -138,7 +146,11 @@ bash tests/channels/gateway/wecom-full.sh regression
 | v3 | `observe` 注册，登录本人通过 `POST /channels/wecom-peashot/probe` 提供 `imBotId / chatId`。核对昵称、头像及当前会话的连续记录。成功只得 `not_sent / dry_run` |
 | v4 | `execute` 注册。凭据、版本、会话、设备、租户、企业、员工、托管账号、连接均要相符。首次注册和心跳有超时限制，后续心跳超时 40 秒会断开。任务和结果还要匹配原请求及尝试 ID |
 
-v4 的 [帧定义](../../src/channels/adapters/wecom-peashot/desktop-connection.ts) 和 [测试对端](../../tests/channels/gateway/wecom-desktop.spec.ts) 是 Cake 侧契约。桌面发送 `device.register`，收到 `device.ready` 后发送 `device.heartbeat`。首次已登录且未暂停的 v4 心跳启用托管，后续续期不改变版本。计划轮换沿用原有心跳租期。意外断联、暂停、撤权或超时自动停托。最近消息逐条比对方向、文本或媒体控件类型，不能跳过最后一张图。Cake 核验身份和连续记录后下发 `task.dispatch`。对端填稿回读后发送 `task.prepared`，Cake 重查成员、回合所有权、发送条件和最后输入，数据库只写一次许可。收到匹配的 `task.commit` 后端侧才允许按截止时间执行一次。返回 `task.result`。两端使用相同的[脱敏契约样本](../../tests/channels/gateway/wss-v4.json)。主联调在隔离桌面完成一次点击。丢回执后新连接只取新票，不重复派发。
+v4 的 [帧定义](../../src/channels/adapters/wecom-peashot/desktop-connection.ts) 和 [测试对端](../../tests/channels/gateway/wecom-desktop.spec.ts) 是 Cake 侧契约。桌面发送 `device.register`，收到 `device.ready` 后发送 `device.heartbeat`。首次已登录且未暂停的 v4 心跳启用托管，后续续期不改变版本。计划轮换沿用原有心跳租期。意外断联、暂停、撤权或超时自动停托。最近消息逐条比对方向、文本或媒体控件类型，不能跳过最后一张图。Cake 核验身份和连续记录后下发 `task.dispatch`。首段仍需 `task.prepared → task.commit`。续发（`index >= 1`）的派发帧顶层携带独立的 `permitId`，端侧无须再请求许可，回执 `task.result` 必须带回原许可，未写稿即停止也一样。数据库仍逐段检查回合、前缀和最新输入。每段有独立的许可与回执。两端使用相同的[脱敏契约样本](../../tests/channels/gateway/wss-v4.json)。主联调在隔离桌面完成一次点击。丢回执后新连接只取新票，不重复派发。
+
+升级先更新 PeaShot，再更新 Cake。旧版严格解析器会拒绝新增字段。能忽略该字段的旧 v4 若仍提交准备帧，Cake 只回一次同一许可，重复请求即断开。全部执行器升级并确认不再发送续段准备帧后可移除该兼容分支。回退时先退 Cake。无需 SQL 迁移。
+
+存档同步并发核实同意状态与联系人资料。明确拒绝的事件不预取，核验结果不允许时不会入库或触发回复。仅存档分类使用 30 秒有效的详情缓存，按企业、员工、外部联系人及凭据和配置版本隔离，异常与 `84061` 不缓存。每页终核账号和凭据。发现候选消息即清除追平标记，只有后续空页提交后才能恢复并通知。
 
 **结果未知时先停派。** 不允许补点、重发、跨渠道补发或把相同文案直接判为成功。管理员核实原始尝试后，可调用 `POST /config/wecom/confirm-receipt`，传 `corpId / requestId / attemptId / messageId / verifiedOriginalAttempt=true`。其中 `messageId` 是已入库的 Cake 消息 ID。服务端校验企业、连接、租户、账号、会话、方向、原文、许可时间及唯一性。同文有歧义则继续待核实。确认后幂等追加原动作证据，对仍在 planned 阶段的原回合终止续发期限，由 ActionRecoveryService 与 ReplyRecoveryService 依次核实并只结算已受理前缀。已超过恢复窗口且进入人工复核的历史回合仍需按原账本复核，不能重开生成。受理、对方收到和已读分别判定。
 
