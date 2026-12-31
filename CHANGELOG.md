@@ -8,13 +8,9 @@
 
 ---
 
-<!-- release:pending:start -->
-## 待发布
+## [11.25.5] - 2026-12-31
 
-**预计版本**: `v11.25.5`
-**最近更新**: `2026-12-31`
 **来源分支**: `develop`
-**累计 PR**: 3
 
 ### 运营说明
 **企微聊天记录补存** ✅ 已上线
@@ -116,7 +112,6 @@
 - PR #1702 `pnpm run ci:check`（静态检查 0 warning、前后端构建、`581` suites / `10147` tests 全绿）
 - PR #1702 未新增对开放自然语言直接 reject/覆盖/判缺的正则分支；如有探测需求，已先走 shadow diff
 - PR #1702 新增虚构 prompt 示例值均来自 `src/agent/guardrail/prompt/example-registry.ts`
-<!-- release:pending:end -->
 
 ## [11.25.4] - 2026-12-30
 
